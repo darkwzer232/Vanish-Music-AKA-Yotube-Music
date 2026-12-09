@@ -1,0 +1,160 @@
+import React, { useEffect } from "react";
+import { AnimatePresence, motion } from "motion/react";
+import {
+  Play,
+  ListEnd,
+  ListPlus,
+  Radio,
+  Heart,
+  Link2,
+  User,
+  FolderPlus,
+} from "lucide-react";
+import { useAppStore } from "../store/useAppStore";
+import { useT } from "../i18n/translations";
+
+export const ContextMenu: React.FC = () => {
+  const {
+    contextMenu,
+    closeContextMenu,
+    settings,
+    library,
+    playTrack,
+    addToQueue,
+    startRadioFromTrack,
+    toggleFavorite,
+    addToPlaylist,
+    openCollection,
+    pushToast,
+  } = useAppStore();
+  const t = useT(settings.language);
+
+  useEffect(() => {
+    const close = () => closeContextMenu();
+    window.addEventListener("click", close);
+    window.addEventListener("keydown", close);
+    return () => {
+      window.removeEventListener("click", close);
+      window.removeEventListener("keydown", close);
+    };
+  }, [closeContextMenu]);
+
+  const track = contextMenu?.track;
+  const isFav = track ? library.favorites.some((f) => f.id === track.id) : false;
+  const localPlaylists = library.playlists.filter((p) => !p.isYtmSynced);
+
+  return (
+    <AnimatePresence>
+      {contextMenu && track && (
+        <motion.div
+          className="context-menu"
+          style={{
+            left: Math.min(contextMenu.x, window.innerWidth - 236),
+            top: Math.min(contextMenu.y, window.innerHeight - 300),
+          }}
+          initial={{ opacity: 0, scale: 0.95, y: -4 }}
+          animate={{ opacity: 1, scale: 1, y: 0 }}
+          exit={{ opacity: 0, scale: 0.95 }}
+          transition={{ duration: 0.14 }}
+          onClick={(e) => e.stopPropagation()}
+        >
+          <button
+            className="context-item"
+            onClick={() => {
+              void playTrack(track);
+              closeContextMenu();
+            }}
+          >
+            <Play size={14} /> {t.playNow}
+          </button>
+          <button
+            className="context-item"
+            onClick={() => {
+              addToQueue(track, true);
+              closeContextMenu();
+            }}
+          >
+            <ListPlus size={14} /> {t.playNext}
+          </button>
+          <button
+            className="context-item"
+            onClick={() => {
+              addToQueue(track, false);
+              closeContextMenu();
+            }}
+          >
+            <ListEnd size={14} /> {t.addToQueue}
+          </button>
+          <button
+            className="context-item"
+            onClick={() => {
+              void startRadioFromTrack(track);
+              closeContextMenu();
+            }}
+          >
+            <Radio size={14} /> {t.startRadio}
+          </button>
+
+          <div className="context-sep" />
+
+          <button
+            className="context-item"
+            onClick={() => {
+              void toggleFavorite(track);
+              closeContextMenu();
+            }}
+          >
+            <Heart size={14} fill={isFav ? "currentColor" : "none"} />
+            {isFav ? t.removeFavorite : t.toggleFavorite}
+          </button>
+
+          {localPlaylists.length > 0 && (
+            <>
+              <div className="context-sep" />
+              <div style={{ padding: "4px 10px", fontSize: 11, color: "var(--text-muted)" }}>
+                {t.addToPlaylist}
+              </div>
+              {localPlaylists.slice(0, 5).map((pl) => (
+                <button
+                  key={pl.id}
+                  className="context-item"
+                  onClick={() => {
+                    void addToPlaylist(pl.id, track);
+                    closeContextMenu();
+                  }}
+                >
+                  <FolderPlus size={14} /> {pl.name}
+                </button>
+              ))}
+            </>
+          )}
+
+          <div className="context-sep" />
+
+          {track.artistId && (
+            <button
+              className="context-item"
+              onClick={() => {
+                void openCollection(track.artistId!, "artist");
+                closeContextMenu();
+              }}
+            >
+              <User size={14} /> {t.goToArtist}
+            </button>
+          )}
+
+          <button
+            className="context-item"
+            onClick={() => {
+              void navigator.clipboard?.writeText(`https://music.youtube.com/watch?v=${track.id}`);
+              pushToast(settings.language === "en" ? "Link copied" : "Ссылка скопирована");
+              closeContextMenu();
+            }}
+          >
+            <Link2 size={14} /> {t.copyLink}
+          </button>
+        </motion.div>
+      )}
+    </AnimatePresence>
+  );
+};

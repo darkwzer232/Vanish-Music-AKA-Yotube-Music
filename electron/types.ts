@@ -1,0 +1,183 @@
+export interface Track {
+  id: string;
+  title: string;
+  artist: string;
+  artistId?: string | null;
+  album?: string | null;
+  albumId?: string | null;
+  year?: string | null;
+  durationSec: number;
+  thumbnail: string;
+  explicit?: boolean;
+}
+
+export interface ShelfItem {
+  id: string;
+  itemType: "track" | "artist" | "album" | "playlist" | string;
+  title: string;
+  subtitle: string;
+  thumbnail: string;
+  track?: Track | null;
+  browseId?: string | null;
+  playlistId?: string | null;
+}
+
+export interface HomeShelf {
+  id: string;
+  title: string;
+  subtitle?: string | null;
+  layout: "compact-grid" | "square-row" | "playlist-row" | string;
+  items: ShelfItem[];
+}
+
+export interface SearchResponse {
+  query: string;
+  tracks: Track[];
+  artists: ShelfItem[];
+  albums: ShelfItem[];
+  playlists: ShelfItem[];
+}
+
+export interface CollectionDetail {
+  id: string;
+  kind: string;
+  title: string;
+  subtitle: string;
+  description?: string | null;
+  thumbnail: string;
+  tracks: Track[];
+  related: ShelfItem[];
+}
+
+export interface CustomPlaylist {
+  id: string;
+  name: string;
+  description: string;
+  cover?: string | null;
+  tracks: Track[];
+  isYtmSynced: boolean;
+  browseId?: string | null;
+  createdAt: number;
+}
+
+export interface HistoryEntry {
+  track: Track;
+  playedAt: number;
+}
+
+export interface LastSession {
+  track?: Track | null;
+  positionSec: number;
+  volume: number;
+  queue: Track[];
+  queueIndex: number;
+}
+
+export interface LibraryData {
+  favorites: Track[];
+  playlists: CustomPlaylist[];
+  history: HistoryEntry[];
+  lastSession: LastSession;
+  searchHistory: string[];
+}
+
+export interface DynamicIslandConfig {
+  enabled: boolean;
+  position: "top-center" | "top-left" | "top-right" | "bottom-center" | string;
+  offsetY: number;
+  opacity: number;
+  showLyrics: boolean;
+  showVisualizer: boolean;
+  autoExpandOnTrackChange: boolean;
+  pinned: boolean;
+}
+
+export interface HotkeysConfig {
+  playPause: string;
+  nextTrack: string;
+  prevTrack: string;
+  toggleIsland: string;
+  volumeUp: string;
+  volumeDown: string;
+}
+
+export interface EqualizerConfig {
+  enabled: boolean;
+  preset: string;
+  preamp: number;      // -12 .. +12 dB
+  bassBoost: number;   // 0 .. 100 %
+  limiter: boolean;    // DynamicsCompressorNode anti-clipping
+  bands: number[];     // 10 bands: 32, 64, 125, 250, 500, 1k, 2k, 4k, 8k, 16k (-12..+12 dB)
+}
+
+export interface AppSettings {
+  theme: string;
+  fontFamily: string;
+  accentMode: string;
+  accentColor: string;
+  language: string;
+  discordRpc: boolean;
+  discordClientId: string;
+  minimizeToTray: boolean;
+  memorySaver: boolean;
+  autoCheckUpdates: boolean;
+  githubRepo: string;
+  autoplayRadio: boolean;
+  playbackRate: number;
+  island: DynamicIslandConfig;
+  hotkeys: HotkeysConfig;
+  equalizer: EqualizerConfig;
+}
+
+export interface PlaybackState {
+  track?: Track | null;
+  isPlaying: boolean;
+  isBuffering: boolean;
+  currentTime: number;
+  duration: number;
+  volume: number;
+  muted: boolean;
+  shuffle: boolean;
+  repeatMode: string;
+  playbackRate: number;
+  accentRgb: [number, number, number];
+  currentLyric?: string | null;
+  loggedIn: boolean;
+  accountName?: string | null;
+  accountAvatar?: string | null;
+  ytmReady: boolean;
+  memorySaverActive: boolean;
+  adBlockedCount: number;
+  isFavorite: boolean;
+  spectrum: number[];
+  toastText?: string | null;
+  toastSeq: number;
+}
+
+export interface LyricLine {
+  timeMs: number;
+  text: string;
+}
+
+export interface LyricsResponse {
+  trackId: string;
+  synced: LyricLine[];
+  plain?: string | null;
+  source: string;
+  instrumental: boolean;
+}
+
+export interface UpdateInfo {
+  currentVersion: string;
+  latestVersion: string;
+  hasUpdate: boolean;
+  releaseUrl: string;
+  releaseNotes: string;
+  publishedAt?: string | null;
+}
+
+export interface AccountInfo {
+  loggedIn: boolean;
+  accountName: string | null;
+  accountAvatar: string | null;
+}

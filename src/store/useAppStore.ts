@@ -1,0 +1,914 @@
+import { create } from "zustand";
+import {
+  api,
+  DEFAULT_LIBRARY,
+  DEFAULT_PLAYBACK,
+  DEFAULT_SETTINGS,
+  isElectronEnv,
+} from "../lib/bridge";
+import { useProgressStore, type PlaybackTick } from "./useProgressStore";
+import { extractDominantRgb } from "../lib/colorExtract";
+import { findActiveLyricIndex, hexToRgb } from "../lib/format";
+import type {
+  AppSettings,
+  CollectionDetail,
+  ContextMenuState,
+  HomeShelf,
+  LibraryData,
+  LyricsResponse,
+  NavTab,
+  PlaybackState,
+  SearchResponse,
+  ToastItem,
+  Track,
+  UpdateInfo,
+} from "../types/music";
+
+interface AppStoreState {
+  initialized: boolean;
+  activeTab: NavTab;
+  tabHistory: NavTab[];
+  settings: AppSettings;
+  library: LibraryData;
+  playback: PlaybackState;
+
+  homeShelves: HomeShelf[];
+  homeLoading: boolean;
+  homeError: string | null;
+  activeMood: string;
+
+  searchQuery: string;
+  searchResult: SearchResponse | null;
+  searchLoading: boolean;
+
+  activeCollection: CollectionDetail | null;
+  collectionLoading: boolean;
+
+  queue: Track[];
+  queueIndex: number;
+  queueOpen: boolean;
+  eqOpen: boolean;
+  authModalOpen: boolean;
+
+  lyrics: LyricsResponse | null;
+  lyricsLoading: boolean;
+  activeLyricIndex: number;
+
+  sleepTimerEndMs: number | null;
+  sleepAtTrackEnd: boolean;
+
+  updateInfo: UpdateInfo | null;
+  contextMenu: ContextMenuState | null;
+  toasts: ToastItem[];
+
+  bootstrap: () => Promise<void>;
+  setTab: (tab: NavTab) => void;
+  goBack: () => void;
+  loadHome: (moodKey?: string) => Promise<void>;
+  runSearch: (query: string) => Promise<void>;
+  openCollection: (browseId: string, kind: string) => Promise<void>;
+  openLocalPlaylist: (playlistId: string) => void;
+
+  playTrack: (track: Track, newQueue?: Track[], startSec?: number) => Promise<void>;
+  togglePlay: () => Promise<void>;
+  nextTrack: () => Promise<void>;
+  prevTrack: () => Promise<void>;
+  seekTo: (sec: number) => Promise<void>;
+  setVolume: (vol: number) => Promise<void>;
+  toggleMute: () => Promise<void>;
+  toggleShuffle: () => void;
+  cycleRepeat: () => void;
+  setPlaybackRate: (rate: number) => Promise<void>;
+
+  addToQueue: (track: Track, playNext?: boolean) => void;
+  removeFromQueue: (index: number) => void;
+  reorderQueue: (fromIndex: number, toIndex: number) => void;
+  clearQueue: () => void;
+  startRadioFromTrack: (track: Track) => Promise<void>;
+  setQueueOpen: (open: boolean) => void;
+  setEqOpen: (open: boolean) => void;
+  setAuthModalOpen: (open: boolean) => void;
+  updateEqualizer: (next: AppSettings["equalizer"]) => Promise<void>;
+
+  toggleFavorite: (track: Track) => Promise<void>;
+  createPlaylist: (name: string, description?: string) => Promise<void>;
+  addToPlaylist: (playlistId: string, track: Track) => Promise<void>;
+  removeFromPlaylist: (playlistId: string, trackId: string) => Promise<void>;
+  deletePlaylist: (playlistId: string) => Promise<void>;
+  clearHistory: () => Promise<void>;
+  syncYtmPlaylists: () => Promise<void>;
+
+  saveSettings: (next: AppSettings) => Promise<void>;
+  toggleIsland: () => Promise<void>;
+  openGoogleLogin: () => Promise<void>;
+  logoutGoogle: () => Promise<void>;
+  importGoogleCookies: (raw: string) => Promise<boolean>;
+  checkUpdates: () => Promise<void>;
+
+  setSleepTimer: (minutes: number | "end" | null) => void;
+  openContextMenu: (x: number, y: number, track: Track) => void;
+  closeContextMenu: () => void;
+  pushToast: (text: string, tone?: ToastItem["tone"]) => void;
+  applyExternalPlayback: (pb: PlaybackState) => void;
+}
+
+let lastLyricsTrackId = "";
+let lastAccentTrackId = "";
+let previewTicker: number | null = null;
+
+function applyThemeToDom(settings: AppSettings, accentRgb: [number, number, number]) {
+  const root = document.documentElement;
+  root.setAttribute("data-theme", settings.theme);
+  root.style.setProperty("--font-main", `"${settings.fontFamily}", Inter, system-ui, sans-serif`);
+  const rgb = settings.accentMode === "custom" ? hexToRgb(settings.accentColor) : accentRgb;
+  root.style.setProperty("--accent-r", String(rgb[0]));
+  root.style.setProperty("--accent-g", String(rgb[1]));
+  root.style.setProperty("--accent-b", String(rgb[2]));
+}
+
+export const useAppStore = create<AppStoreState>((set, get) => ({
+  initialized: false,
+  activeTab: "home",
+  tabHistory: [],
+  settings: DEFAULT_SETTINGS,
+  library: DEFAULT_LIBRARY,
+  playback: DEFAULT_PLAYBACK,
+
+  homeShelves: [],
+  homeLoading: false,
+  homeError: null,
+  activeMood: "all",
+
+  searchQuery: "",
+  searchResult: null,
+  searchLoading: false,
+
+  activeCollection: null,
+  collectionLoading: false,
+
+  queue: DEFAULT_LIBRARY.lastSession.queue,
+  queueIndex: DEFAULT_LIBRARY.lastSession.queueIndex,
+  queueOpen: false,
+  eqOpen: false,
+  authModalOpen: false,
+
+  lyrics: null,
+  lyricsLoading: false,
+  activeLyricIndex: -1,
+
+  sleepTimerEndMs: null,
+  sleepAtTrackEnd: false,
+
+  updateInfo: null,
+  contextMenu: null,
+  toasts: [],
+
+  bootstrap: async () => {
+    if (get().initialized) return;
+    const [settings, library, playback] = await Promise.all([
+      api.getSettings(),
+      api.getLibrary(),
+      api.getPlaybackState(),
+    ]);
+
+    const restoredQueue = library.lastSession.queue?.length
+      ? library.lastSession.queue
+      : playback.track
+        ? [playback.track]
+        : [];
+    const restoredIdx = Math.min(
+      library.lastSession.queueIndex || 0,
+      Math.max(0, restoredQueue.length - 1)
+    );
+
+    set({
+      initialized: true,
+      settings,
+      library,
+      playback,
+      queue: restoredQueue,
+      queueIndex: restoredIdx,
+    });
+    useProgressStore.getState().setTick({
+      currentTime: playback.currentTime,
+      duration: playback.duration,
+      isPlaying: playback.isPlaying,
+      isBuffering: playback.isBuffering,
+      spectrum: playback.spectrum,
+    });
+
+    applyThemeToDom(settings, playback.accentRgb);
+
+    if (playback.track) {
+      void fetchTrackSideEffects(playback.track, get, set);
+    }
+
+    void get().loadHome("all");
+
+    if (settings.autoCheckUpdates && settings.githubRepo.includes("/")) {
+      void get().checkUpdates();
+    }
+
+    api.listenEvent<PlaybackState>("playback-state", (pb) => {
+      get().applyExternalPlayback(pb);
+    });
+
+    // High-frequency progress ticks ONLY update lightweight useProgressStore (0 full-app re-renders!)
+    api.listenEvent<PlaybackTick>("playback-tick", (tick) => {
+      useProgressStore.getState().setTick(tick);
+      const st = get();
+      const synced = st.lyrics?.synced || [];
+      if (synced.length > 0) {
+        const idx = findActiveLyricIndex(synced, tick.currentTime);
+        if (idx !== st.activeLyricIndex) {
+          const line = idx >= 0 ? synced[idx]?.text || null : null;
+          set({ activeLyricIndex: idx });
+          if (line) void api.syncUiMetadata({ currentLyric: line });
+        }
+      }
+    });
+
+    api.listenEvent<AppSettings>("settings-updated", (nextSettings) => {
+      set({ settings: nextSettings });
+      applyThemeToDom(nextSettings, get().playback.accentRgb);
+    });
+
+    api.listenEvent<LibraryData>("library-updated", (lib) => {
+      set({ library: lib });
+    });
+
+    api.listenEvent<{ loggedIn: boolean; accountName: string | null }>("auth-changed", (info) => {
+      if (info.loggedIn) {
+        get().pushToast(
+          get().settings.language === "en"
+            ? `Signed in as ${info.accountName || "Google"}`
+            : `Вход выполнен: ${info.accountName || "Google"}`,
+          "accent"
+        );
+        void get().loadHome("all");
+        void get().syncYtmPlaylists();
+      }
+    });
+
+    api.listenEvent<void>("track-ended", () => {
+      if (get().sleepAtTrackEnd) {
+        set({ sleepAtTrackEnd: false });
+        void get().togglePlay();
+        get().pushToast(
+          get().settings.language === "en"
+            ? "Sleep timer stopped playback"
+            : "Таймер сна остановил воспроизведение",
+          "accent"
+        );
+        return;
+      }
+      void get().nextTrack();
+    });
+
+    api.listenEvent<string>("tray-action", (action) => {
+      if (action === "play_pause") void get().togglePlay();
+      if (action === "next") void get().nextTrack();
+      if (action === "prev") void get().prevTrack();
+    });
+
+    api.listenEvent<string>("hotkey-action", (action) => {
+      if (action === "play_pause") void get().togglePlay();
+      if (action === "next_track") void get().nextTrack();
+      if (action === "prev_track") void get().prevTrack();
+      if (action === "volume_up") void get().setVolume(get().playback.volume + 6);
+      if (action === "volume_down") void get().setVolume(get().playback.volume - 6);
+    });
+
+    api.listenEvent<string>("island-command", (action) => {
+      if (action === "play_pause") void get().togglePlay();
+      if (action === "next") void get().nextTrack();
+      if (action === "prev") void get().prevTrack();
+      if (action === "toggle_favorite") {
+        const tr = get().playback.track;
+        if (tr) void get().toggleFavorite(tr);
+      }
+      if (action === "open_lyrics") get().setTab("lyrics");
+    });
+
+    // Browser preview ticker (only outside Electron)
+    if (!isElectronEnv() && !previewTicker) {
+      previewTicker = window.setInterval(() => {
+        const st = get();
+        if (!st.playback.isPlaying || !st.playback.track) return;
+        const nextTime = st.playback.currentTime + 0.4 * st.playback.playbackRate;
+        const dur = st.playback.duration || st.playback.track.durationSec || 210;
+        if (nextTime >= dur) {
+          void st.nextTrack();
+          return;
+        }
+        const t = Date.now() * 0.004;
+        const spectrum = [0, 1, 2, 3, 4].map((i) =>
+          Math.max(0.18, Math.min(0.96, 0.52 + 0.32 * Math.sin(t + i * 1.15)))
+        );
+        st.applyExternalPlayback({
+          ...st.playback,
+          currentTime: nextTime,
+          duration: dur,
+          spectrum,
+        });
+      }, 400);
+    }
+
+    window.setInterval(() => {
+      const end = get().sleepTimerEndMs;
+      if (end && Date.now() >= end) {
+        set({ sleepTimerEndMs: null });
+        if (get().playback.isPlaying) void get().togglePlay();
+        get().pushToast(
+          get().settings.language === "en" ? "Sleep timer finished" : "Таймер сна завершён",
+          "accent"
+        );
+      }
+    }, 1000);
+  },
+
+  setTab: (tab) => {
+    const cur = get().activeTab;
+    if (cur === tab) return;
+    set((s) => ({
+      activeTab: tab,
+      tabHistory: [...s.tabHistory.slice(-14), cur],
+    }));
+  },
+
+  goBack: () => {
+    const hist = get().tabHistory;
+    if (!hist.length) return;
+    const prev = hist[hist.length - 1];
+    set({ activeTab: prev, tabHistory: hist.slice(0, -1) });
+  },
+
+  loadHome: async (moodKey) => {
+    const mood = moodKey ?? get().activeMood;
+    set({ homeLoading: true, homeError: null, activeMood: mood });
+    try {
+      if (mood !== "all") {
+        const moodQueries: Record<string, string> = {
+          focus: "lofi focus instrumental coding",
+          energy: "energetic electronic phonk workout",
+          chill: "chill ambient night drive",
+          commute: "night road indie synthwave",
+        };
+        const res = await api.searchMusic(moodQueries[mood] || mood);
+        const moodShelves: HomeShelf[] = [];
+        if (res.tracks.length) {
+          moodShelves.push({
+            id: `mood_tracks_${mood}`,
+            title: get().settings.language === "en" ? "Picked for your mood" : "Подобрано под настроение",
+            subtitle: null,
+            layout: "compact-grid",
+            items: res.tracks.slice(0, 8).map((tr) => ({
+              id: tr.id,
+              itemType: "track",
+              title: tr.title,
+              subtitle: tr.artist,
+              thumbnail: tr.thumbnail,
+              track: tr,
+            })),
+          });
+        }
+        if (res.playlists.length) {
+          moodShelves.push({
+            id: `mood_playlists_${mood}`,
+            title: get().settings.language === "en" ? "Playlists" : "Плейлисты",
+            subtitle: null,
+            layout: "playlist-row",
+            items: res.playlists.slice(0, 10),
+          });
+        }
+        set({ homeShelves: moodShelves, homeLoading: false });
+        return;
+      }
+
+      const shelves = await api.fetchHomeFeed();
+      set({ homeShelves: shelves, homeLoading: false });
+    } catch (err) {
+      set({ homeLoading: false, homeError: String(err) });
+    }
+  },
+
+  runSearch: async (query) => {
+    const clean = query.trim();
+    if (!clean) return;
+    set({ searchQuery: clean, searchLoading: true });
+    get().setTab("search");
+    try {
+      const res = await api.searchMusic(clean);
+      const lib = await api.getLibrary();
+      set({ searchResult: res, library: lib, searchLoading: false });
+    } catch (err) {
+      set({ searchLoading: false });
+      get().pushToast(String(err), "error");
+    }
+  },
+
+  openCollection: async (browseId, kind) => {
+    set({ collectionLoading: true });
+    get().setTab("collection");
+    try {
+      const detail = await api.fetchCollection(browseId, kind);
+      set({ activeCollection: detail, collectionLoading: false });
+    } catch (err) {
+      set({ collectionLoading: false });
+      get().pushToast(String(err), "error");
+    }
+  },
+
+  openLocalPlaylist: (playlistId) => {
+    const pl = get().library.playlists.find((p) => p.id === playlistId);
+    if (!pl) return;
+    if (pl.isYtmSynced && pl.browseId && pl.tracks.length === 0) {
+      void get().openCollection(pl.browseId, "playlist");
+      return;
+    }
+    set({
+      collectionLoading: false,
+      activeCollection: {
+        id: pl.id,
+        kind: "playlist",
+        title: pl.name,
+        subtitle: pl.description || `${pl.tracks.length} треков`,
+        description: pl.description,
+        thumbnail: pl.cover || pl.tracks[0]?.thumbnail || "",
+        tracks: pl.tracks,
+        related: [],
+      },
+    });
+    get().setTab("collection");
+  },
+
+  playTrack: async (track, newQueue, startSec = 0) => {
+    let queue = newQueue ? [...newQueue] : [...get().queue];
+    let idx = queue.findIndex((t) => t.id === track.id);
+    if (idx === -1) {
+      queue = [track, ...queue];
+      idx = 0;
+    }
+    const isFav = get().library.favorites.some((f) => f.id === track.id);
+
+    set((s) => ({
+      queue,
+      queueIndex: idx,
+      playback: {
+        ...s.playback,
+        track,
+        currentTime: startSec,
+        duration: track.durationSec || s.playback.duration,
+        isPlaying: true,
+        isBuffering: isElectronEnv(),
+        isFavorite: isFav,
+        currentLyric: null,
+      },
+    }));
+    useProgressStore.getState().setTick({
+      currentTime: startSec,
+      duration: track.durationSec || 0,
+      isPlaying: true,
+      isBuffering: isElectronEnv(),
+    });
+
+    void api.playTrack(track, startSec, true);
+    void api.saveSession(queue, idx);
+    void fetchTrackSideEffects(track, get, set);
+  },
+
+  togglePlay: async () => {
+    const pb = get().playback;
+    if (!pb.track) {
+      const first = get().queue[0] || get().homeShelves[0]?.items.find((i) => i.track)?.track;
+      if (first) await get().playTrack(first);
+      return;
+    }
+    const nextPlaying = !get().playback.isPlaying;
+    set((s) => ({ playback: { ...s.playback, isPlaying: nextPlaying } }));
+    useProgressStore.getState().setTick({ isPlaying: nextPlaying });
+    await api.togglePlay();
+  },
+
+  nextTrack: async () => {
+    const { queue, queueIndex, playback, settings } = get();
+    if (!queue.length) return;
+
+    if (playback.repeatMode === "one" && playback.track) {
+      await get().seekTo(0);
+      if (!playback.isPlaying) await get().togglePlay();
+      return;
+    }
+
+    let nextIdx = queueIndex + 1;
+    if (playback.shuffle && queue.length > 1) {
+      nextIdx = Math.floor(Math.random() * queue.length);
+      if (nextIdx === queueIndex) nextIdx = (queueIndex + 1) % queue.length;
+    }
+
+    if (nextIdx < queue.length) {
+      await get().playTrack(queue[nextIdx], queue);
+      return;
+    }
+    if (playback.repeatMode === "all") {
+      await get().playTrack(queue[0], queue);
+      return;
+    }
+
+    if (settings.autoplayRadio && playback.track) {
+      try {
+        const mix = await api.fetchRadioMix(playback.track.id);
+        const fresh = mix.filter((m) => !queue.some((q) => q.id === m.id));
+        if (fresh.length) {
+          await get().playTrack(fresh[0], [...queue, ...fresh]);
+          return;
+        }
+      } catch {
+        // ignore
+      }
+    }
+
+    set((s) => ({ playback: { ...s.playback, isPlaying: false } }));
+  },
+
+  prevTrack: async () => {
+    const { queue, queueIndex } = get();
+    if (useProgressStore.getState().currentTime > 4) {
+      await get().seekTo(0);
+      return;
+    }
+    if (!queue.length) return;
+    const prevIdx = queueIndex > 0 ? queueIndex - 1 : queue.length - 1;
+    await get().playTrack(queue[prevIdx], queue);
+  },
+
+  seekTo: async (sec) => {
+    useProgressStore.getState().setTick({ currentTime: sec });
+    await api.seekTo(sec);
+  },
+
+  setVolume: async (vol) => {
+    const clamped = Math.max(0, Math.min(100, Math.round(vol)));
+    set((s) => ({
+      playback: { ...s.playback, volume: clamped, muted: clamped === 0 },
+    }));
+    await api.setVolume(clamped);
+  },
+
+  toggleMute: async () => {
+    const muted = !get().playback.muted;
+    set((s) => ({ playback: { ...s.playback, muted } }));
+    await api.setMuted(muted);
+  },
+
+  toggleShuffle: () => {
+    const shuffle = !get().playback.shuffle;
+    set((s) => ({ playback: { ...s.playback, shuffle } }));
+    void api.syncUiMetadata({ shuffle });
+  },
+
+  cycleRepeat: () => {
+    const cur = get().playback.repeatMode;
+    const next = cur === "off" ? "all" : cur === "all" ? "one" : "off";
+    set((s) => ({ playback: { ...s.playback, repeatMode: next } }));
+    void api.syncUiMetadata({ repeatMode: next });
+  },
+
+  setPlaybackRate: async (rate) => {
+    set((s) => ({
+      playback: { ...s.playback, playbackRate: rate },
+      settings: { ...s.settings, playbackRate: rate },
+    }));
+    await api.setPlaybackRate(rate);
+  },
+
+  addToQueue: (track, playNext = false) => {
+    const { queue, queueIndex, settings } = get();
+    const copy = queue.filter((t) => t.id !== track.id);
+    if (playNext) copy.splice(Math.min(queueIndex + 1, copy.length), 0, track);
+    else copy.push(track);
+    set({ queue: copy });
+    void api.saveSession(copy, queueIndex);
+    get().pushToast(
+      playNext
+        ? settings.language === "en"
+          ? `Playing next: ${track.title}`
+          : `Следующим: ${track.title}`
+        : settings.language === "en"
+          ? `Added to queue: ${track.title}`
+          : `В очереди: ${track.title}`
+    );
+  },
+
+  removeFromQueue: (index) => {
+    const { queue, queueIndex } = get();
+    if (index < 0 || index >= queue.length) return;
+    const nextQueue = queue.filter((_, i) => i !== index);
+    const nextIdx =
+      index < queueIndex
+        ? Math.max(0, queueIndex - 1)
+        : Math.min(queueIndex, Math.max(0, nextQueue.length - 1));
+    set({ queue: nextQueue, queueIndex: nextIdx });
+    void api.saveSession(nextQueue, nextIdx);
+  },
+
+  reorderQueue: (fromIndex, toIndex) => {
+    const { queue, queueIndex } = get();
+    if (
+      fromIndex === toIndex ||
+      fromIndex < 0 ||
+      toIndex < 0 ||
+      fromIndex >= queue.length ||
+      toIndex >= queue.length
+    ) {
+      return;
+    }
+    const nextQueue = [...queue];
+    const [moved] = nextQueue.splice(fromIndex, 1);
+    nextQueue.splice(toIndex, 0, moved);
+
+    let nextIdx = queueIndex;
+    if (queueIndex === fromIndex) nextIdx = toIndex;
+    else if (fromIndex < queueIndex && toIndex >= queueIndex) nextIdx -= 1;
+    else if (fromIndex > queueIndex && toIndex <= queueIndex) nextIdx += 1;
+
+    set({ queue: nextQueue, queueIndex: nextIdx });
+    void api.saveSession(nextQueue, nextIdx);
+  },
+
+  clearQueue: () => {
+    const current = get().playback.track;
+    const nextQueue = current ? [current] : [];
+    set({ queue: nextQueue, queueIndex: 0 });
+    void api.saveSession(nextQueue, 0);
+  },
+
+  startRadioFromTrack: async (track) => {
+    get().pushToast(
+      get().settings.language === "en"
+        ? `Building radio mix for ${track.title}...`
+        : `Собираю радио-микс для «${track.title}»...`,
+      "accent"
+    );
+    try {
+      const mix = await api.fetchRadioMix(track.id);
+      const list = mix.length ? [track, ...mix.filter((t) => t.id !== track.id)] : [track];
+      await get().playTrack(track, list);
+      set({ queueOpen: true });
+    } catch (err) {
+      get().pushToast(String(err), "error");
+    }
+  },
+
+  setQueueOpen: (open) => set((s) => ({ queueOpen: open, eqOpen: open ? false : s.eqOpen })),
+  setEqOpen: (open) => set((s) => ({ eqOpen: open, queueOpen: open ? false : s.queueOpen })),
+  setAuthModalOpen: (open) => set({ authModalOpen: open }),
+
+  updateEqualizer: async (nextEq) => {
+    set((s) => ({
+      settings: { ...s.settings, equalizer: nextEq },
+    }));
+    await api.setEqualizer(nextEq);
+  },
+
+  toggleFavorite: async (track) => {
+    const lib = await api.toggleFavorite(track);
+    const isFav = lib.favorites.some((f) => f.id === track.id);
+    set((s) => ({
+      library: lib,
+      playback: s.playback.track?.id === track.id ? { ...s.playback, isFavorite: isFav } : s.playback,
+    }));
+    get().pushToast(
+      isFav
+        ? get().settings.language === "en"
+          ? `Saved to Favorites`
+          : `Добавлено в избранное`
+        : get().settings.language === "en"
+          ? `Removed from Favorites`
+          : `Удалено из избранного`,
+      isFav ? "accent" : "default"
+    );
+  },
+
+  createPlaylist: async (name, description = "") => {
+    if (!name.trim()) return;
+    const lib = await api.createPlaylist(name.trim(), description.trim());
+    set({ library: lib });
+    get().pushToast(
+      get().settings.language === "en" ? `Playlist "${name}" created` : `Плейлист «${name}» создан`,
+      "accent"
+    );
+  },
+
+  addToPlaylist: async (playlistId, track) => {
+    const lib = await api.addToPlaylist(playlistId, track);
+    set({ library: lib });
+    const pl = lib.playlists.find((p) => p.id === playlistId);
+    get().pushToast(
+      get().settings.language === "en"
+        ? `Added to ${pl?.name || "playlist"}`
+        : `Добавлено в «${pl?.name || "плейлист"}»`,
+      "accent"
+    );
+  },
+
+  removeFromPlaylist: async (playlistId, trackId) => {
+    const lib = await api.removeFromPlaylist(playlistId, trackId);
+    set({ library: lib });
+  },
+
+  deletePlaylist: async (playlistId) => {
+    const lib = await api.deletePlaylist(playlistId);
+    set({ library: lib });
+  },
+
+  clearHistory: async () => {
+    const lib = await api.clearHistory();
+    set({ library: lib });
+  },
+
+  syncYtmPlaylists: async () => {
+    try {
+      const playlists = await api.syncYtmPlaylists();
+      set((s) => ({ library: { ...s.library, playlists } }));
+      get().pushToast(
+        get().settings.language === "en"
+          ? "YouTube Music playlists synced"
+          : "Плейлисты YouTube Music синхронизированы",
+        "accent"
+      );
+    } catch (err) {
+      get().pushToast(String(err), "error");
+    }
+  },
+
+  saveSettings: async (next) => {
+    const saved = await api.saveSettings(next);
+    set({ settings: saved });
+    applyThemeToDom(saved, get().playback.accentRgb);
+    if (saved.accentMode === "custom") {
+      void api.syncUiMetadata({ accentRgb: hexToRgb(saved.accentColor) });
+    }
+    get().pushToast(
+      saved.language === "en" ? "Settings applied" : "Настройки применены",
+      "accent"
+    );
+  },
+
+  toggleIsland: async () => {
+    const visible = await api.toggleIsland();
+    set((s) => ({
+      settings: { ...s.settings, island: { ...s.settings.island, enabled: visible } },
+    }));
+  },
+
+  openGoogleLogin: async () => {
+    await api.openGoogleLogin();
+  },
+
+  logoutGoogle: async () => {
+    const pb = await api.logoutGoogle();
+    set({ playback: pb });
+    get().pushToast(
+      get().settings.language === "en" ? "Signed out of Google" : "Вы вышли из аккаунта Google"
+    );
+  },
+
+  importGoogleCookies: async (raw) => {
+    const ok = await api.importGoogleCookies(raw);
+    if (ok) {
+      get().pushToast(
+        get().settings.language === "en"
+          ? "Google session imported!"
+          : "Сессия Google успешно импортирована!",
+        "accent"
+      );
+      void get().loadHome("all");
+      void get().syncYtmPlaylists();
+    } else {
+      get().pushToast(
+        get().settings.language === "en"
+          ? "Could not find SAPISID cookie in pasted header"
+          : "Не найдены ключи SAPISID в переданных cookies",
+        "error"
+      );
+    }
+    return ok;
+  },
+
+  checkUpdates: async () => {
+    try {
+      const info = await api.checkUpdates();
+      set({ updateInfo: info });
+      if (info.hasUpdate) {
+        get().pushToast(
+          get().settings.language === "en"
+            ? `Update v${info.latestVersion} available`
+            : `Доступно обновление v${info.latestVersion}`,
+          "accent"
+        );
+      }
+    } catch (err) {
+      get().pushToast(String(err), "error");
+    }
+  },
+
+  setSleepTimer: (mode) => {
+    if (mode === null) {
+      set({ sleepTimerEndMs: null, sleepAtTrackEnd: false });
+      return;
+    }
+    if (mode === "end") {
+      set({ sleepTimerEndMs: null, sleepAtTrackEnd: true });
+      get().pushToast(
+        get().settings.language === "en"
+          ? "Stops after current track"
+          : "Остановится в конце трека",
+        "accent"
+      );
+      return;
+    }
+    set({ sleepTimerEndMs: Date.now() + mode * 60_000, sleepAtTrackEnd: false });
+    get().pushToast(
+      get().settings.language === "en"
+        ? `Sleep timer: ${mode} min`
+        : `Таймер сна: ${mode} мин`,
+      "accent"
+    );
+  },
+
+  openContextMenu: (x, y, track) => set({ contextMenu: { x, y, track } }),
+  closeContextMenu: () => set({ contextMenu: null }),
+
+  pushToast: (text, tone = "default") => {
+    const id = `t_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`;
+    set((s) => ({ toasts: [...s.toasts.slice(-2), { id, text, tone }] }));
+    window.setTimeout(() => {
+      set((s) => ({ toasts: s.toasts.filter((t) => t.id !== id) }));
+    }, 3000);
+  },
+
+  applyExternalPlayback: (pb) => {
+    useProgressStore.getState().setTick({
+      currentTime: pb.currentTime,
+      duration: pb.duration,
+      isPlaying: pb.isPlaying,
+      isBuffering: pb.isBuffering,
+      spectrum: pb.spectrum,
+    });
+    const prev = get();
+    const synced = prev.lyrics?.synced || [];
+    const activeIdx = findActiveLyricIndex(synced, pb.currentTime);
+    const activeText = activeIdx >= 0 ? synced[activeIdx]?.text || null : pb.currentLyric || null;
+
+    if (activeIdx !== prev.activeLyricIndex && activeText) {
+      void api.syncUiMetadata({ currentLyric: activeText });
+    }
+
+    set({
+      playback: { ...pb, currentLyric: activeText },
+      activeLyricIndex: activeIdx,
+    });
+
+    if (pb.track && pb.track.id !== lastLyricsTrackId) {
+      void fetchTrackSideEffects(pb.track, get, set);
+    }
+  },
+}));
+
+async function fetchTrackSideEffects(
+  track: Track,
+  get: () => AppStoreState,
+  set: (partial: Partial<AppStoreState> | ((s: AppStoreState) => Partial<AppStoreState>)) => void
+) {
+  if (track.id !== lastAccentTrackId) {
+    lastAccentTrackId = track.id;
+    const rgb = await extractDominantRgb(track.thumbnail, track.id);
+    const settings = get().settings;
+    applyThemeToDom(settings, rgb);
+    set((s) => ({ playback: { ...s.playback, accentRgb: rgb } }));
+    const effective = settings.accentMode === "custom" ? hexToRgb(settings.accentColor) : rgb;
+    void api.syncUiMetadata({ accentRgb: effective });
+  }
+
+  if (track.id !== lastLyricsTrackId) {
+    lastLyricsTrackId = track.id;
+    set({ lyricsLoading: true, activeLyricIndex: -1 });
+    try {
+      const res = await api.fetchLyrics(track);
+      if (get().playback.track?.id === track.id) {
+        const idx = findActiveLyricIndex(res.synced, get().playback.currentTime);
+        const line = idx >= 0 ? res.synced[idx]?.text || null : null;
+        set((s) => ({
+          lyrics: res,
+          lyricsLoading: false,
+          activeLyricIndex: idx,
+          playback: { ...s.playback, currentLyric: line },
+        }));
+        if (line) void api.syncUiMetadata({ currentLyric: line });
+      }
+    } catch {
+      set({ lyrics: null, lyricsLoading: false });
+    }
+  }
+}

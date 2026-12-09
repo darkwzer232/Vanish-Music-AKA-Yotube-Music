@@ -1,0 +1,10 @@
+import React from "react";
+import ReactDOM from "react-dom/client";
+import { DynamicIslandApp } from "./island/DynamicIslandApp";
+import "./styles/island.css";
+
+ReactDOM.createRoot(document.getElementById("island-root")!).render(
+  <React.StrictMode>
+    <DynamicIslandApp />
+  </React.StrictMode>
+);

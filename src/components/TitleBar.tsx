@@ -1,0 +1,211 @@
+import React, { useEffect, useRef, useState } from "react";
+import { AnimatePresence, motion } from "motion/react";
+import {
+  Search,
+  ChevronLeft,
+  Minus,
+  Square,
+  X,
+  LogIn,
+  LogOut,
+  RefreshCw,
+  UserCheck,
+  Download,
+} from "lucide-react";
+import { useAppStore } from "../store/useAppStore";
+import { useT } from "../i18n/translations";
+import { api } from "../lib/bridge";
+
+export const TitleBar: React.FC = () => {
+  const {
+    settings,
+    playback,
+    searchQuery,
+    tabHistory,
+    updateInfo,
+    runSearch,
+    toggleIsland,
+    openGoogleLogin,
+    setAuthModalOpen,
+    logoutGoogle,
+    syncYtmPlaylists,
+    goBack,
+    setTab,
+  } = useAppStore();
+  const t = useT(settings.language);
+  const [input, setInput] = useState(searchQuery);
+  const [accountMenu, setAccountMenu] = useState(false);
+  const inputRef = useRef<HTMLInputElement | null>(null);
+
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if ((e.ctrlKey || e.metaKey) && e.code === "KeyK") {
+        e.preventDefault();
+        inputRef.current?.focus();
+        inputRef.current?.select();
+      }
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, []);
+
+  const handleSubmit = (e: React.FormEvent) => {
+    e.preventDefault();
+    if (input.trim()) {
+      void runSearch(input);
+    }
+  };
+
+  return (
+    <header className="titlebar">
+      <div className="titlebar-left">
+        <button
+          className="icon-btn"
+          onClick={goBack}
+          disabled={tabHistory.length === 0}
+          style={{ opacity: tabHistory.length ? 1 : 0.3 }}
+          title="Back"
+        >
+          <ChevronLeft size={17} />
+        </button>
+
+        <form className="search-box" onSubmit={handleSubmit}>
+          <Search size={14} style={{ color: "var(--text-muted)", flexShrink: 0 }} />
+          <input
+            ref={inputRef}
+            type="text"
+            value={input}
+            onChange={(e) => setInput(e.target.value)}
+            placeholder={t.searchPlaceholder}
+            aria-label={t.searchPlaceholder}
+          />
+          {input ? (
+            <button
+              type="button"
+              onClick={() => setInput("")}
+              style={{ color: "var(--text-muted)", display: "grid", placeItems: "center" }}
+            >
+              <X size={13} />
+            </button>
+          ) : (
+            <span className="kbd-hint">Ctrl K</span>
+          )}
+        </form>
+      </div>
+
+      <div className="titlebar-right">
+        {updateInfo?.hasUpdate && (
+          <button
+            className="chrome-pill on"
+            onClick={() => setTab("settings")}
+            title={`${t.updateAvailable}: v${updateInfo.latestVersion}`}
+          >
+            <Download size={13} />
+            <span>v{updateInfo.latestVersion}</span>
+          </button>
+        )}
+
+        <button
+          className={`chrome-pill ${settings.island.enabled ? "on" : ""}`}
+          onClick={() => void toggleIsland()}
+          title={t.islandTooltip}
+        >
+          <span className={`status-dot ${settings.island.enabled ? "live" : ""}`} />
+          <span>Dynamic Island</span>
+        </button>
+
+        <div style={{ position: "relative" }}>
+          <button
+            className={`chrome-pill ${playback.loggedIn ? "on" : ""}`}
+            onClick={() => {
+              if (playback.loggedIn) setAccountMenu((v) => !v);
+              else setAuthModalOpen(true);
+            }}
+          >
+            {playback.accountAvatar ? (
+              <img src={playback.accountAvatar} alt="" className="avatar-sm" />
+            ) : playback.loggedIn ? (
+              <UserCheck size={13} />
+            ) : (
+              <LogIn size={13} />
+            )}
+            <span>
+              {playback.loggedIn
+                ? playback.accountName || t.connectedGoogle
+                : t.signInGoogle}
+            </span>
+          </button>
+
+          <AnimatePresence>
+            {accountMenu && playback.loggedIn && (
+              <motion.div
+                className="context-menu"
+                style={{ position: "absolute", top: 38, right: 0, minWidth: 210 }}
+                initial={{ opacity: 0, y: -6, scale: 0.96 }}
+                animate={{ opacity: 1, y: 0, scale: 1 }}
+                exit={{ opacity: 0, y: -6, scale: 0.96 }}
+                transition={{ duration: 0.16 }}
+                onMouseLeave={() => setAccountMenu(false)}
+              >
+                <button
+                  className="context-item"
+                  onClick={() => {
+                    void syncYtmPlaylists();
+                    setAccountMenu(false);
+                  }}
+                >
+                  <RefreshCw size={14} /> {t.syncPlaylists}
+                </button>
+                <button
+                  className="context-item"
+                  onClick={() => {
+                    void openGoogleLogin();
+                    setAccountMenu(false);
+                  }}
+                >
+                  <LogIn size={14} />{" "}
+                  {settings.language === "en" ? "Switch account" : "Сменить аккаунт"}
+                </button>
+                <div className="context-sep" />
+                <button
+                  className="context-item"
+                  style={{ color: "#fb7185" }}
+                  onClick={() => {
+                    void logoutGoogle();
+                    setAccountMenu(false);
+                  }}
+                >
+                  <LogOut size={14} /> {settings.language === "en" ? "Sign out" : "Выйти"}
+                </button>
+              </motion.div>
+            )}
+          </AnimatePresence>
+        </div>
+
+        <div className="win-controls">
+          <button
+            className="win-btn"
+            onClick={() => api.windowControls.minimize()}
+            title="Minimize"
+          >
+            <Minus size={14} />
+          </button>
+          <button
+            className="win-btn"
+            onClick={() => api.windowControls.toggleMaximize()}
+            title="Maximize"
+          >
+            <Square size={11} />
+          </button>
+          <button
+            className="win-btn close"
+            onClick={() => api.windowControls.close()}
+            title="Close"
+          >
+            <X size={14} />
+          </button>
+        </div>
+      </div>
+    </header>
+  );
+};

@@ -1,0 +1,968 @@
+import { app, BrowserWindow, session, type Session } from "electron";
+import type { EqualizerConfig } from "./types";
+
+export const YTM_PARTITION = "persist:ytm";
+
+const AD_BLOCK_URLS = [
+  "*://*.doubleclick.net/*",
+  "*://*.googlesyndication.com/*",
+  "*://*.googleadservices.com/*",
+  "*://*.google-analytics.com/*",
+  "*://music.youtube.com/pagead/*",
+  "*://www.youtube.com/pagead/*",
+  "*://music.youtube.com/api/stats/ads*",
+  "*://www.youtube.com/api/stats/ads*",
+  "*://music.youtube.com/ptracking*",
+  "*://www.youtube.com/ptracking*",
+  "*://*.youtube.com/get_midroll_info*",
+];
+
+// Exact real Chrome UA matching the bundled Electron Chromium version (no Electron/app tokens, no Firefox mismatch!)
+export function buildCleanChromeUA(): string {
+  const chromeVer = process.versions.chrome || "134.0.6998.205";
+  return `Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/${chromeVer} Safari/537.36`;
+}
+
+export interface YtmTelemetry {
+  currentTime: number;
+  duration: number;
+  isPlaying: boolean;
+  isBuffering: boolean;
+  volume: number;
+  muted: boolean;
+  spectrum: number[];
+  ended: boolean;
+  adSkipped: boolean;
+}
+
+interface PendingTrack {
+  videoId: string;
+  startSec: number;
+  autoplay: boolean;
+}
+
+export class YtmChromiumEngine {
+  public readonly ytmSession: Session;
+  public readonly cleanChromeUA: string;
+
+  private engineWin: BrowserWindow | null = null;
+  private authWin: BrowserWindow | null = null;
+  private isQuitting = false;
+  private memorySaver = false;
+
+  private desiredVolume = 75;
+  private desiredMuted = false;
+  private desiredRate = 1.0;
+  private equalizer: EqualizerConfig = {
+    enabled: false,
+    preset: "flat",
+    preamp: 0,
+    bassBoost: 0,
+    limiter: true,
+    bands: [0, 0, 0, 0, 0, 0, 0, 0, 0, 0],
+  };
+  private pendingTrack: PendingTrack | null = null;
+  private lastEndedKey = "";
+  private pollTimer: NodeJS.Timeout | null = null;
+  private engineReady = false;
+
+  private onAdBlocked: () => void;
+  private onAuthCompleted: () => void;
+  private onTelemetry: (data: YtmTelemetry) => void;
+  private onEnded: () => void;
+  private onReady: () => void;
+
+  constructor(callbacks: {
+    onAdBlocked: () => void;
+    onAuthCompleted: () => void;
+    onTelemetry: (data: YtmTelemetry) => void;
+    onEnded: () => void;
+    onReady: () => void;
+  }) {
+    this.onAdBlocked = callbacks.onAdBlocked;
+    this.onAuthCompleted = callbacks.onAuthCompleted;
+    this.onTelemetry = callbacks.onTelemetry;
+    this.onEnded = callbacks.onEnded;
+    this.onReady = callbacks.onReady;
+
+    this.cleanChromeUA = buildCleanChromeUA();
+    app.userAgentFallback = this.cleanChromeUA;
+    this.ytmSession = session.fromPartition(YTM_PARTITION);
+    this.configureSession();
+  }
+
+  private configureSession() {
+    this.ytmSession.setUserAgent(this.cleanChromeUA);
+
+    // 1. Network-layer Chromium Ad Blocker
+    this.ytmSession.webRequest.onBeforeRequest({ urls: AD_BLOCK_URLS }, (_details, callback) => {
+      this.onAdBlocked();
+      callback({ cancel: true });
+    });
+
+    // 2. Inject exact matching Google Chrome User-Agent + Client Hints (Sec-CH-UA)
+    const chromeVer = process.versions.chrome || "134.0.6998.205";
+    const major = chromeVer.split(".")[0] || "134";
+    this.ytmSession.webRequest.onBeforeSendHeaders(
+      {
+        urls: [
+          "https://music.youtube.com/*",
+          "https://*.youtube.com/*",
+          "https://accounts.google.com/*",
+          "https://*.google.com/*",
+        ],
+      },
+      (details, callback) => {
+        const headers = { ...details.requestHeaders };
+        headers["User-Agent"] = this.cleanChromeUA;
+        headers["Sec-CH-UA"] = `"Google Chrome";v="${major}", "Chromium";v="${major}", "Not:A-Brand";v="24"`;
+        headers["Sec-CH-UA-Mobile"] = "?0";
+        headers["Sec-CH-UA-Platform"] = '"Windows"';
+        headers["Sec-CH-UA-Full-Version-List"] = `"Google Chrome";v="${chromeVer}", "Chromium";v="${chromeVer}", "Not:A-Brand";v="24.0.0.0"`;
+        callback({ requestHeaders: headers });
+      }
+    );
+  }
+
+  // Pre-seed EU/GDPR consent cookies so hidden YTM engine in EU/Poland is never trapped on consent.youtube.com
+  private async seedEuConsentCookies() {
+    const existing = await this.ytmSession.cookies.get({
+      url: "https://music.youtube.com",
+      name: "SOCS",
+    });
+    if (existing.length > 0) return;
+
+    const expiry = Math.floor(Date.now() / 1000) + 365 * 86400;
+    const cookiesToSeed = [
+      {
+        url: "https://youtube.com",
+        domain: ".youtube.com",
+        name: "SOCS",
+        value: "CAESEwgDEgk0ODE3Nzk3MjQaAmVuIAEaBgiA_LyaBg",
+        path: "/",
+        secure: true,
+        sameSite: "no_restriction" as const,
+        expirationDate: expiry,
+      },
+      {
+        url: "https://youtube.com",
+        domain: ".youtube.com",
+        name: "CONSENT",
+        value: "YES+cb.20260101-01-p0.en+FX+999",
+        path: "/",
+        secure: true,
+        sameSite: "no_restriction" as const,
+        expirationDate: expiry,
+      },
+    ];
+
+    for (const c of cookiesToSeed) {
+      try {
+        await this.ytmSession.cookies.set(c);
+      } catch {
+        // non-fatal
+      }
+    }
+  }
+
+  public async initHiddenPlayer(warmupVideoId?: string) {
+    await this.seedEuConsentCookies();
+    if (this.engineWin && !this.engineWin.isDestroyed()) return;
+
+    // Pre-warm directly on /watch?v=... (paused & muted) so #movie_player is already mounted!
+    // When user clicks their VERY FIRST track, loadVideoById runs instantly without a full page reload!
+    const seedId = warmupVideoId || "jfKfPfyJRdk";
+    if (!this.pendingTrack) {
+      this.pendingTrack = { videoId: seedId, startSec: 0, autoplay: false };
+    }
+
+    this.engineWin = new BrowserWindow({
+      width: 1024,
+      height: 680,
+      show: false,
+      skipTaskbar: true,
+      webPreferences: {
+        partition: YTM_PARTITION,
+        contextIsolation: true,
+        nodeIntegration: false,
+        backgroundThrottling: false,
+        autoplayPolicy: "no-user-gesture-required",
+      },
+    });
+
+    // Keep muted until user explicitly triggers playback so pre-warming is 100% silent
+    this.engineWin.webContents.setAudioMuted(true);
+    this.engineWin.webContents.setUserAgent(this.cleanChromeUA);
+
+    this.engineWin.on("close", (e) => {
+      if (!this.isQuitting) {
+        e.preventDefault();
+        this.engineWin?.hide();
+      }
+    });
+
+    this.engineWin.webContents.on("dom-ready", () => {
+      void this.onEnginePageReady();
+    });
+
+    this.engineWin.webContents.on("did-finish-load", () => {
+      void this.onEnginePageReady();
+    });
+
+    void this.engineWin.loadURL(`https://music.youtube.com/watch?v=${encodeURIComponent(seedId)}`, {
+      userAgent: this.cleanChromeUA,
+    });
+
+    this.startTelemetryLoop();
+  }
+
+  private async onEnginePageReady() {
+    if (!this.engineWin || this.engineWin.isDestroyed()) return;
+    const url = this.engineWin.webContents.getURL();
+
+    // Auto-accept EU consent screen if Google ever redirects to consent.youtube.com
+    if (url.includes("consent.youtube.com") || url.includes("consent.google.com")) {
+      try {
+        await this.engineWin.webContents.executeJavaScript(`
+          (() => {
+            const btn = document.querySelector(
+              'form[action*="consent"] button[type="submit"], button[aria-label*="Accept"], button[aria-label*="Zaakceptuj"], button[aria-label*="Принять"], form button'
+            );
+            if (btn) btn.click();
+          })();
+        `);
+      } catch {
+        // ignore
+      }
+      return;
+    }
+
+    if (!url.includes("music.youtube.com")) return;
+
+    // Install CSP-exempt player ad-stripper directly in main world via executeJavaScript
+    try {
+      await this.engineWin.webContents.executeJavaScript(`
+        (() => {
+          if (window.__VANISH_HOOKED__) return;
+          window.__VANISH_HOOKED__ = true;
+          const adKeys = ["adPlacements","playerAds","adSlots","adBreakHeartbeatParams","adBreakParams"];
+          const strip = (obj) => {
+            if (!obj || typeof obj !== "object") return;
+            for (const k of adKeys) {
+              if (k in obj) { delete obj[k]; window.__VANISH_ADS_HIT__ = (window.__VANISH_ADS_HIT__ || 0) + 1; }
+            }
+          };
+          const origParse = JSON.parse;
+          JSON.parse = function(text, reviver) {
+            const res = origParse.call(this, text, reviver);
+            if (res && typeof res === "object" && (res.adPlacements || res.playerAds || res.adSlots)) strip(res);
+            return res;
+          };
+          const origFetch = window.fetch;
+          window.fetch = async function(...args) {
+            const u = typeof args[0] === "string" ? args[0] : (args[0] && args[0].url) || "";
+            const r = await origFetch.apply(this, args);
+            if (u.includes("/youtubei/v1/player") || u.includes("/youtubei/v1/next")) {
+              try {
+                const data = await r.clone().json();
+                strip(data);
+                return new Response(JSON.stringify(data), { status: r.status, statusText: r.statusText, headers: r.headers });
+              } catch {}
+            }
+            return r;
+          };
+        })();
+      `);
+    } catch {
+      // ignore transient navigation errors
+    }
+
+    if (!this.engineReady) {
+      this.engineReady = true;
+      this.onReady();
+    }
+
+    // If a track was requested and we navigated to /watch?v=..., ensure it starts playing cleanly!
+    if (this.pendingTrack && url.includes(`v=${this.pendingTrack.videoId}`)) {
+      const target = this.pendingTrack;
+      void this.ensureWatchPlayback(target);
+    }
+  }
+
+  private async ensureWatchPlayback(target: PendingTrack) {
+    if (!this.engineWin || this.engineWin.isDestroyed()) return;
+    const vol = this.desiredVolume;
+    const muted = this.desiredMuted;
+    const rate = this.desiredRate;
+
+    try {
+      await this.engineWin.webContents.executeJavaScript(`
+        (async () => {
+          const wait = (ms) => new Promise((r) => setTimeout(r, ms));
+          for (let i = 0; i < 24; i++) {
+            // Dismiss "Are you still listening?" or promo dialogs if present
+            const confirmBtn = document.querySelector('ytmusic-you-there-renderer button, tp-yt-paper-dialog #button');
+            if (confirmBtn) confirmBtn.click();
+
+            const p = document.querySelector('#movie_player');
+            const v = document.querySelector('video.html5-main-video') || document.querySelector('video');
+            if (v && (v.readyState >= 1 || (p && typeof p.playVideo === 'function'))) {
+              if (!${target.autoplay}) {
+                if (p && typeof p.pauseVideo === 'function') p.pauseVideo();
+                v.pause();
+                break;
+              }
+              if (p && typeof p.setVolume === 'function') {
+                if (${muted}) p.mute && p.mute();
+                else p.unMute && p.unMute();
+                p.setVolume(${vol});
+                p.setPlaybackRate && p.setPlaybackRate(${rate});
+              }
+              v.muted = ${muted};
+              v.volume = ${vol} / 100;
+              v.playbackRate = ${rate};
+              if (${target.startSec} > 0.5 && Math.abs(v.currentTime - ${target.startSec}) > 2) {
+                if (p && p.seekTo) p.seekTo(${target.startSec}, true);
+                else v.currentTime = ${target.startSec};
+              }
+              if (p && typeof p.playVideo === 'function') p.playVideo();
+              await v.play().catch(() => {});
+              if (!v.paused && v.readyState >= 2) break;
+            }
+            await wait(160);
+          }
+        })();
+      `);
+      await this.applyEqualizerToPage();
+    } catch {
+      // ignore navigation abort
+    }
+  }
+
+  public async setEqualizer(eq: EqualizerConfig) {
+    this.equalizer = {
+      enabled: Boolean(eq.enabled),
+      preset: eq.preset || "custom",
+      preamp: Math.max(-12, Math.min(12, Number(eq.preamp) || 0)),
+      bassBoost: Math.max(0, Math.min(100, Number(eq.bassBoost) || 0)),
+      limiter: Boolean(eq.limiter),
+      bands: Array.from({ length: 10 }, (_, i) =>
+        Math.max(-12, Math.min(12, Number(eq.bands?.[i]) || 0))
+      ),
+    };
+    await this.applyEqualizerToPage();
+  }
+
+  public async applyEqualizerToPage(): Promise<{ attached: boolean; state: string; bands: number } | null> {
+    if (!this.engineWin || this.engineWin.isDestroyed()) return null;
+    const url = this.engineWin.webContents.getURL();
+    if (!url.includes("music.youtube.com")) return null;
+
+    const eqJson = JSON.stringify(this.equalizer);
+    try {
+      return await this.engineWin.webContents.executeJavaScript(`
+        (() => {
+          const eq = ${eqJson};
+          const v = document.querySelector('video.html5-main-video') || document.querySelector('video');
+          if (!v) return null;
+
+          const FREQS = [32, 64, 125, 250, 500, 1000, 2000, 4000, 8000, 16000];
+          let graph = v.__vanishEqGraph;
+          if (!graph) {
+            const AudioCtx = window.AudioContext || window.webkitAudioContext;
+            if (!AudioCtx) return null;
+            const ctx = new AudioCtx();
+            const source = ctx.createMediaElementSource(v);
+            const preamp = ctx.createGain();
+            const bassShelf = ctx.createBiquadFilter();
+            bassShelf.type = 'lowshelf';
+            bassShelf.frequency.value = 85;
+            bassShelf.gain.value = 0;
+
+            const filters = FREQS.map((freq, idx) => {
+              const f = ctx.createBiquadFilter();
+              f.type = idx === 0 ? 'lowshelf' : idx === FREQS.length - 1 ? 'highshelf' : 'peaking';
+              f.frequency.value = freq;
+              f.Q.value = 1.41;
+              f.gain.value = 0;
+              return f;
+            });
+
+            const compressor = ctx.createDynamicsCompressor();
+            compressor.threshold.value = -3;
+            compressor.knee.value = 8;
+            compressor.ratio.value = 12;
+            compressor.attack.value = 0.003;
+            compressor.release.value = 0.18;
+
+            const analyser = ctx.createAnalyser();
+            analyser.fftSize = 128;
+            analyser.smoothingTimeConstant = 0.72;
+
+            source.connect(preamp);
+            preamp.connect(bassShelf);
+            let prev = bassShelf;
+            for (const f of filters) {
+              prev.connect(f);
+              prev = f;
+            }
+            prev.connect(compressor);
+            compressor.connect(analyser);
+            analyser.connect(ctx.destination);
+
+            graph = {
+              ctx,
+              source,
+              preamp,
+              bassShelf,
+              filters,
+              compressor,
+              analyser,
+              lastFilter: prev,
+              limiterConnected: true,
+              bins: new Uint8Array(analyser.frequencyBinCount),
+            };
+            v.__vanishEqGraph = graph;
+          }
+
+          if (graph.ctx.state === 'suspended') {
+            graph.ctx.resume().catch(() => {});
+          }
+
+          const now = graph.ctx.currentTime;
+          const active = Boolean(eq.enabled);
+          const targetPreamp = active ? Math.pow(10, (eq.preamp || 0) / 20) : 1.0;
+          graph.preamp.gain.setTargetAtTime(targetPreamp, now, 0.02);
+
+          const bassDb = active ? (eq.bassBoost || 0) * 0.12 : 0;
+          graph.bassShelf.gain.setTargetAtTime(bassDb, now, 0.02);
+
+          for (let i = 0; i < graph.filters.length; i++) {
+            const gainDb = active ? (eq.bands[i] || 0) : 0;
+            graph.filters[i].gain.setTargetAtTime(gainDb, now, 0.02);
+          }
+
+          // Toggle DynamicsCompressor soft limiter cleanly
+          const wantLimiter = active && Boolean(eq.limiter);
+          if (wantLimiter !== graph.limiterConnected) {
+            try {
+              graph.lastFilter.disconnect();
+              graph.compressor.disconnect();
+              if (wantLimiter) {
+                graph.lastFilter.connect(graph.compressor);
+                graph.compressor.connect(graph.analyser);
+              } else {
+                graph.lastFilter.connect(graph.analyser);
+              }
+              graph.limiterConnected = wantLimiter;
+            } catch {}
+          }
+
+          return { attached: true, state: graph.ctx.state, bands: graph.filters.length };
+        })();
+      `);
+    } catch {
+      return null;
+    }
+  }
+
+  public async playTrack(videoId: string, startSec = 0, autoplay = true) {
+    if (!this.engineWin || this.engineWin.isDestroyed()) {
+      await this.initHiddenPlayer();
+    }
+    if (!this.engineWin || this.engineWin.isDestroyed()) return;
+
+    this.lastEndedKey = "";
+    this.pendingTrack = { videoId, startSec, autoplay };
+    this.engineWin.webContents.setAudioMuted(this.desiredMuted);
+
+    const currentUrl = this.engineWin.webContents.getURL();
+    if (currentUrl.includes("music.youtube.com/watch")) {
+      try {
+        const result = await this.engineWin.webContents.executeJavaScript(`
+          (() => {
+            const p = document.querySelector('#movie_player');
+            const v = document.querySelector('video.html5-main-video') || document.querySelector('video');
+            if (p && typeof p.loadVideoById === 'function') {
+              if (${autoplay}) {
+                p.loadVideoById({ videoId: ${JSON.stringify(videoId)}, startSeconds: ${Number(startSec || 0)} });
+                p.playVideo && p.playVideo();
+              } else if (typeof p.cueVideoById === 'function') {
+                p.cueVideoById({ videoId: ${JSON.stringify(videoId)}, startSeconds: ${Number(startSec || 0)} });
+              } else {
+                p.loadVideoById({ videoId: ${JSON.stringify(videoId)}, startSeconds: ${Number(startSec || 0)} });
+                setTimeout(() => p.pauseVideo && p.pauseVideo(), 200);
+              }
+              if (${this.desiredMuted}) p.mute && p.mute();
+              else p.unMute && p.unMute();
+              p.setVolume && p.setVolume(${this.desiredVolume});
+              p.setPlaybackRate && p.setPlaybackRate(${this.desiredRate});
+              if (v) {
+                v.muted = ${this.desiredMuted};
+                v.volume = ${this.desiredVolume} / 100;
+                v.playbackRate = ${this.desiredRate};
+                if (v.__vanishEqGraph && v.__vanishEqGraph.ctx && v.__vanishEqGraph.ctx.state === 'suspended') {
+                  v.__vanishEqGraph.ctx.resume().catch(() => {});
+                }
+                if (${autoplay}) v.play().catch(() => {});
+              }
+              return 'loaded';
+            }
+            return 'navigate';
+          })();
+        `);
+        if (result === "loaded") {
+          void this.applyEqualizerToPage();
+          return;
+        }
+      } catch {
+        // fallback to full watch navigation below
+      }
+    }
+
+    // Load the YouTube Music watch page directly (guaranteed to mount #movie_player & <video>!)
+    const watchUrl = `https://music.youtube.com/watch?v=${encodeURIComponent(videoId)}`;
+    void this.engineWin.loadURL(watchUrl, { userAgent: this.cleanChromeUA });
+  }
+
+  public async play() {
+    if (!this.engineWin || this.engineWin.isDestroyed()) return;
+    this.engineWin.webContents.setAudioMuted(this.desiredMuted);
+    const url = this.engineWin.webContents.getURL();
+    if (this.pendingTrack && !url.includes("music.youtube.com/watch")) {
+      await this.playTrack(this.pendingTrack.videoId, this.pendingTrack.startSec, true);
+      return;
+    }
+    if (this.pendingTrack) this.pendingTrack.autoplay = true;
+    try {
+      await this.engineWin.webContents.executeJavaScript(`
+        (() => {
+          const p = document.querySelector('#movie_player');
+          const v = document.querySelector('video.html5-main-video') || document.querySelector('video');
+          if (p && p.unMute && !${this.desiredMuted}) p.unMute();
+          if (p && p.setVolume) p.setVolume(${this.desiredVolume});
+          if (p && p.playVideo) p.playVideo();
+          if (v) {
+            v.muted = ${this.desiredMuted};
+            v.volume = ${this.desiredVolume} / 100;
+            v.play().catch(() => {});
+          }
+        })();
+      `);
+    } catch {
+      // ignore
+    }
+  }
+
+  public async pause() {
+    if (!this.engineWin || this.engineWin.isDestroyed()) return;
+    try {
+      await this.engineWin.webContents.executeJavaScript(`
+        (() => {
+          const p = document.querySelector('#movie_player');
+          const v = document.querySelector('video.html5-main-video') || document.querySelector('video');
+          if (p && p.pauseVideo) p.pauseVideo();
+          if (v) v.pause();
+        })();
+      `);
+    } catch {
+      // ignore
+    }
+  }
+
+  public async seekTo(sec: number) {
+    if (!this.engineWin || this.engineWin.isDestroyed()) return;
+    const target = Math.max(0, Number(sec) || 0);
+    if (this.pendingTrack) this.pendingTrack.startSec = target;
+    try {
+      await this.engineWin.webContents.executeJavaScript(`
+        (() => {
+          const p = document.querySelector('#movie_player');
+          const v = document.querySelector('video.html5-main-video') || document.querySelector('video');
+          if (p && p.seekTo) p.seekTo(${target}, true);
+          else if (v) v.currentTime = ${target};
+        })();
+      `);
+    } catch {
+      // ignore
+    }
+  }
+
+  public async setVolume(vol: number) {
+    this.desiredVolume = Math.max(0, Math.min(100, Math.round(vol)));
+    this.desiredMuted = this.desiredVolume === 0;
+    if (!this.engineWin || this.engineWin.isDestroyed()) return;
+    this.engineWin.webContents.setAudioMuted(this.desiredMuted);
+    try {
+      await this.engineWin.webContents.executeJavaScript(`
+        (() => {
+          const p = document.querySelector('#movie_player');
+          const v = document.querySelector('video.html5-main-video') || document.querySelector('video');
+          if (p && p.setVolume) {
+            if (${this.desiredVolume} > 0 && p.isMuted && p.isMuted()) p.unMute && p.unMute();
+            p.setVolume(${this.desiredVolume});
+          }
+          if (v) {
+            v.muted = ${this.desiredMuted};
+            v.volume = ${this.desiredVolume} / 100;
+          }
+        })();
+      `);
+    } catch {
+      // ignore
+    }
+  }
+
+  public async setMuted(muted: boolean) {
+    this.desiredMuted = Boolean(muted);
+    if (!this.engineWin || this.engineWin.isDestroyed()) return;
+    this.engineWin.webContents.setAudioMuted(this.desiredMuted);
+    try {
+      await this.engineWin.webContents.executeJavaScript(`
+        (() => {
+          const p = document.querySelector('#movie_player');
+          const v = document.querySelector('video.html5-main-video') || document.querySelector('video');
+          if (p) { if (${this.desiredMuted}) p.mute && p.mute(); else p.unMute && p.unMute(); }
+          if (v) v.muted = ${this.desiredMuted};
+        })();
+      `);
+    } catch {
+      // ignore
+    }
+  }
+
+  public async setRate(rate: number) {
+    this.desiredRate = Math.max(0.5, Math.min(2.0, Number(rate) || 1.0));
+    if (!this.engineWin || this.engineWin.isDestroyed()) return;
+    try {
+      await this.engineWin.webContents.executeJavaScript(`
+        (() => {
+          const p = document.querySelector('#movie_player');
+          const v = document.querySelector('video.html5-main-video') || document.querySelector('video');
+          if (p && p.setPlaybackRate) p.setPlaybackRate(${this.desiredRate});
+          if (v) v.playbackRate = ${this.desiredRate};
+        })();
+      `);
+    } catch {
+      // ignore
+    }
+  }
+
+  public setMemorySaver(enabled: boolean) {
+    this.memorySaver = Boolean(enabled);
+  }
+
+  private startTelemetryLoop() {
+    if (this.pollTimer) clearTimeout(this.pollTimer);
+
+    const step = async () => {
+      if (this.isQuitting) return;
+      if (this.engineWin && !this.engineWin.isDestroyed()) {
+        const url = this.engineWin.webContents.getURL();
+        if (url.includes("music.youtube.com/watch")) {
+          try {
+            const snap = await this.engineWin.webContents.executeJavaScript(`
+              (() => {
+                const p = document.querySelector('#movie_player');
+                const v = document.querySelector('video.html5-main-video') || document.querySelector('video');
+                let adSkipped = false;
+                if (p && v) {
+                  const isAd =
+                    p.classList.contains('ad-showing') ||
+                    p.classList.contains('ad-interrupting') ||
+                    Boolean(document.querySelector('.ytp-ad-player-overlay, .ytp-ad-module .ytp-ad-text'));
+                  if (isAd) {
+                    adSkipped = true;
+                    v.muted = true;
+                    if (Number.isFinite(v.duration) && v.duration > 0) v.currentTime = v.duration;
+                    const skip = document.querySelector('.ytp-ad-skip-button, .ytp-ad-skip-button-modern, .ytp-skip-ad-button');
+                    if (skip) skip.click();
+                  }
+                }
+                const adsHit = window.__VANISH_ADS_HIT__ || 0;
+                window.__VANISH_ADS_HIT__ = 0;
+                if (!v) return null;
+                const currentTime = Number.isFinite(v.currentTime) ? v.currentTime : 0;
+                const duration = Number.isFinite(v.duration) ? v.duration : 0;
+                const pState = p && typeof p.getPlayerState === 'function' ? p.getPlayerState() : -1;
+                const isPlaying = !adSkipped && !v.paused && !v.ended && v.readyState >= 2;
+                const isBuffering = !adSkipped && !v.paused && v.readyState < 3;
+                const ended = !adSkipped && duration > 3 && (v.ended || pState === 0);
+                const videoId = new URLSearchParams(window.location.search).get('v') || 'active';
+
+                // Read real live 5-band FFT spectrum from our Web Audio AnalyserNode when attached!
+                let liveSpectrum = null;
+                const g = v.__vanishEqGraph;
+                if (g && g.analyser && isPlaying) {
+                  if (g.ctx.state === 'suspended') g.ctx.resume().catch(() => {});
+                  g.analyser.getByteFrequencyData(g.bins);
+                  const ranges = [[1, 3], [3, 7], [7, 14], [14, 26], [26, 46]];
+                  const bands = ranges.map(([lo, hi]) => {
+                    let sum = 0;
+                    for (let i = lo; i < Math.min(hi, g.bins.length); i++) sum += g.bins[i];
+                    const avg = sum / Math.max(1, Math.min(hi, g.bins.length) - lo);
+                    return Math.max(0.14, Math.min(0.98, Number((avg / 215).toFixed(3))));
+                  });
+                  if (bands.some((b) => b > 0.17)) liveSpectrum = bands;
+                }
+
+                return {
+                  currentTime,
+                  duration,
+                  isPlaying,
+                  isBuffering,
+                  volume: Math.round(v.volume * 100),
+                  muted: v.muted,
+                  ended,
+                  adSkipped,
+                  adsHit,
+                  videoId,
+                  hasEq: Boolean(g),
+                  liveSpectrum
+                };
+              })();
+            `);
+
+            if (snap) {
+              if (!snap.hasEq && snap.isPlaying) {
+                void this.applyEqualizerToPage();
+              }
+              if (snap.adSkipped || snap.adsHit > 0) {
+                for (let k = 0; k < (snap.adsHit || 1); k++) this.onAdBlocked();
+              }
+              const t = snap.currentTime * 4.4 + Date.now() * 0.0024;
+              const spectrum = snap.liveSpectrum
+                ? snap.liveSpectrum
+                : snap.isPlaying
+                  ? [0, 1, 2, 3, 4].map((i) => {
+                      const wave =
+                        0.46 +
+                        0.28 * Math.sin(t * (1.08 + i * 0.34) + i * 1.35) +
+                        0.18 * Math.cos(t * (1.8 - i * 0.22) + i * 0.65);
+                      return Math.max(0.16, Math.min(0.98, Number(wave.toFixed(3))));
+                    })
+                  : [0.14, 0.18, 0.15, 0.2, 0.14];
+
+              this.onTelemetry({
+                currentTime: snap.currentTime,
+                duration: snap.duration,
+                isPlaying: snap.isPlaying,
+                isBuffering: snap.isBuffering,
+                volume: this.desiredVolume,
+                muted: this.desiredMuted,
+                spectrum,
+                ended: snap.ended,
+                adSkipped: snap.adSkipped,
+              });
+
+              const endKey = `${snap.videoId}_${Math.round(snap.duration)}`;
+              if (snap.ended && this.lastEndedKey !== endKey) {
+                this.lastEndedKey = endKey;
+                this.onEnded();
+              }
+            }
+          } catch {
+            // ignore transient frame reload
+          }
+        }
+      }
+
+      this.pollTimer = setTimeout(step, this.memorySaver ? 1000 : 450);
+    };
+
+    this.pollTimer = setTimeout(step, 800);
+  }
+
+  public async hasAuthCookies(): Promise<boolean> {
+    const cookies = await this.ytmSession.cookies.get({ url: "https://music.youtube.com" });
+    return cookies.some((c) => c.name === "SAPISID" || c.name === "__Secure-3PAPISID");
+  }
+
+  public async openGoogleLogin(): Promise<void> {
+    if (this.authWin && !this.authWin.isDestroyed()) {
+      this.authWin.focus();
+      return;
+    }
+
+    // Clear stale accounts.google.com rejection cookies if not yet signed in
+    if (!(await this.hasAuthCookies())) {
+      try {
+        const acctCookies = await this.ytmSession.cookies.get({ domain: "accounts.google.com" });
+        for (const c of acctCookies) {
+          const scheme = c.secure ? "https" : "http";
+          const host = c.domain?.startsWith(".")
+            ? c.domain.slice(1)
+            : c.domain || "accounts.google.com";
+          await this.ytmSession.cookies.remove(`${scheme}://${host}${c.path || "/"}`, c.name);
+        }
+      } catch {
+        // non-fatal
+      }
+    }
+
+    this.authWin = new BrowserWindow({
+      width: 540,
+      height: 720,
+      title: "Vanish Sound — Google",
+      backgroundColor: "#0c0c10",
+      autoHideMenuBar: true,
+      webPreferences: {
+        partition: YTM_PARTITION,
+        contextIsolation: true,
+        nodeIntegration: false,
+        sandbox: true,
+      },
+    });
+
+    this.authWin.webContents.setUserAgent(this.cleanChromeUA);
+
+    // Exact pear-desktop / YouTube Music sign-in flow URL
+    const loginUrl =
+      "https://accounts.google.com/ServiceLogin?ltmpl=music&service=youtube&continue=https%3A%2F%2Fwww.youtube.com%2Fsignin%3Faction_handle_signin%3Dtrue%26next%3Dhttps%253A%252F%252Fmusic.youtube.com%252F";
+
+    const checkLoggedIn = async (currentUrl: string) => {
+      if (currentUrl.startsWith("https://music.youtube.com")) {
+        if (await this.hasAuthCookies()) {
+          this.closeAuthAndReload();
+        }
+      }
+    };
+
+    this.authWin.webContents.on("did-navigate", (_ev, url) => {
+      void checkLoggedIn(url);
+    });
+    this.authWin.webContents.on("did-navigate-in-page", (_ev, url) => {
+      void checkLoggedIn(url);
+    });
+
+    const poll = setInterval(async () => {
+      if (!this.authWin || this.authWin.isDestroyed()) {
+        clearInterval(poll);
+        return;
+      }
+      const url = this.authWin.webContents.getURL();
+      if (url.startsWith("https://music.youtube.com") && (await this.hasAuthCookies())) {
+        clearInterval(poll);
+        this.closeAuthAndReload();
+      }
+    }, 1000);
+
+    this.authWin.on("closed", () => {
+      clearInterval(poll);
+      this.authWin = null;
+      this.onAuthCompleted();
+    });
+
+    void this.authWin.loadURL(loginUrl, { userAgent: this.cleanChromeUA });
+  }
+
+  private closeAuthAndReload() {
+    if (this.authWin && !this.authWin.isDestroyed()) {
+      this.authWin.close();
+      this.authWin = null;
+    }
+    if (this.engineWin && !this.engineWin.isDestroyed()) {
+      const target = this.pendingTrack
+        ? `https://music.youtube.com/watch?v=${encodeURIComponent(this.pendingTrack.videoId)}`
+        : "https://music.youtube.com/";
+      void this.engineWin.loadURL(target, { userAgent: this.cleanChromeUA });
+    }
+    this.onAuthCompleted();
+  }
+
+  public async logoutGoogle(): Promise<void> {
+    await this.ytmSession.clearStorageData({
+      storages: ["cookies", "localstorage", "indexdb", "serviceworkers"],
+    });
+    await this.seedEuConsentCookies();
+    if (this.engineWin && !this.engineWin.isDestroyed()) {
+      void this.engineWin.loadURL("https://music.youtube.com/", {
+        userAgent: this.cleanChromeUA,
+      });
+    }
+    this.onAuthCompleted();
+  }
+
+  // Universal session importer: supports cURL (bash & Windows cmd), Copy as fetch, raw Cookie header, and Netscape cookies.txt
+  public async importCookiesString(rawInput: string): Promise<boolean> {
+    const cleaned = rawInput.replace(/\^\r?\n/g, " ").replace(/\^"/g, '"').replace(/\^%/g, "%").trim();
+    const cookiePairs: Array<{ name: string; value: string; domain?: string }> = [];
+
+    // 1. Check Netscape cookies.txt format (tab-separated lines)
+    const lines = cleaned.split(/\r?\n/);
+    const netscapeLines = lines.filter((l) => !l.startsWith("#") && l.split("\t").length >= 7);
+    if (netscapeLines.length > 0) {
+      for (const line of netscapeLines) {
+        const cols = line.split("\t");
+        const domain = cols[0]?.trim();
+        const name = cols[5]?.trim();
+        const value = cols[6]?.trim();
+        if (name && value && (domain.includes("youtube.com") || domain.includes("google.com"))) {
+          cookiePairs.push({ name, value, domain: domain.includes("youtube.com") ? ".youtube.com" : ".google.com" });
+        }
+      }
+    } else {
+      // 2. Extract from cURL (-b '...' or -H 'cookie: ...') or fetch ("cookie": "...") or raw string
+      let rawHeader = cleaned;
+      const match =
+        cleaned.match(/-b\s+['"]([^'"]+)['"]/i) ||
+        cleaned.match(/-H\s+['"]cookie:\s*([^'"]+)['"]/i) ||
+        cleaned.match(/["']cookie["']\s*:\s*["']([^"']+)["']/i) ||
+        cleaned.match(/^cookie:\s*(.+)$/im);
+      if (match && match[1]) {
+        rawHeader = match[1];
+      }
+
+      for (const pair of rawHeader.split(";").map((s) => s.trim()).filter(Boolean)) {
+        const idx = pair.indexOf("=");
+        if (idx <= 0) continue;
+        const name = pair.slice(0, idx).trim();
+        const value = pair.slice(idx + 1).trim();
+        if (name && value && !name.includes(" ")) {
+          cookiePairs.push({ name, value, domain: ".youtube.com" });
+        }
+      }
+    }
+
+    let imported = 0;
+    const expiry = Math.floor(Date.now() / 1000) + 365 * 86400;
+
+    for (const item of cookiePairs) {
+      try {
+        await this.ytmSession.cookies.set({
+          url: "https://music.youtube.com",
+          name: item.name,
+          value: item.value,
+          domain: item.domain || ".youtube.com",
+          path: "/",
+          secure: true,
+          sameSite: "no_restriction",
+          expirationDate: expiry,
+        });
+        imported += 1;
+      } catch {
+        // ignore invalid cookie entries
+      }
+    }
+
+    if (imported > 0) {
+      if (this.engineWin && !this.engineWin.isDestroyed()) {
+        const target = this.pendingTrack
+          ? `https://music.youtube.com/watch?v=${encodeURIComponent(this.pendingTrack.videoId)}`
+          : "https://music.youtube.com/";
+        void this.engineWin.loadURL(target, {
+          userAgent: this.cleanChromeUA,
+        });
+      }
+      this.onAuthCompleted();
+    }
+    return await this.hasAuthCookies();
+  }
+
+  public destroy() {
+    this.isQuitting = true;
+    if (this.pollTimer) clearTimeout(this.pollTimer);
+    if (this.authWin && !this.authWin.isDestroyed()) this.authWin.destroy();
+    if (this.engineWin && !this.engineWin.isDestroyed()) this.engineWin.destroy();
+  }
+}
