@@ -17,9 +17,10 @@ import { formatTime } from "../lib/format";
 import { useT } from "../i18n/translations";
 import { Artwork } from "../components/Artwork";
 import { ScrubBar } from "../components/ScrubBar";
-import type { AppSettings, PlaybackState } from "../types/music";
+import type { AppSettings, PlaybackState, Track } from "../types/music";
 
 interface TickPayload {
+  track?: Track | null;
   currentTime: number;
   duration: number;
   isPlaying: boolean;
@@ -49,32 +50,50 @@ export const DynamicIslandApp: React.FC = () => {
 
   useEffect(() => {
     api.setIslandIgnoreMouse(true);
-    let offPb: (() => void) | undefined;
-    let offTick: (() => void) | undefined;
-    let offSet: (() => void) | undefined;
+    let active = true;
+
+    // Register IPC listeners synchronously BEFORE awaiting initial state so zero events are ever missed
+    const offPb = api.listenEvent<PlaybackState>("playback-state", (nextPb) => {
+      if (!active) return;
+      setPlayback(nextPb);
+    });
+    const offTick = api.listenEvent<TickPayload>("playback-tick", (tick) => {
+      if (!active) return;
+      let trackChanged = false;
+      setPlayback((prev) => {
+        const nextTrack = tick.track !== undefined ? tick.track : prev.track;
+        if (nextTrack?.id && nextTrack.id !== prev.track?.id) {
+          trackChanged = true;
+        }
+        return {
+          ...prev,
+          track: nextTrack,
+          currentTime: tick.currentTime,
+          duration: tick.duration || nextTrack?.durationSec || prev.duration,
+          isPlaying: tick.isPlaying,
+          isBuffering: tick.isBuffering,
+          spectrum: tick.spectrum,
+        };
+      });
+      if (trackChanged) {
+        void api.getPlaybackState().then((fresh) => {
+          if (active) setPlayback(fresh);
+        });
+      }
+    });
+    const offSet = api.listenEvent<AppSettings>("settings-updated", (nextSt) => {
+      if (!active) return;
+      setSettings(nextSt);
+      setPinned(nextSt.island.pinned);
+    });
 
     void (async () => {
       const [pb, st] = await Promise.all([api.getPlaybackState(), api.getSettings()]);
+      if (!active) return;
       setPlayback(pb);
       setSettings(st);
       setPinned(st.island.pinned);
       lastToastSeq.current = pb.toastSeq || 0;
-
-      offPb = api.listenEvent<PlaybackState>("playback-state", (nextPb) => setPlayback(nextPb));
-      offTick = api.listenEvent<TickPayload>("playback-tick", (tick) => {
-        setPlayback((prev) => ({
-          ...prev,
-          currentTime: tick.currentTime,
-          duration: tick.duration || prev.duration,
-          isPlaying: tick.isPlaying,
-          isBuffering: tick.isBuffering,
-          spectrum: tick.spectrum,
-        }));
-      });
-      offSet = api.listenEvent<AppSettings>("settings-updated", (nextSt) => {
-        setSettings(nextSt);
-        setPinned(nextSt.island.pinned);
-      });
     })();
 
     // Safety net: if cursor exits the transparent window fast, always collapse & re-enable click-through
@@ -111,9 +130,10 @@ export const DynamicIslandApp: React.FC = () => {
     }
 
     return () => {
-      offPb?.();
-      offTick?.();
-      offSet?.();
+      active = false;
+      offPb();
+      offTick();
+      offSet();
       document.removeEventListener("mouseleave", handleDocLeave);
       if (previewInt) clearInterval(previewInt);
     };
@@ -213,7 +233,16 @@ export const DynamicIslandApp: React.FC = () => {
               transition={{ duration: 0.12 }}
             >
               <div className={`island-mini-art ${playback.isPlaying ? "spinning" : ""}`}>
-                <Artwork src={track?.thumbnail || "./logo.svg"} iconSize={13} />
+                <Artwork
+                  key={track?.id || "idle"}
+                  src={track?.thumbnail || "./logo.svg"}
+                  fallbackSrc={
+                    track?.id
+                      ? `https://i.ytimg.com/vi/${encodeURIComponent(track.id)}/hqdefault.jpg`
+                      : "./logo.svg"
+                  }
+                  iconSize={13}
+                />
               </div>
 
               <div
@@ -261,7 +290,17 @@ export const DynamicIslandApp: React.FC = () => {
                   onClick={() => void api.islandAction("show_main")}
                   title={t.openMainWindow}
                 >
-                  <Artwork src={track?.thumbnail} alt={track?.title} iconSize={24} />
+                  <Artwork
+                    key={track?.id || "idle"}
+                    src={track?.thumbnail}
+                    fallbackSrc={
+                      track?.id
+                        ? `https://i.ytimg.com/vi/${encodeURIComponent(track.id)}/hqdefault.jpg`
+                        : null
+                    }
+                    alt={track?.title}
+                    iconSize={24}
+                  />
                 </motion.div>
 
                 <div className="island-meta">

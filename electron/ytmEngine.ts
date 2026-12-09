@@ -63,6 +63,7 @@ export class YtmChromiumEngine {
   };
   private pendingTrack: PendingTrack | null = null;
   private lastEndedKey = "";
+  private lastTrackSwitchAt = 0;
   private pollTimer: NodeJS.Timeout | null = null;
   private engineReady = false;
 
@@ -473,6 +474,7 @@ export class YtmChromiumEngine {
     if (!this.engineWin || this.engineWin.isDestroyed()) return;
 
     this.lastEndedKey = "";
+    this.lastTrackSwitchAt = Date.now();
     this.pendingTrack = { videoId, startSec, autoplay };
     this.engineWin.webContents.setAudioMuted(this.desiredMuted);
 
@@ -481,6 +483,8 @@ export class YtmChromiumEngine {
       try {
         const result = await this.engineWin.webContents.executeJavaScript(`
           (() => {
+            window.__VANISH_EXPECTED_VID__ = ${JSON.stringify(videoId)};
+            window.__VANISH_ENDED_VID__ = null;
             const p = document.querySelector('#movie_player');
             const v = document.querySelector('video.html5-main-video') || document.querySelector('video');
             if (p && typeof p.loadVideoById === 'function') {
@@ -682,13 +686,38 @@ export class YtmChromiumEngine {
                 const adsHit = window.__VANISH_ADS_HIT__ || 0;
                 window.__VANISH_ADS_HIT__ = 0;
                 if (!v) return null;
+
+                // Attach instant DOM ended & player state listeners so YTM web autoplay can never hijack the next song
+                if (!v.__vanishEndedHooked) {
+                  v.__vanishEndedHooked = true;
+                  v.addEventListener('ended', () => {
+                    const vd = p && typeof p.getVideoData === 'function' ? p.getVideoData() : null;
+                    window.__VANISH_ENDED_VID__ = (vd && vd.video_id) || window.__VANISH_EXPECTED_VID__ || 'ended';
+                    try { v.pause(); if (p && p.pauseVideo) p.pauseVideo(); } catch {}
+                  });
+                }
+                if (p && !p.__vanishStateHooked && typeof p.addEventListener === 'function') {
+                  p.__vanishStateHooked = true;
+                  try {
+                    p.addEventListener('onStateChange', (st) => {
+                      if (st === 0) {
+                        const vd = typeof p.getVideoData === 'function' ? p.getVideoData() : null;
+                        window.__VANISH_ENDED_VID__ = (vd && vd.video_id) || window.__VANISH_EXPECTED_VID__ || 'ended';
+                        try { if (p.pauseVideo) p.pauseVideo(); } catch {}
+                      }
+                    });
+                  } catch {}
+                }
+
                 const currentTime = Number.isFinite(v.currentTime) ? v.currentTime : 0;
                 const duration = Number.isFinite(v.duration) ? v.duration : 0;
                 const pState = p && typeof p.getPlayerState === 'function' ? p.getPlayerState() : -1;
                 const isPlaying = !adSkipped && !v.paused && !v.ended && v.readyState >= 2;
                 const isBuffering = !adSkipped && !v.paused && v.readyState < 3;
-                const ended = !adSkipped && duration > 3 && (v.ended || pState === 0);
-                const videoId = new URLSearchParams(window.location.search).get('v') || 'active';
+                const endedEvent = Boolean(window.__VANISH_ENDED_VID__);
+                const ended = !adSkipped && (endedEvent || (duration > 3 && (v.ended || pState === 0)));
+                const vData = p && typeof p.getVideoData === 'function' ? p.getVideoData() : null;
+                const actualVideoId = (vData && vData.video_id) || new URLSearchParams(window.location.search).get('v') || '';
 
                 // Read real live 5-band FFT spectrum from our Web Audio AnalyserNode when attached!
                 let liveSpectrum = null;
@@ -716,7 +745,7 @@ export class YtmChromiumEngine {
                   ended,
                   adSkipped,
                   adsHit,
-                  videoId,
+                  videoId: actualVideoId,
                   hasEq: Boolean(g),
                   liveSpectrum
                 };
@@ -755,9 +784,21 @@ export class YtmChromiumEngine {
                 adSkipped: snap.adSkipped,
               });
 
-              const endKey = `${snap.videoId}_${Math.round(snap.duration)}`;
-              if (snap.ended && this.lastEndedKey !== endKey) {
+              const expectedVid = this.pendingTrack?.videoId || "";
+              const rogueAutoplay =
+                Boolean(this.pendingTrack?.autoplay) &&
+                Boolean(expectedVid) &&
+                Boolean(snap.videoId) &&
+                snap.videoId !== expectedVid &&
+                !snap.adSkipped &&
+                Date.now() - this.lastTrackSwitchAt > 3000;
+
+              const endKey = `${expectedVid || snap.videoId}_${this.lastTrackSwitchAt}`;
+              if ((snap.ended || rogueAutoplay) && this.lastEndedKey !== endKey) {
                 this.lastEndedKey = endKey;
+                if (rogueAutoplay) {
+                  void this.pause();
+                }
                 this.onEnded();
               }
             }

@@ -35,9 +35,10 @@ export class DynamicIslandWindow {
     return { x, y };
   }
 
-  public create(cfg: DynamicIslandConfig) {
+  public create(cfg: DynamicIslandConfig, onLoaded?: () => void) {
     if (this.win && !this.win.isDestroyed()) {
       this.applyConfig(cfg);
+      onLoaded?.();
       return;
     }
 
@@ -92,10 +93,15 @@ export class DynamicIslandWindow {
       }
     });
 
+    this.win.webContents.on("did-finish-load", () => {
+      onLoaded?.();
+    });
+
     this.win.once("ready-to-show", () => {
       if (cfg.enabled) {
         this.win?.showInactive();
       }
+      onLoaded?.();
     });
 
     if (this.isDev) {

@@ -98,6 +98,7 @@ function createMainWindow() {
       preload: path.join(__dirname, "preload.cjs"),
       contextIsolation: true,
       nodeIntegration: false,
+      backgroundThrottling: false,
     },
   });
 
@@ -351,11 +352,6 @@ function wireIpc() {
   // Playback Controls
   ipcMain.handle("play-track", async (_ev, { track, startSec = 0, autoplay = true }) => {
     const tr = track as Track;
-    storage.pushHistory(library, tr);
-    library.lastSession.track = tr;
-    library.lastSession.positionSec = startSec;
-    storage.saveLibrary(library);
-
     playback.track = tr;
     playback.currentTime = startSec;
     playback.duration = tr.durationSec || 0;
@@ -366,8 +362,18 @@ function wireIpc() {
     playback.toastText = `${tr.title} — ${tr.artist}`;
     playback.toastSeq += 1;
 
+    // Broadcast immediately BEFORE disk I/O so Dynamic Island updates in < 1ms
     broadcastPlayback();
-    broadcast("library-updated", library);
+
+    try {
+      storage.pushHistory(library, tr);
+      library.lastSession.track = tr;
+      library.lastSession.positionSec = startSec;
+      storage.saveLibrary(library);
+      broadcast("library-updated", library);
+    } catch {
+      // non-fatal disk save error should never block playback
+    }
 
     await ytmEngine.playTrack(tr.id, startSec, Boolean(autoplay));
     void discord.updateTrack(tr, playback.isPlaying, startSec, playback.duration);
@@ -633,8 +639,10 @@ if (!gotLock) {
           );
         }
 
-        // Send lightweight high-frequency tick ONLY (avoids full React tree re-renders!)
+        // Send lightweight high-frequency tick ONLY (avoids full React tree re-renders in mainWin)
+        // Includes track metadata for Dynamic Island self-healing sync (ignored by mainWin's useProgressStore)
         broadcast("playback-tick", {
+          track: playback.track,
           currentTime: playback.currentTime,
           duration: playback.duration,
           isPlaying: playback.isPlaying,
@@ -657,7 +665,10 @@ if (!gotLock) {
     await ytmEngine.setVolume(playback.volume);
     await ytmEngine.setRate(playback.playbackRate);
     await ytmEngine.setEqualizer(settings.equalizer);
-    island.create(settings.island);
+    island.create(settings.island, () => {
+      island.send("settings-updated", settings);
+      island.send("playback-state", playback);
+    });
     setupTray();
     registerHotkeys();
 
