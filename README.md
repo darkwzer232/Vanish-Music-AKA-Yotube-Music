@@ -40,3 +40,7 @@ pnpm build
 # Сборка Windows-установщика NSIS и Portable .exe в папку release/
 pnpm dist:win
 ```
+
+## Промо-видео (TikTok 9:16)
+
+Готовый вертикальный ролик `1080×1920 @ 60fps` со звуком лежит в [`promo/vanish-sound-tiktok.mp4`](promo/vanish-sound-tiktok.mp4).
