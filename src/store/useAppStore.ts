@@ -100,7 +100,7 @@ interface AppStoreState {
 
   saveSettings: (next: AppSettings) => Promise<void>;
   toggleIsland: () => Promise<void>;
-  openGoogleLogin: () => Promise<void>;
+  openGoogleLogin: (route?: "ytm-first" | "direct") => Promise<void>;
   logoutGoogle: () => Promise<void>;
   importGoogleCookies: (raw: string) => Promise<boolean>;
   checkUpdates: () => Promise<void>;
@@ -239,6 +239,7 @@ export const useAppStore = create<AppStoreState>((set, get) => ({
 
     api.listenEvent<{ loggedIn: boolean; accountName: string | null }>("auth-changed", (info) => {
       if (info.loggedIn) {
+        set({ authModalOpen: false });
         get().pushToast(
           get().settings.language === "en"
             ? `Signed in as ${info.accountName || "Google"}`
@@ -762,8 +763,8 @@ export const useAppStore = create<AppStoreState>((set, get) => ({
     }));
   },
 
-  openGoogleLogin: async () => {
-    await api.openGoogleLogin();
+  openGoogleLogin: async (route = "ytm-first") => {
+    await api.openGoogleLogin(route);
   },
 
   logoutGoogle: async () => {

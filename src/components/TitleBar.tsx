@@ -123,7 +123,12 @@ export const TitleBar: React.FC = () => {
             }}
           >
             {playback.accountAvatar ? (
-              <img src={playback.accountAvatar} alt="" className="avatar-sm" />
+              <img
+                src={playback.accountAvatar}
+                alt=""
+                className="avatar-sm"
+                referrerPolicy="no-referrer"
+              />
             ) : playback.loggedIn ? (
               <UserCheck size={13} />
             ) : (
@@ -159,8 +164,8 @@ export const TitleBar: React.FC = () => {
                 <button
                   className="context-item"
                   onClick={() => {
-                    void openGoogleLogin();
                     setAccountMenu(false);
+                    setAuthModalOpen(true);
                   }}
                 >
                   <LogIn size={14} />{" "}

@@ -43,7 +43,12 @@ const api = {
   fetchLyrics: (payload: unknown) => ipcRenderer.invoke("fetch-lyrics", payload),
   getDiscordStatus: () => ipcRenderer.invoke("get-discord-status"),
   reconnectDiscord: () => ipcRenderer.invoke("reconnect-discord"),
-  openGoogleLogin: () => ipcRenderer.invoke("open-google-login"),
+  openGoogleLogin: (route?: "ytm-first" | "direct") => ipcRenderer.invoke("open-google-login", route),
+  getDetectedBrowsers: () => ipcRenderer.invoke("get-detected-browsers"),
+  getExternalAuthProgress: () => ipcRenderer.invoke("get-external-auth-progress"),
+  startExternalGoogleLogin: (browserId?: string) =>
+    ipcRenderer.invoke("start-external-google-login", browserId),
+  cancelExternalGoogleLogin: () => ipcRenderer.invoke("cancel-external-google-login"),
   logoutGoogle: () => ipcRenderer.invoke("logout-google"),
   importGoogleCookies: (raw: string) => ipcRenderer.invoke("import-google-cookies", raw),
   checkUpdates: () => ipcRenderer.invoke("check-updates"),

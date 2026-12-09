@@ -47,7 +47,26 @@ declare global {
       }) => Promise<LyricsResponse>;
       getDiscordStatus: () => Promise<{ connected: boolean; username: string | null; error: string | null }>;
       reconnectDiscord: () => Promise<{ connected: boolean; username: string | null; error: string | null }>;
-      openGoogleLogin: () => Promise<void>;
+      openGoogleLogin: (route?: "ytm-first" | "direct") => Promise<void>;
+      getDetectedBrowsers: () => Promise<Array<{ id: string; name: string; exePath: string }>>;
+      getExternalAuthProgress: () => Promise<{
+        active: boolean;
+        browserName: string | null;
+        status: "idle" | "launching" | "waiting" | "importing" | "success" | "cancelled" | "error";
+        message: string | null;
+      }>;
+      startExternalGoogleLogin: (browserId?: string) => Promise<{
+        active: boolean;
+        browserName: string | null;
+        status: "idle" | "launching" | "waiting" | "importing" | "success" | "cancelled" | "error";
+        message: string | null;
+      }>;
+      cancelExternalGoogleLogin: () => Promise<{
+        active: boolean;
+        browserName: string | null;
+        status: "idle" | "launching" | "waiting" | "importing" | "success" | "cancelled" | "error";
+        message: string | null;
+      }>;
       logoutGoogle: () => Promise<PlaybackState>;
       importGoogleCookies: (raw: string) => Promise<boolean>;
       checkUpdates: () => Promise<UpdateInfo>;
@@ -568,9 +587,40 @@ export const api = {
     });
   },
 
-  async openGoogleLogin(): Promise<void> {
+  async openGoogleLogin(route: "ytm-first" | "direct" = "ytm-first"): Promise<void> {
     if (!window.vanish) return;
-    return window.vanish.openGoogleLogin();
+    return window.vanish.openGoogleLogin(route);
+  },
+
+  async getDetectedBrowsers(): Promise<Array<{ id: string; name: string; exePath: string }>> {
+    if (!window.vanish) {
+      return [
+        { id: "chrome", name: "Google Chrome", exePath: "chrome.exe" },
+        { id: "edge", name: "Microsoft Edge", exePath: "msedge.exe" },
+      ];
+    }
+    return window.vanish.getDetectedBrowsers();
+  },
+
+  async getExternalAuthProgress() {
+    if (!window.vanish) {
+      return { active: false, browserName: null, status: "idle" as const, message: null };
+    }
+    return window.vanish.getExternalAuthProgress();
+  },
+
+  async startExternalGoogleLogin(browserId?: string) {
+    if (!window.vanish) {
+      return { active: false, browserName: "Google Chrome", status: "error" as const, message: "Preview mode" };
+    }
+    return window.vanish.startExternalGoogleLogin(browserId);
+  },
+
+  async cancelExternalGoogleLogin() {
+    if (!window.vanish) {
+      return { active: false, browserName: null, status: "cancelled" as const, message: null };
+    }
+    return window.vanish.cancelExternalGoogleLogin();
   },
 
   async getDiscordStatus(): Promise<{ connected: boolean; username: string | null; error: string | null }> {

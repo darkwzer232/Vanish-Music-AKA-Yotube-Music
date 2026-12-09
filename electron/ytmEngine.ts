@@ -1,4 +1,5 @@
 import { app, BrowserWindow, session, type Session } from "electron";
+import path from "node:path";
 import type { EqualizerConfig } from "./types";
 
 export const YTM_PARTITION = "persist:ytm";
@@ -819,10 +820,10 @@ export class YtmChromiumEngine {
     return cookies.some((c) => c.name === "SAPISID" || c.name === "__Secure-3PAPISID");
   }
 
-  public async openGoogleLogin(): Promise<void> {
+  public async openGoogleLogin(route: "ytm-first" | "direct" = "ytm-first"): Promise<void> {
     if (this.authWin && !this.authWin.isDestroyed()) {
-      this.authWin.focus();
-      return;
+      this.authWin.close();
+      this.authWin = null;
     }
 
     // Clear stale accounts.google.com rejection cookies if not yet signed in
@@ -842,24 +843,27 @@ export class YtmChromiumEngine {
     }
 
     this.authWin = new BrowserWindow({
-      width: 540,
+      width: route === "ytm-first" ? 960 : 540,
       height: 720,
-      title: "Vanish Sound — Google",
+      title: "Vanish Sound — Google Sign-In",
       backgroundColor: "#0c0c10",
       autoHideMenuBar: true,
       webPreferences: {
         partition: YTM_PARTITION,
+        preload: path.join(__dirname, "authPreload.cjs"),
         contextIsolation: true,
         nodeIntegration: false,
-        sandbox: true,
+        sandbox: false,
       },
     });
 
     this.authWin.webContents.setUserAgent(this.cleanChromeUA);
 
-    // Exact pear-desktop / YouTube Music sign-in flow URL
+    // Route "ytm-first" opens music.youtube.com first so Google receives authentic YouTube session cookies & referrer
     const loginUrl =
-      "https://accounts.google.com/ServiceLogin?ltmpl=music&service=youtube&continue=https%3A%2F%2Fwww.youtube.com%2Fsignin%3Faction_handle_signin%3Dtrue%26next%3Dhttps%253A%252F%252Fmusic.youtube.com%252F";
+      route === "ytm-first"
+        ? "https://music.youtube.com/"
+        : "https://accounts.google.com/ServiceLogin?ltmpl=music&service=youtube&continue=https%3A%2F%2Fwww.youtube.com%2Fsignin%3Faction_handle_signin%3Dtrue%26next%3Dhttps%253A%252F%252Fmusic.youtube.com%252F";
 
     const checkLoggedIn = async (currentUrl: string) => {
       if (currentUrl.startsWith("https://music.youtube.com")) {
@@ -897,6 +901,16 @@ export class YtmChromiumEngine {
     void this.authWin.loadURL(loginUrl, { userAgent: this.cleanChromeUA });
   }
 
+  public reloadAfterAuth() {
+    if (this.engineWin && !this.engineWin.isDestroyed()) {
+      const target = this.pendingTrack
+        ? `https://music.youtube.com/watch?v=${encodeURIComponent(this.pendingTrack.videoId)}`
+        : "https://music.youtube.com/";
+      void this.engineWin.loadURL(target, { userAgent: this.cleanChromeUA });
+    }
+    this.onAuthCompleted();
+  }
+
   private closeAuthAndReload() {
     if (this.authWin && !this.authWin.isDestroyed()) {
       this.authWin.close();
@@ -924,26 +938,70 @@ export class YtmChromiumEngine {
     this.onAuthCompleted();
   }
 
-  // Universal session importer: supports cURL (bash & Windows cmd), Copy as fetch, raw Cookie header, and Netscape cookies.txt
+  // Universal session importer: supports Cookie-Editor JSON, Netscape cookies.txt,
+  // Chrome/Edge Copy as PowerShell, Copy as cURL (bash & cmd), Copy as fetch, and raw Cookie header
   public async importCookiesString(rawInput: string): Promise<boolean> {
-    const cleaned = rawInput.replace(/\^\r?\n/g, " ").replace(/\^"/g, '"').replace(/\^%/g, "%").trim();
-    const cookiePairs: Array<{ name: string; value: string; domain?: string }> = [];
+    const trimmed = rawInput.trim();
+    const cleaned = trimmed.replace(/\^\r?\n/g, " ").replace(/\^"/g, '"').replace(/\^%/g, "%").trim();
+    const cookiePairs: Array<{ name: string; value: string; domain?: string; httpOnly?: boolean }> = [];
 
-    // 1. Check Netscape cookies.txt format (tab-separated lines)
-    const lines = cleaned.split(/\r?\n/);
-    const netscapeLines = lines.filter((l) => !l.startsWith("#") && l.split("\t").length >= 7);
-    if (netscapeLines.length > 0) {
-      for (const line of netscapeLines) {
-        const cols = line.split("\t");
-        const domain = cols[0]?.trim();
-        const name = cols[5]?.trim();
-        const value = cols[6]?.trim();
-        if (name && value && (domain.includes("youtube.com") || domain.includes("google.com"))) {
-          cookiePairs.push({ name, value, domain: domain.includes("youtube.com") ? ".youtube.com" : ".google.com" });
+    // 1. Cookie-Editor / EditThisCookie JSON array export
+    if (trimmed.startsWith("[") || trimmed.startsWith("{")) {
+      try {
+        const parsed = JSON.parse(trimmed);
+        const arr = Array.isArray(parsed) ? parsed : Array.isArray(parsed?.cookies) ? parsed.cookies : [];
+        for (const item of arr) {
+          if (item && typeof item.name === "string" && typeof item.value === "string") {
+            const dom = typeof item.domain === "string" ? item.domain : ".youtube.com";
+            if (dom.includes("youtube.com") || dom.includes("google.com")) {
+              cookiePairs.push({
+                name: item.name.trim(),
+                value: item.value.trim(),
+                domain: dom.includes("youtube.com") ? ".youtube.com" : ".google.com",
+                httpOnly: Boolean(item.httpOnly),
+              });
+            }
+          }
+        }
+      } catch {
+        // not JSON, fall through
+      }
+    }
+
+    // 2. Netscape cookies.txt format (tab-separated lines)
+    if (cookiePairs.length === 0) {
+      const lines = cleaned.split(/\r?\n/);
+      const netscapeLines = lines.filter((l) => !l.startsWith("#") && l.split("\t").length >= 7);
+      if (netscapeLines.length > 0) {
+        for (const line of netscapeLines) {
+          const cols = line.split("\t");
+          const domain = cols[0]?.trim();
+          const name = cols[5]?.trim();
+          const value = cols[6]?.trim();
+          if (name && value && (domain.includes("youtube.com") || domain.includes("google.com"))) {
+            cookiePairs.push({
+              name,
+              value,
+              domain: domain.includes("youtube.com") ? ".youtube.com" : ".google.com",
+            });
+          }
         }
       }
-    } else {
-      // 2. Extract from cURL (-b '...' or -H 'cookie: ...') or fetch ("cookie": "...") or raw string
+    }
+
+    // 3. Chrome / Edge "Copy as PowerShell" (System.Net.Cookie("NAME", "VALUE", ...))
+    if (cookiePairs.length === 0 && /System\.Net\.Cookie\(/i.test(trimmed)) {
+      const psRe = /System\.Net\.Cookie\(\s*["']([^"']+)["']\s*,\s*["']([^"']*)["']/gi;
+      let m: RegExpExecArray | null;
+      while ((m = psRe.exec(trimmed)) !== null) {
+        if (m[1] && m[2]) {
+          cookiePairs.push({ name: m[1].trim(), value: m[2].trim(), domain: ".youtube.com" });
+        }
+      }
+    }
+
+    // 4. cURL (-b '...' or -H 'cookie: ...'), Copy as fetch ("cookie": "..."), or raw Cookie header
+    if (cookiePairs.length === 0) {
       let rawHeader = cleaned;
       const match =
         cleaned.match(/-b\s+['"]([^'"]+)['"]/i) ||
@@ -969,17 +1027,24 @@ export class YtmChromiumEngine {
     const expiry = Math.floor(Date.now() / 1000) + 365 * 86400;
 
     for (const item of cookiePairs) {
+      const details: Electron.CookiesSetDetails = {
+        url: item.domain?.includes("google.com")
+          ? "https://accounts.google.com"
+          : "https://music.youtube.com",
+        name: item.name,
+        value: item.value,
+        path: "/",
+        secure: true,
+        httpOnly: Boolean(item.httpOnly),
+        sameSite: "no_restriction",
+        expirationDate: expiry,
+      };
+      // RFC 6265: __Host- cookies must not specify a domain attribute
+      if (!item.name.startsWith("__Host-")) {
+        details.domain = item.domain || ".youtube.com";
+      }
       try {
-        await this.ytmSession.cookies.set({
-          url: "https://music.youtube.com",
-          name: item.name,
-          value: item.value,
-          domain: item.domain || ".youtube.com",
-          path: "/",
-          secure: true,
-          sameSite: "no_restriction",
-          expirationDate: expiry,
-        });
+        await this.ytmSession.cookies.set(details);
         imported += 1;
       } catch {
         // ignore invalid cookie entries
@@ -987,15 +1052,7 @@ export class YtmChromiumEngine {
     }
 
     if (imported > 0) {
-      if (this.engineWin && !this.engineWin.isDestroyed()) {
-        const target = this.pendingTrack
-          ? `https://music.youtube.com/watch?v=${encodeURIComponent(this.pendingTrack.videoId)}`
-          : "https://music.youtube.com/";
-        void this.engineWin.loadURL(target, {
-          userAgent: this.cleanChromeUA,
-        });
-      }
-      this.onAuthCompleted();
+      this.reloadAfterAuth();
     }
     return await this.hasAuthCookies();
   }

@@ -49,7 +49,7 @@ export const SettingsView: React.FC = () => {
     updateInfo,
     saveSettings,
     checkUpdates,
-    openGoogleLogin,
+    setAuthModalOpen,
     logoutGoogle,
     importGoogleCookies,
   } = useAppStore();
@@ -137,12 +137,12 @@ export const SettingsView: React.FC = () => {
           </div>
 
           <div style={{ display: "flex", gap: 8 }}>
-            <button className="btn-primary" onClick={() => void openGoogleLogin()}>
+            <button className="btn-primary" onClick={() => setAuthModalOpen(true)}>
               <LogIn size={14} />
               {playback.loggedIn
                 ? isEn
-                  ? "Reconnect"
-                  : "Войти заново"
+                  ? "Switch / Reconnect"
+                  : "Сменить / Войти заново"
                 : t.signInGoogle}
             </button>
             {playback.loggedIn && (

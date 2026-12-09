@@ -30,25 +30,27 @@ export class InnertubeService {
   }> {
     const cookies = await this.ytmSession.cookies.get({ url: "https://music.youtube.com" });
     const cookieHeader = cookies.map((c) => `${c.name}=${c.value}`).join("; ");
-    const sapisid =
-      cookies.find((c) => c.name === "__Secure-3PAPISID")?.value ||
-      cookies.find((c) => c.name === "SAPISID")?.value ||
-      null;
+    const sapisid = cookies.find((c) => c.name === "SAPISID")?.value || null;
+    const sapisid1p = cookies.find((c) => c.name === "__Secure-1PAPISID")?.value || null;
+    const sapisid3p = cookies.find((c) => c.name === "__Secure-3PAPISID")?.value || null;
 
-    if (!sapisid) {
+    const primary = sapisid || sapisid3p || sapisid1p;
+    if (!primary) {
       return { cookieHeader, authHeader: null, hasAuth: false };
     }
 
     const ts = Math.floor(Date.now() / 1000);
     const origin = "https://music.youtube.com";
-    const hash = crypto
-      .createHash("sha1")
-      .update(`${ts} ${sapisid} ${origin}`)
-      .digest("hex");
+    const makeHash = (key: string) =>
+      crypto.createHash("sha1").update(`${ts} ${key} ${origin}`).digest("hex");
+
+    const parts: string[] = [`SAPISIDHASH ${ts}_${makeHash(primary)}`];
+    if (sapisid1p) parts.push(`SAPISID1PHASH ${ts}_${makeHash(sapisid1p)}`);
+    if (sapisid3p) parts.push(`SAPISID3PHASH ${ts}_${makeHash(sapisid3p)}`);
 
     return {
       cookieHeader,
-      authHeader: `SAPISIDHASH ${ts}_${hash}`,
+      authHeader: parts.join(" "),
       hasAuth: true,
     };
   }
@@ -79,7 +81,10 @@ export class InnertubeService {
       "Accept-Language": lang === "en" ? "en-US,en;q=0.9" : "ru-RU,ru;q=0.9,en-US;q=0.8",
     };
     if (cookieHeader) headers.Cookie = cookieHeader;
-    if (authHeader) headers.Authorization = authHeader;
+    if (authHeader) {
+      headers.Authorization = authHeader;
+      headers["X-Goog-AuthUser"] = "0";
+    }
 
     const res = await fetch(`${YTM_BASE}/${endpoint}?prettyPrint=false`, {
       method: "POST",

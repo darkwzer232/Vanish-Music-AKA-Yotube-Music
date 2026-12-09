@@ -1768,7 +1768,7 @@ button {
 }
 
 .auth-modal {
-  width: 520px;
+  width: 560px;
   max-width: 100%;
   border-radius: 18px;
   background: var(--bg-popover);
@@ -1778,6 +1778,51 @@ button {
   display: flex;
   flex-direction: column;
   gap: 15px;
+}
+
+.auth-browser-grid {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.auth-browser-btn {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 12px 14px;
+  border-radius: 12px;
+  background: rgba(255, 255, 255, 0.04);
+  border: 1px solid var(--hairline);
+  color: var(--text-primary);
+  cursor: pointer;
+  transition: background 0.15s ease, border-color 0.15s ease, transform 0.12s ease;
+}
+
+.auth-browser-btn:hover {
+  background: rgba(255, 255, 255, 0.08);
+  border-color: var(--hairline-strong);
+}
+
+.auth-browser-btn.primary {
+  background: var(--accent-10);
+  border-color: rgba(var(--accent-r), var(--accent-g), var(--accent-b), 0.34);
+}
+
+.auth-browser-btn.primary:hover {
+  background: rgba(var(--accent-r), var(--accent-g), var(--accent-b), 0.18);
+  border-color: rgba(var(--accent-r), var(--accent-g), var(--accent-b), 0.55);
+}
+
+.auth-waiting-card {
+  padding: 14px 16px;
+  border-radius: 12px;
+  background: rgba(255, 255, 255, 0.04);
+  border: 1px solid var(--hairline);
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
 }
 
 .auth-notice {

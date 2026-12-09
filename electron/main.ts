@@ -14,6 +14,7 @@ import { DiscordRpcManager } from "./discord";
 import { LyricsService } from "./lyrics";
 import { InnertubeService } from "./innertube";
 import { buildCleanChromeUA, YtmChromiumEngine } from "./ytmEngine";
+import { detectSystemBrowsers, ExternalBrowserAuthManager } from "./googleAuth";
 import { DynamicIslandWindow } from "./island";
 import type { AppSettings, LibraryData, PlaybackState, Track, UpdateInfo } from "./types";
 
@@ -33,6 +34,7 @@ let playback: PlaybackState;
 let discord: DiscordRpcManager;
 let lyricsService: LyricsService;
 let ytmEngine: YtmChromiumEngine;
+let externalAuth: ExternalBrowserAuthManager;
 let innertube: InnertubeService;
 let island: DynamicIslandWindow;
 
@@ -181,6 +183,7 @@ function rebuildTrayMenu() {
         isQuitting = true;
         discord?.clear();
         discord?.disconnect();
+        externalAuth?.destroy();
         island?.destroy();
         ytmEngine?.destroy();
         app.quit();
@@ -541,8 +544,18 @@ function wireIpc() {
     return discord.getStatus();
   });
 
-  ipcMain.handle("open-google-login", async () => {
-    await ytmEngine.openGoogleLogin();
+  ipcMain.handle("open-google-login", async (_ev, route?: "ytm-first" | "direct") => {
+    await ytmEngine.openGoogleLogin(route === "direct" ? "direct" : "ytm-first");
+  });
+
+  ipcMain.handle("get-detected-browsers", () => detectSystemBrowsers());
+  ipcMain.handle("get-external-auth-progress", () => externalAuth.getProgress());
+  ipcMain.handle("start-external-google-login", async (_ev, browserId?: string) => {
+    return externalAuth.start(browserId);
+  });
+  ipcMain.handle("cancel-external-google-login", async () => {
+    await externalAuth.cancel();
+    return externalAuth.getProgress();
   });
 
   ipcMain.handle("logout-google", async () => {
@@ -657,6 +670,13 @@ if (!gotLock) {
       },
     });
     innertube = new InnertubeService(ytmEngine.ytmSession, ytmEngine.cleanChromeUA);
+    externalAuth = new ExternalBrowserAuthManager(
+      ytmEngine.ytmSession,
+      (progress) => broadcast("external-auth-progress", progress),
+      () => {
+        ytmEngine.reloadAfterAuth();
+      }
+    );
     island = new DynamicIslandWindow(devMode);
 
     wireIpc();
@@ -680,6 +700,7 @@ if (!gotLock) {
     globalShortcut.unregisterAll();
     discord?.clear();
     discord?.disconnect();
+    externalAuth?.destroy();
     island?.destroy();
     ytmEngine?.destroy();
   });
