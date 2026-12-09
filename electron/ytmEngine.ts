@@ -56,6 +56,9 @@ export class YtmChromiumEngine {
   private desiredRate = 1.0;
   private desiredPlaying = false;
   private unexpectedPauseTicks = 0;
+  private lastUserToggleAt = 0;
+  private lastSeekAt = 0;
+  private lastSeekTarget = 0;
   private equalizer: EqualizerConfig = {
     enabled: false,
     preset: "flat",
@@ -213,6 +216,26 @@ export class YtmChromiumEngine {
 
     this.engineWin.webContents.on("did-finish-load", () => {
       void this.onEnginePageReady();
+    });
+
+    // Auto-recover if Chromium's hidden audio renderer ever crashes after hours of background use
+    this.engineWin.webContents.on("render-process-gone", () => {
+      if (this.isQuitting) return;
+      const resumeTrack = this.pendingTrack;
+      try {
+        if (this.engineWin && !this.engineWin.isDestroyed()) this.engineWin.destroy();
+      } catch {
+        // ignore
+      }
+      this.engineWin = null;
+      setTimeout(() => {
+        if (this.isQuitting) return;
+        void this.initHiddenPlayer(resumeTrack?.videoId).then(() => {
+          if (resumeTrack && this.desiredPlaying) {
+            void this.playTrack(resumeTrack.videoId, resumeTrack.startSec, true);
+          }
+        });
+      }, 600);
     });
 
     const initialUrl = warmupVideoId
@@ -579,9 +602,26 @@ export class YtmChromiumEngine {
     void this.engineWin.loadURL(watchUrl, { userAgent: this.cleanChromeUA });
   }
 
+  private async execSafe<T = any>(code: string, timeoutMs = 2500): Promise<T | null> {
+    if (!this.engineWin || this.engineWin.isDestroyed()) return null;
+    try {
+      const execPromise = this.engineWin.webContents.executeJavaScript(code) as Promise<T>;
+      const timeoutPromise = new Promise<null>((resolve) =>
+        setTimeout(() => resolve(null), timeoutMs)
+      );
+      return await Promise.race([execPromise, timeoutPromise]);
+    } catch {
+      return null;
+    }
+  }
+
   public async play() {
     this.desiredPlaying = true;
+    this.lastUserToggleAt = Date.now();
     this.unexpectedPauseTicks = 0;
+    if (!this.engineWin || this.engineWin.isDestroyed()) {
+      await this.initHiddenPlayer(this.pendingTrack?.videoId);
+    }
     if (!this.engineWin || this.engineWin.isDestroyed()) return;
     this.engineWin.webContents.setAudioMuted(this.desiredMuted);
     const url = this.engineWin.webContents.getURL();
@@ -590,65 +630,88 @@ export class YtmChromiumEngine {
       return;
     }
     if (this.pendingTrack) this.pendingTrack.autoplay = true;
-    try {
-      await this.engineWin.webContents.executeJavaScript(`
-        (() => {
-          window._lact = Date.now();
-          const p = document.querySelector('#movie_player');
-          const v = document.querySelector('video.html5-main-video') || document.querySelector('video');
-          if (p && p.unMute && !${this.desiredMuted}) p.unMute();
-          if (p && p.setVolume) p.setVolume(${this.desiredVolume});
-          if (p && p.playVideo) p.playVideo();
-          if (v) {
-            v.muted = ${this.desiredMuted};
-            v.volume = ${this.desiredVolume} / 100;
-            if (v.__vanishEqGraph && v.__vanishEqGraph.ctx && v.__vanishEqGraph.ctx.state === 'suspended') {
-              v.__vanishEqGraph.ctx.resume().catch(() => {});
-            }
-            v.play().catch(() => {});
+    await this.execSafe(`
+      (() => {
+        window._lact = Date.now();
+        window.__VANISH_USER_PAUSED__ = false;
+        const p = document.querySelector('#movie_player');
+        const v = document.querySelector('video.html5-main-video') || document.querySelector('video');
+        if (p && p.unMute && !${this.desiredMuted}) p.unMute();
+        if (p && p.setVolume) p.setVolume(${this.desiredVolume});
+        if (p && p.playVideo) p.playVideo();
+        if (v) {
+          v.muted = ${this.desiredMuted};
+          v.volume = ${this.desiredVolume} / 100;
+          if (v.__vanishEqGraph && v.__vanishEqGraph.ctx && v.__vanishEqGraph.ctx.state === 'suspended') {
+            v.__vanishEqGraph.ctx.resume().catch(() => {});
           }
-        })();
-      `);
-    } catch {
-      // ignore
-    }
+          v.play().catch(() => {});
+        }
+      })();
+    `);
   }
 
   public async pause() {
     this.desiredPlaying = false;
+    this.lastUserToggleAt = Date.now();
     this.unexpectedPauseTicks = 0;
     if (this.pendingTrack) this.pendingTrack.autoplay = false;
     if (!this.engineWin || this.engineWin.isDestroyed()) return;
-    try {
-      await this.engineWin.webContents.executeJavaScript(`
-        (() => {
-          const p = document.querySelector('#movie_player');
-          const v = document.querySelector('video.html5-main-video') || document.querySelector('video');
-          if (p && p.pauseVideo) p.pauseVideo();
-          if (v) v.pause();
-        })();
-      `);
-    } catch {
-      // ignore
-    }
+    await this.execSafe(`
+      (() => {
+        window.__VANISH_USER_PAUSED__ = true;
+        const p = document.querySelector('#movie_player');
+        if (p && typeof p.pauseVideo === 'function') {
+          try { p.pauseVideo(); } catch {}
+        }
+        for (const el of document.querySelectorAll('video, audio')) {
+          try { el.pause(); } catch {}
+        }
+      })();
+    `);
   }
 
   public async seekTo(sec: number) {
-    if (!this.engineWin || this.engineWin.isDestroyed()) return;
     const target = Math.max(0, Number(sec) || 0);
+    this.lastSeekAt = Date.now();
+    this.lastSeekTarget = target;
     if (this.pendingTrack) this.pendingTrack.startSec = target;
-    try {
-      await this.engineWin.webContents.executeJavaScript(`
-        (() => {
-          const p = document.querySelector('#movie_player');
-          const v = document.querySelector('video.html5-main-video') || document.querySelector('video');
-          if (p && p.seekTo) p.seekTo(${target}, true);
-          else if (v) v.currentTime = ${target};
-        })();
-      `);
-    } catch {
-      // ignore
+    if (!this.engineWin || this.engineWin.isDestroyed()) return;
+    const url = this.engineWin.webContents.getURL();
+    if (this.pendingTrack && !url.includes("music.youtube.com/watch")) {
+      await this.playTrack(this.pendingTrack.videoId, target, this.desiredPlaying);
+      return;
     }
+    await this.execSafe(`
+      (() => {
+        window._lact = Date.now();
+        window.__VANISH_ENDED_VID__ = null;
+        const p = document.querySelector('#movie_player');
+        const v = document.querySelector('video.html5-main-video') || document.querySelector('video');
+        const dur = v && Number.isFinite(v.duration) && v.duration > 0 ? v.duration : 0;
+        const clamped = dur > 0 ? Math.min(${target}, Math.max(0, dur - 0.35)) : ${target};
+        if (p && typeof p.seekTo === 'function') {
+          try { p.seekTo(clamped, true); } catch {}
+        }
+        if (v) {
+          // Verify #movie_player seek took effect; if not (common after long SPA sessions), force native HTML5 video seek!
+          setTimeout(() => {
+            try {
+              if (Math.abs(v.currentTime - clamped) > 2.2) {
+                v.currentTime = clamped;
+              }
+              if (${this.desiredPlaying} && v.paused && !v.ended) {
+                if (p && p.playVideo) p.playVideo();
+                v.play().catch(() => {});
+              } else if (!${this.desiredPlaying} && !v.paused) {
+                if (p && p.pauseVideo) p.pauseVideo();
+                v.pause();
+              }
+            } catch {}
+          }, 120);
+        }
+      })();
+    `);
   }
 
   public async setVolume(vol: number) {
@@ -755,7 +818,7 @@ export class YtmChromiumEngine {
         const url = this.engineWin.webContents.getURL();
         if (url.includes("music.youtube.com/watch")) {
           try {
-            const snap = await this.engineWin.webContents.executeJavaScript(`
+            const snap = await this.execSafe(`
               (() => {
                 const p = document.querySelector('#movie_player');
                 const v = document.querySelector('video.html5-main-video') || document.querySelector('video');
@@ -887,6 +950,11 @@ export class YtmChromiumEngine {
                 this.confirmedVideoId = expectedVid;
               }
 
+              // Enforce explicit user pause if YTM SPA ever tries to resume behind our back!
+              if (!this.desiredPlaying && !snap.paused && Date.now() - this.lastUserToggleAt > 350) {
+                void this.pause();
+              }
+
               // Self-healing watchdog: if user wants music playing (desiredPlaying === true),
               // track hasn't ended, and YTM paused <video> unexpectedly (inactivity popup, ad-skip, MSE hiccup, loadVideoById cue),
               // automatically resume playback instead of silently stopping!
@@ -907,12 +975,22 @@ export class YtmChromiumEngine {
                 this.unexpectedPauseTicks = 0;
               }
 
+              const justToggled = Date.now() - this.lastUserToggleAt < 1100;
+              const justSeeked = Date.now() - this.lastSeekAt < 1300;
+              const reportedTime =
+                justSeeked && Math.abs(snap.currentTime - this.lastSeekTarget) > 3
+                  ? this.lastSeekTarget
+                  : snap.currentTime;
+
               const effectiveBuffering =
                 snap.isBuffering || (this.desiredPlaying && !snap.ended && snap.paused && switchingNow);
-              const effectivePlaying =
-                snap.isPlaying || (this.desiredPlaying && !snap.ended && snap.paused && this.unexpectedPauseTicks < 3);
+              const effectivePlaying = justToggled
+                ? this.desiredPlaying
+                : this.desiredPlaying
+                  ? snap.isPlaying || (!snap.ended && snap.paused && this.unexpectedPauseTicks < 3)
+                  : false;
 
-              const t = snap.currentTime * 4.4 + Date.now() * 0.0024;
+              const t = reportedTime * 4.4 + Date.now() * 0.0024;
               const spectrum = snap.liveSpectrum
                 ? snap.liveSpectrum
                 : effectivePlaying
@@ -926,7 +1004,7 @@ export class YtmChromiumEngine {
                   : [0.14, 0.18, 0.15, 0.2, 0.14];
 
               this.onTelemetry({
-                currentTime: snap.currentTime,
+                currentTime: reportedTime,
                 duration: snap.duration,
                 isPlaying: effectivePlaying,
                 isBuffering: effectiveBuffering,

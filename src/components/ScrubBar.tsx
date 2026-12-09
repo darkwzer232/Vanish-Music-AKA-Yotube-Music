@@ -5,6 +5,8 @@ interface ScrubBarProps {
   value: number;
   max: number;
   onChange: (nextValue: number) => void;
+  onCommit?: (finalValue: number) => void;
+  onDragStateChange?: (dragging: boolean) => void;
   showTimeTooltip?: boolean;
   height?: number;
   className?: string;
@@ -14,10 +16,14 @@ export const ScrubBar: React.FC<ScrubBarProps> = ({
   value,
   max,
   onChange,
+  onCommit,
+  onDragStateChange,
   showTimeTooltip = false,
   className = "",
 }) => {
   const trackRef = useRef<HTMLDivElement | null>(null);
+  const draggingRef = useRef(false);
+  const latestValRef = useRef(value);
   const [dragging, setDragging] = useState(false);
   const [hoverPct, setHoverPct] = useState<number | null>(null);
 
@@ -32,10 +38,35 @@ export const ScrubBar: React.FC<ScrubBarProps> = ({
     return { pct: pct * 100, val: pct * safeMax };
   };
 
+  const finishDrag = (commit: boolean, el?: HTMLDivElement, pointerId?: number) => {
+    if (!draggingRef.current) return;
+    draggingRef.current = false;
+    setDragging(false);
+    onDragStateChange?.(false);
+    if (el && pointerId !== undefined) {
+      try {
+        el.releasePointerCapture(pointerId);
+      } catch {
+        // ignore
+      }
+    }
+    if (commit && onCommit) {
+      onCommit(latestValRef.current);
+    }
+  };
+
   const handlePointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
-    e.currentTarget.setPointerCapture(e.pointerId);
+    e.preventDefault();
+    try {
+      e.currentTarget.setPointerCapture(e.pointerId);
+    } catch {
+      // ignore
+    }
+    draggingRef.current = true;
     setDragging(true);
+    onDragStateChange?.(true);
     const { pct, val } = calcFromClientX(e.clientX);
+    latestValRef.current = val;
     setHoverPct(pct);
     onChange(val);
   };
@@ -43,20 +74,16 @@ export const ScrubBar: React.FC<ScrubBarProps> = ({
   const handlePointerMove = (e: React.PointerEvent<HTMLDivElement>) => {
     const { pct, val } = calcFromClientX(e.clientX);
     setHoverPct(pct);
-    if (dragging) {
+    if (draggingRef.current) {
+      latestValRef.current = val;
       onChange(val);
     }
   };
 
   const handlePointerUp = (e: React.PointerEvent<HTMLDivElement>) => {
-    if (dragging) {
-      setDragging(false);
-      try {
-        e.currentTarget.releasePointerCapture(e.pointerId);
-      } catch {
-        // ignore
-      }
-    }
+    const { val } = calcFromClientX(e.clientX);
+    latestValRef.current = val;
+    finishDrag(true, e.currentTarget, e.pointerId);
   };
 
   const active = dragging || hoverPct !== null;
@@ -68,9 +95,10 @@ export const ScrubBar: React.FC<ScrubBarProps> = ({
       onPointerDown={handlePointerDown}
       onPointerMove={handlePointerMove}
       onPointerUp={handlePointerUp}
-      onPointerCancel={() => setDragging(false)}
+      onPointerCancel={(e) => finishDrag(true, e.currentTarget, e.pointerId)}
+      onLostPointerCapture={() => finishDrag(true)}
       onPointerLeave={() => {
-        if (!dragging) setHoverPct(null);
+        if (!draggingRef.current) setHoverPct(null);
       }}
       role="slider"
       aria-valuemin={0}

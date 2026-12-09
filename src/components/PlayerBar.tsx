@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from "react";
+import React, { useEffect, useRef, useState } from "react";
 import { AnimatePresence, motion } from "motion/react";
 import {
   Play,
@@ -54,9 +54,12 @@ export const PlayerBar: React.FC = () => {
   const progress = useProgressStore();
   const [showSleep, setShowSleep] = useState(false);
   const [smoothTime, setSmoothTime] = useState(progress.currentTime);
+  const isScrubbingRef = useRef(false);
+  const seekLockUntilRef = useRef(0);
 
-  // Sync from engine & smoothly interpolate 10fps between 450ms engine ticks for silky scrub bar
+  // Sync from engine & smoothly interpolate 10fps between 450ms engine ticks (never fights active drag/seek!)
   useEffect(() => {
+    if (isScrubbingRef.current || Date.now() < seekLockUntilRef.current) return;
     setSmoothTime(progress.currentTime);
   }, [progress.currentTime]);
 
@@ -64,6 +67,7 @@ export const PlayerBar: React.FC = () => {
     if (!progress.isPlaying || progress.isBuffering) return;
     const rate = playback.playbackRate || 1;
     const id = window.setInterval(() => {
+      if (isScrubbingRef.current) return;
       setSmoothTime((prev) => {
         const cap = progress.duration || playback.track?.durationSec || 0;
         const next = prev + 0.1 * rate;
@@ -178,8 +182,15 @@ export const PlayerBar: React.FC = () => {
           <ScrubBar
             value={Math.min(smoothTime, Math.max(1, duration))}
             max={Math.max(1, duration)}
+            onDragStateChange={(d) => {
+              isScrubbingRef.current = d;
+            }}
             onChange={(sec) => {
               setSmoothTime(sec);
+            }}
+            onCommit={(sec) => {
+              setSmoothTime(sec);
+              seekLockUntilRef.current = Date.now() + 1200;
               void seekTo(sec);
             }}
             showTimeTooltip

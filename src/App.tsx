@@ -44,6 +44,7 @@ export const App: React.FC = () => {
       }
       if (e.code === "Space") {
         e.preventDefault();
+        if (target && target.tagName === "BUTTON") target.blur();
         void togglePlay();
       } else if (e.code === "KeyM") {
         void toggleMute();

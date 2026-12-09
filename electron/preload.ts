@@ -18,7 +18,7 @@ const api = {
   // Playback Controls
   playTrack: (track: unknown, startSec = 0, autoplay = true) =>
     ipcRenderer.invoke("play-track", { track, startSec, autoplay }),
-  togglePlay: () => ipcRenderer.invoke("toggle-play"),
+  togglePlay: (wantPlaying?: boolean) => ipcRenderer.invoke("toggle-play", wantPlaying),
   seekTo: (seconds: number) => ipcRenderer.invoke("seek-to", seconds),
   setVolume: (volume: number) => ipcRenderer.invoke("set-volume", volume),
   setMuted: (muted: boolean) => ipcRenderer.invoke("set-muted", muted),

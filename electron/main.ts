@@ -382,11 +382,21 @@ function wireIpc() {
     void discord.updateTrack(tr, playback.isPlaying, startSec, playback.duration);
   });
 
-  ipcMain.handle("toggle-play", async () => {
-    playback.isPlaying = !playback.isPlaying;
+  ipcMain.handle("toggle-play", async (_ev, wantPlaying?: boolean) => {
+    const next = typeof wantPlaying === "boolean" ? wantPlaying : !playback.isPlaying;
+    playback.isPlaying = next;
+    playback.isBuffering = false;
     broadcastPlayback();
+    broadcast("playback-tick", {
+      track: playback.track,
+      currentTime: playback.currentTime,
+      duration: playback.duration,
+      isPlaying: next,
+      isBuffering: false,
+      spectrum: playback.spectrum,
+    });
 
-    if (playback.isPlaying) {
+    if (next) {
       if (playback.track) {
         await ytmEngine.play();
       }
@@ -406,6 +416,14 @@ function wireIpc() {
   ipcMain.handle("seek-to", async (_ev, seconds: number) => {
     const sec = Math.max(0, Number(seconds) || 0);
     playback.currentTime = sec;
+    broadcast("playback-tick", {
+      track: playback.track,
+      currentTime: sec,
+      duration: playback.duration,
+      isPlaying: playback.isPlaying,
+      isBuffering: playback.isBuffering,
+      spectrum: playback.spectrum,
+    });
     broadcastPlayback();
     await ytmEngine.seekTo(sec);
     if (playback.track) {

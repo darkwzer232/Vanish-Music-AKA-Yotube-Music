@@ -510,10 +510,12 @@ export const useAppStore = create<AppStoreState>((set, get) => ({
       if (first) await get().playTrack(first);
       return;
     }
-    const nextPlaying = !get().playback.isPlaying;
-    set((s) => ({ playback: { ...s.playback, isPlaying: nextPlaying } }));
-    useProgressStore.getState().setTick({ isPlaying: nextPlaying });
-    await api.togglePlay();
+    // Always read live playing state from useProgressStore (matches the Play/Pause button on screen!)
+    const currentlyPlaying = useProgressStore.getState().isPlaying;
+    const nextPlaying = !currentlyPlaying;
+    set((s) => ({ playback: { ...s.playback, isPlaying: nextPlaying, isBuffering: false } }));
+    useProgressStore.getState().setTick({ isPlaying: nextPlaying, isBuffering: false });
+    await api.togglePlay(nextPlaying);
   },
 
   nextTrack: async () => {

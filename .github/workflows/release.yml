@@ -1,10 +1,13 @@
-name: Build Windows Release
+name: Build & Release Windows App
 
 on:
   push:
     tags:
       - "v*"
   workflow_dispatch:
+
+permissions:
+  contents: write
 
 jobs:
   build-windows:
@@ -27,9 +30,18 @@ jobs:
       - name: Build Windows installer and portable exe
         run: pnpm dist:win
 
-      - name: Upload Windows binaries
+      - name: Upload Windows build artifacts
         uses: actions/upload-artifact@v4
         with:
           name: vanish-sound-windows-x64
           path: |
+            release/*.exe
+
+      - name: Publish GitHub Release
+        if: startsWith(github.ref, 'refs/tags/v')
+        uses: softprops/action-gh-release@v2
+        with:
+          generate_release_notes: true
+          name: "Vanish Sound ${{ github.ref_name }}"
+          files: |
             release/*.exe

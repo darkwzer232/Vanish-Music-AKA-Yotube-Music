@@ -24,7 +24,7 @@ declare global {
       fetchRadioMix: (videoId: string) => Promise<Track[]>;
       syncYtmPlaylists: () => Promise<CustomPlaylist[]>;
       playTrack: (track: Track, startSec?: number, autoplay?: boolean) => Promise<void>;
-      togglePlay: () => Promise<void>;
+      togglePlay: (wantPlaying?: boolean) => Promise<void>;
       seekTo: (seconds: number) => Promise<void>;
       setVolume: (volume: number) => Promise<void>;
       setMuted: (muted: boolean) => Promise<void>;
@@ -446,9 +446,9 @@ export const api = {
     return window.vanish.playTrack(track, startSec, autoplay);
   },
 
-  async togglePlay(): Promise<void> {
+  async togglePlay(wantPlaying?: boolean): Promise<void> {
     if (!window.vanish) return;
-    return window.vanish.togglePlay();
+    return window.vanish.togglePlay(wantPlaying);
   },
 
   async seekTo(seconds: number): Promise<void> {

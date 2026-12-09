@@ -40,6 +40,8 @@ export const DynamicIslandApp: React.FC = () => {
   const lastToastSeq = useRef<number>(0);
   const pointerInside = useRef<boolean>(false);
   const pinnedRef = useRef<boolean>(false);
+  const scrubbingRef = useRef<boolean>(false);
+  const seekLockUntilRef = useRef<number>(0);
 
   const t = useT(settings.language);
   const expanded = hovered || pinned;
@@ -68,7 +70,10 @@ export const DynamicIslandApp: React.FC = () => {
         return {
           ...prev,
           track: nextTrack,
-          currentTime: tick.currentTime,
+          currentTime:
+            scrubbingRef.current || Date.now() < seekLockUntilRef.current
+              ? prev.currentTime
+              : tick.currentTime,
           duration: tick.duration || nextTrack?.durationSec || prev.duration,
           isPlaying: tick.isPlaying,
           isBuffering: tick.isBuffering,
@@ -378,7 +383,14 @@ export const DynamicIslandApp: React.FC = () => {
                 <ScrubBar
                   value={Math.min(playback.currentTime, Math.max(1, duration))}
                   max={Math.max(1, duration)}
+                  onDragStateChange={(d) => {
+                    scrubbingRef.current = d;
+                  }}
                   onChange={(sec) => {
+                    setPlayback((p) => ({ ...p, currentTime: sec }));
+                  }}
+                  onCommit={(sec) => {
+                    seekLockUntilRef.current = Date.now() + 1200;
                     setPlayback((p) => ({ ...p, currentTime: sec }));
                     void api.seekTo(sec);
                   }}
