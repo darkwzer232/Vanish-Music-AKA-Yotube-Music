@@ -92,7 +92,7 @@ export const QueueDrawer: React.FC = () => {
                       setDragIdx(null);
                       setOverIdx(null);
                     }}
-                    onClick={() => void playTrack(track, queue)}
+                    onClick={() => void playTrack(track, queue, 0, { queueIndexHint: idx })}
                   >
                     <GripVertical size={14} style={{ color: "var(--text-muted)", flexShrink: 0 }} />
                     <div

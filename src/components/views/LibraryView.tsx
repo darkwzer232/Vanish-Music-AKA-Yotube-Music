@@ -19,7 +19,7 @@ export const LibraryView: React.FC = () => {
     openLocalPlaylist,
     clearHistory,
     syncYtmPlaylists,
-    openGoogleLogin,
+    setAuthModalOpen,
   } = useAppStore();
   const t = useT(settings.language);
   const [subTab, setSubTab] = useState<LibSubTab>("favorites");
@@ -67,7 +67,12 @@ export const LibraryView: React.FC = () => {
           {subTab === "favorites" && library.favorites.length > 0 && (
             <button
               className="btn-primary"
-              onClick={() => void playTrack(library.favorites[0], library.favorites)}
+              onClick={() =>
+                void playTrack(library.favorites[0], library.favorites, 0, {
+                  disableShuffle: true,
+                  queueIndexHint: 0,
+                })
+              }
             >
               <Play size={14} fill="currentColor" /> {t.playAll}
             </button>
@@ -77,7 +82,7 @@ export const LibraryView: React.FC = () => {
               <button
                 className="btn-ghost"
                 onClick={() =>
-                  playback.loggedIn ? void syncYtmPlaylists() : void openGoogleLogin()
+                  playback.loggedIn ? void syncYtmPlaylists() : setAuthModalOpen(true)
                 }
               >
                 <RefreshCw size={14} />

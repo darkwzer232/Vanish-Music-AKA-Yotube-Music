@@ -41,8 +41,12 @@ export const CollectionView: React.FC = () => {
 
   const shufflePlay = () => {
     if (!activeCollection.tracks.length) return;
-    const shuffled = [...activeCollection.tracks].sort(() => Math.random() - 0.5);
-    void playTrack(shuffled[0], shuffled);
+    const shuffled = [...activeCollection.tracks];
+    for (let i = shuffled.length - 1; i > 0; i--) {
+      const j = Math.floor(Math.random() * (i + 1));
+      [shuffled[i], shuffled[j]] = [shuffled[j], shuffled[i]];
+    }
+    void playTrack(shuffled[0], shuffled, 0, { disableShuffle: true, queueIndexHint: 0 });
   };
 
   return (
@@ -79,7 +83,10 @@ export const CollectionView: React.FC = () => {
             <button
               className="btn-primary"
               onClick={() =>
-                void playTrack(activeCollection.tracks[0], activeCollection.tracks)
+                void playTrack(activeCollection.tracks[0], activeCollection.tracks, 0, {
+                  disableShuffle: true,
+                  queueIndexHint: 0,
+                })
               }
             >
               <Play size={14} fill="currentColor" /> {t.playAll}
@@ -99,7 +106,12 @@ export const CollectionView: React.FC = () => {
             <div
               key={`${track.id}_${idx}`}
               className={`track-row ${isCurrent ? "playing" : ""}`}
-              onClick={() => void playTrack(track, activeCollection.tracks)}
+              onClick={() =>
+                void playTrack(track, activeCollection.tracks, 0, {
+                  disableShuffle: true,
+                  queueIndexHint: idx,
+                })
+              }
               onContextMenu={(e) => {
                 e.preventDefault();
                 openContextMenu(e.clientX, e.clientY, track);

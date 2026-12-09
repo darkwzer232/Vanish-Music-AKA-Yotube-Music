@@ -153,15 +153,58 @@ export class InnertubeService {
   }
 
   async fetchCollection(browseId: string, kind: string, lang: string): Promise<CollectionDetail> {
+    const cleanId = browseId.trim();
     const normalized =
       kind === "playlist" &&
-      !browseId.startsWith("VL") &&
-      !browseId.startsWith("MP") &&
-      !browseId.startsWith("FE")
-        ? `VL${browseId}`
-        : browseId;
-    const raw = await this.postJson("browse", { browseId: normalized }, lang);
-    return parseCollectionDetail(browseId, kind, raw);
+      !cleanId.startsWith("VL") &&
+      !cleanId.startsWith("MP") &&
+      !cleanId.startsWith("FE")
+        ? `VL${cleanId}`
+        : cleanId;
+
+    let detail: CollectionDetail | null = null;
+    try {
+      const raw = await this.postJson("browse", { browseId: normalized }, lang);
+      detail = parseCollectionDetail(cleanId, kind, raw);
+    } catch {
+      detail = null;
+    }
+
+    // Fallback for dynamic YouTube Music Mixes / Radios (RDTMAK..., RDAMPL..., RDCLAK...) when browse yields 0 tracks
+    if (kind === "playlist" && (!detail || detail.tracks.length === 0)) {
+      const playlistId = cleanId.startsWith("VL") ? cleanId.slice(2) : cleanId;
+      try {
+        const nextRaw = await this.postJson(
+          "next",
+          {
+            playlistId,
+            isAudioOnly: true,
+            enablePersistentPlaylistPanel: true,
+          },
+          lang
+        );
+        const mixTracks = parseNextTracks(nextRaw);
+        if (mixTracks.length > 0) {
+          return {
+            id: cleanId,
+            kind: "playlist",
+            title: detail?.title && detail.title !== "Collection" ? detail.title : "Playlist Mix",
+            subtitle: detail?.subtitle || `${mixTracks.length} треков`,
+            description: detail?.description || null,
+            thumbnail: detail?.thumbnail || mixTracks[0]?.thumbnail || "",
+            tracks: mixTracks,
+            related: detail?.related || [],
+          };
+        }
+      } catch {
+        // ignore fallback error
+      }
+    }
+
+    if (!detail) {
+      throw new Error("Could not load playlist from YouTube Music");
+    }
+    return detail;
   }
 
   async fetchRadioMix(videoId: string, lang: string): Promise<Track[]> {
@@ -288,6 +331,9 @@ function findFirstKey(node: any, target: string): any {
 
 function parseResponsiveItem(item: any): ShelfItem | null {
   const r = item?.musicResponsiveListItemRenderer || item;
+  if (r?.musicItemRendererDisplayPolicy === "MUSIC_ITEM_RENDERER_DISPLAY_POLICY_GREY_OUT") {
+    return null;
+  }
   const flex = r?.flexColumns;
   if (!Array.isArray(flex) || flex.length === 0) return null;
 
@@ -408,16 +454,33 @@ function parseTwoRowItem(item: any): ShelfItem | null {
   const subtitle = runsText(r?.subtitle);
   const thumbnail = bestThumbnail(r);
   const videoId: string | undefined = r?.navigationEndpoint?.watchEndpoint?.videoId;
+  const watchPlaylistId: string | undefined = r?.navigationEndpoint?.watchEndpoint?.playlistId;
   const browseId: string | undefined = r?.navigationEndpoint?.browseEndpoint?.browseId;
   const playlistId: string | undefined =
     r?.navigationEndpoint?.watchPlaylistEndpoint?.playlistId ||
     r?.thumbnailOverlay?.musicItemThumbnailOverlayRenderer?.content?.musicPlayButtonRenderer
-      ?.playNavigationEndpoint?.watchPlaylistEndpoint?.playlistId;
+      ?.playNavigationEndpoint?.watchPlaylistEndpoint?.playlistId ||
+    watchPlaylistId;
   const pageType: string =
     r?.navigationEndpoint?.browseEndpoint?.browseEndpointContextSupportedConfigs
       ?.browseEndpointContextMusicConfig?.pageType || "";
 
-  if (videoId) {
+  // If the card explicitly navigates to a playlist/album/artist browse page or a watchPlaylist Mix, keep it as a collection!
+  const isCollectionMix =
+    Boolean(browseId) ||
+    Boolean(
+      !videoId && playlistId
+    ) ||
+    Boolean(
+      watchPlaylistId &&
+        (watchPlaylistId.startsWith("RDCLAK") ||
+          watchPlaylistId.startsWith("RDTMAK") ||
+          watchPlaylistId.startsWith("RDAMPL") ||
+          watchPlaylistId.startsWith("PL") ||
+          watchPlaylistId.startsWith("OLAK"))
+    );
+
+  if (videoId && !isCollectionMix) {
     const artist = subtitle.split(/[•·]/)[0]?.trim() || "YouTube Music";
     const track: Track = {
       id: videoId,
@@ -606,8 +669,35 @@ function parseCollectionDetail(id: string, kind: string, raw: any): CollectionDe
     null;
   const thumbnail = bestThumbnail(header);
 
+  // Extract ONLY the primary tracklist shelf so "Suggested songs / Related" tracks are NEVER mixed into the playlist!
   const items: ShelfItem[] = [];
-  collectResponsiveItems(raw, items);
+  const playlistShelf = findFirstKey(raw, "musicPlaylistShelfRenderer");
+  if (playlistShelf && Array.isArray(playlistShelf.contents)) {
+    for (const entry of playlistShelf.contents) {
+      const parsed = parseResponsiveItem(entry);
+      if (parsed) items.push(parsed);
+    }
+  } else {
+    const primarySectionList =
+      raw?.contents?.twoColumnBrowseResultsRenderer?.secondaryContents?.sectionListRenderer?.contents ||
+      raw?.contents?.singleColumnBrowseResultsRenderer?.tabs?.[0]?.tabRenderer?.content?.sectionListRenderer?.contents ||
+      null;
+
+    if (Array.isArray(primarySectionList)) {
+      // Take the first musicShelfRenderer (album tracklist or artist top songs) only
+      const primaryShelf = primarySectionList.find((sec: any) => sec?.musicShelfRenderer)?.musicShelfRenderer;
+      if (primaryShelf && Array.isArray(primaryShelf.contents)) {
+        for (const entry of primaryShelf.contents) {
+          const parsed = parseResponsiveItem(entry);
+          if (parsed) items.push(parsed);
+        }
+      }
+    }
+
+    if (items.length === 0) {
+      collectResponsiveItems(raw, items);
+    }
+  }
 
   const tracks: Track[] = [];
   for (const it of items) {

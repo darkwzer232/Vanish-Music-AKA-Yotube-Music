@@ -63,6 +63,9 @@ export class YtmChromiumEngine {
     bands: [0, 0, 0, 0, 0, 0, 0, 0, 0, 0],
   };
   private pendingTrack: PendingTrack | null = null;
+  private confirmedVideoId = "";
+  private playSeq = 0;
+  private verifyTimer: NodeJS.Timeout | null = null;
   private lastEndedKey = "";
   private lastTrackSwitchAt = 0;
   private pollTimer: NodeJS.Timeout | null = null;
@@ -171,11 +174,10 @@ export class YtmChromiumEngine {
     await this.seedEuConsentCookies();
     if (this.engineWin && !this.engineWin.isDestroyed()) return;
 
-    // Pre-warm directly on /watch?v=... (paused & muted) so #movie_player is already mounted!
-    // When user clicks their VERY FIRST track, loadVideoById runs instantly without a full page reload!
-    const seedId = warmupVideoId || "jfKfPfyJRdk";
-    if (!this.pendingTrack) {
-      this.pendingTrack = { videoId: seedId, startSec: 0, autoplay: false };
+    // Pre-warm on user's last session track (paused & muted) if available, otherwise clean YTM home
+    // Never seed with a random livestream so an unrelated track can never accidentally play!
+    if (warmupVideoId && !this.pendingTrack) {
+      this.pendingTrack = { videoId: warmupVideoId, startSec: 0, autoplay: false };
     }
 
     this.engineWin = new BrowserWindow({
@@ -211,7 +213,10 @@ export class YtmChromiumEngine {
       void this.onEnginePageReady();
     });
 
-    void this.engineWin.loadURL(`https://music.youtube.com/watch?v=${encodeURIComponent(seedId)}`, {
+    const initialUrl = warmupVideoId
+      ? `https://music.youtube.com/watch?v=${encodeURIComponent(warmupVideoId)}`
+      : "https://music.youtube.com/";
+    void this.engineWin.loadURL(initialUrl, {
       userAgent: this.cleanChromeUA,
     });
 
@@ -300,8 +305,12 @@ export class YtmChromiumEngine {
     try {
       await this.engineWin.webContents.executeJavaScript(`
         (async () => {
+          const expectedId = ${JSON.stringify(target.videoId)};
+          if (!window.__VANISH_EXPECTED_VID__) window.__VANISH_EXPECTED_VID__ = expectedId;
+          window.__VANISH_ENDED_VID__ = null;
           const wait = (ms) => new Promise((r) => setTimeout(r, ms));
           for (let i = 0; i < 24; i++) {
+            if (window.__VANISH_EXPECTED_VID__ && window.__VANISH_EXPECTED_VID__ !== expectedId) break;
             // Dismiss "Are you still listening?" or promo dialogs if present
             const confirmBtn = document.querySelector('ytmusic-you-there-renderer button, tp-yt-paper-dialog #button');
             if (confirmBtn) confirmBtn.click();
@@ -474,6 +483,13 @@ export class YtmChromiumEngine {
     }
     if (!this.engineWin || this.engineWin.isDestroyed()) return;
 
+    this.playSeq += 1;
+    const mySeq = this.playSeq;
+    if (this.verifyTimer) {
+      clearTimeout(this.verifyTimer);
+      this.verifyTimer = null;
+    }
+    this.confirmedVideoId = "";
     this.lastEndedKey = "";
     this.lastTrackSwitchAt = Date.now();
     this.pendingTrack = { videoId, startSec, autoplay };
@@ -489,6 +505,8 @@ export class YtmChromiumEngine {
             const p = document.querySelector('#movie_player');
             const v = document.querySelector('video.html5-main-video') || document.querySelector('video');
             if (p && typeof p.loadVideoById === 'function') {
+              // Stop old video buffer FIRST so previous audio never leaks during switch
+              if (v) { try { v.pause(); } catch {} }
               if (${autoplay}) {
                 p.loadVideoById({ videoId: ${JSON.stringify(videoId)}, startSeconds: ${Number(startSec || 0)} });
                 p.playVideo && p.playVideo();
@@ -509,7 +527,6 @@ export class YtmChromiumEngine {
                 if (v.__vanishEqGraph && v.__vanishEqGraph.ctx && v.__vanishEqGraph.ctx.state === 'suspended') {
                   v.__vanishEqGraph.ctx.resume().catch(() => {});
                 }
-                if (${autoplay}) v.play().catch(() => {});
               }
               return 'loaded';
             }
@@ -518,6 +535,29 @@ export class YtmChromiumEngine {
         `);
         if (result === "loaded") {
           void this.applyEqualizerToPage();
+          // Strict verification: ensure #movie_player ACTUALLY switched to the exact requested videoId.
+          // If YTM SPA rejected loadVideoById or snapped back to a different track, force-navigate directly to /watch?v=...
+          this.verifyTimer = setTimeout(async () => {
+            if (mySeq !== this.playSeq || !this.engineWin || this.engineWin.isDestroyed()) return;
+            try {
+              const check = await this.engineWin.webContents.executeJavaScript(`
+                (() => {
+                  const p = document.querySelector('#movie_player');
+                  const vd = p && typeof p.getVideoData === 'function' ? p.getVideoData() : null;
+                  return vd ? vd.video_id : '';
+                })();
+              `);
+              if (mySeq !== this.playSeq) return;
+              if (check === videoId) {
+                this.confirmedVideoId = videoId;
+              } else {
+                const watchUrl = `https://music.youtube.com/watch?v=${encodeURIComponent(videoId)}`;
+                void this.engineWin.loadURL(watchUrl, { userAgent: this.cleanChromeUA });
+              }
+            } catch {
+              // ignore
+            }
+          }, 1500);
           return;
         }
       } catch {
@@ -525,7 +565,7 @@ export class YtmChromiumEngine {
       }
     }
 
-    // Load the YouTube Music watch page directly (guaranteed to mount #movie_player & <video>!)
+    // Load the YouTube Music watch page directly (guaranteed to mount #movie_player & <video> with exact videoId!)
     const watchUrl = `https://music.youtube.com/watch?v=${encodeURIComponent(videoId)}`;
     void this.engineWin.loadURL(watchUrl, { userAgent: this.cleanChromeUA });
   }
@@ -786,16 +826,24 @@ export class YtmChromiumEngine {
               });
 
               const expectedVid = this.pendingTrack?.videoId || "";
+              const isExpectedPlaying = Boolean(expectedVid) && snap.videoId === expectedVid && !snap.adSkipped;
+              if (isExpectedPlaying) {
+                this.confirmedVideoId = expectedVid;
+              }
+
+              // Only report track end when the EXPECTED track actually loaded first (never on stale old-track end events!)
+              const trackMatched = Boolean(expectedVid) && this.confirmedVideoId === expectedVid;
+              const endedForExpected = trackMatched && snap.ended && snap.videoId === expectedVid;
               const rogueAutoplay =
+                trackMatched &&
                 Boolean(this.pendingTrack?.autoplay) &&
-                Boolean(expectedVid) &&
                 Boolean(snap.videoId) &&
                 snap.videoId !== expectedVid &&
                 !snap.adSkipped &&
-                Date.now() - this.lastTrackSwitchAt > 3000;
+                Date.now() - this.lastTrackSwitchAt > 2500;
 
               const endKey = `${expectedVid || snap.videoId}_${this.lastTrackSwitchAt}`;
-              if ((snap.ended || rogueAutoplay) && this.lastEndedKey !== endKey) {
+              if ((endedForExpected || rogueAutoplay) && this.lastEndedKey !== endKey) {
                 this.lastEndedKey = endKey;
                 if (rogueAutoplay) {
                   void this.pause();
@@ -1059,6 +1107,7 @@ export class YtmChromiumEngine {
 
   public destroy() {
     this.isQuitting = true;
+    if (this.verifyTimer) clearTimeout(this.verifyTimer);
     if (this.pollTimer) clearTimeout(this.pollTimer);
     if (this.authWin && !this.authWin.isDestroyed()) this.authWin.destroy();
     if (this.engineWin && !this.engineWin.isDestroyed()) this.engineWin.destroy();

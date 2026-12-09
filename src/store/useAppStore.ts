@@ -69,7 +69,12 @@ interface AppStoreState {
   openCollection: (browseId: string, kind: string) => Promise<void>;
   openLocalPlaylist: (playlistId: string) => void;
 
-  playTrack: (track: Track, newQueue?: Track[], startSec?: number) => Promise<void>;
+  playTrack: (
+    track: Track,
+    newQueue?: Track[],
+    startSec?: number,
+    options?: { disableShuffle?: boolean; queueIndexHint?: number }
+  ) => Promise<void>;
   togglePlay: () => Promise<void>;
   nextTrack: () => Promise<void>;
   prevTrack: () => Promise<void>;
@@ -115,6 +120,9 @@ interface AppStoreState {
 let lastLyricsTrackId = "";
 let lastAccentTrackId = "";
 let previewTicker: number | null = null;
+let playIntentSeq = 0;
+let lastPlayStartedAt = 0;
+let collectionRequestSeq = 0;
 
 function applyThemeToDom(settings: AppSettings, accentRgb: [number, number, number]) {
   const root = document.documentElement;
@@ -252,6 +260,8 @@ export const useAppStore = create<AppStoreState>((set, get) => ({
     });
 
     api.listenEvent<void>("track-ended", () => {
+      // Guard against stale track-ended events arriving right after user manually starts a new track/playlist
+      if (Date.now() - lastPlayStartedAt < 2000) return;
       if (get().sleepAtTrackEnd) {
         set({ sleepAtTrackEnd: false });
         void get().togglePlay();
@@ -409,12 +419,15 @@ export const useAppStore = create<AppStoreState>((set, get) => ({
   },
 
   openCollection: async (browseId, kind) => {
-    set({ collectionLoading: true });
+    const reqSeq = ++collectionRequestSeq;
+    set({ collectionLoading: true, activeCollection: null });
     get().setTab("collection");
     try {
       const detail = await api.fetchCollection(browseId, kind);
+      if (reqSeq !== collectionRequestSeq) return;
       set({ activeCollection: detail, collectionLoading: false });
     } catch (err) {
+      if (reqSeq !== collectionRequestSeq) return;
       set({ collectionLoading: false });
       get().pushToast(String(err), "error");
     }
@@ -443,14 +456,22 @@ export const useAppStore = create<AppStoreState>((set, get) => ({
     get().setTab("collection");
   },
 
-  playTrack: async (track, newQueue, startSec = 0) => {
+  playTrack: async (track, newQueue, startSec = 0, options) => {
+    playIntentSeq += 1;
+    lastPlayStartedAt = Date.now();
+
     let queue = newQueue ? [...newQueue] : [...get().queue];
-    let idx = queue.findIndex((t) => t.id === track.id);
+    let idx =
+      typeof options?.queueIndexHint === "number" &&
+      queue[options.queueIndexHint]?.id === track.id
+        ? options.queueIndexHint
+        : queue.findIndex((t) => t.id === track.id);
     if (idx === -1) {
       queue = [track, ...queue];
       idx = 0;
     }
     const isFav = get().library.favorites.some((f) => f.id === track.id);
+    const shouldClearShuffle = Boolean(options?.disableShuffle && get().playback.shuffle);
 
     set((s) => ({
       queue,
@@ -459,11 +480,12 @@ export const useAppStore = create<AppStoreState>((set, get) => ({
         ...s.playback,
         track,
         currentTime: startSec,
-        duration: track.durationSec || s.playback.duration,
+        duration: track.durationSec || 0,
         isPlaying: true,
         isBuffering: isElectronEnv(),
         isFavorite: isFav,
         currentLyric: null,
+        shuffle: shouldClearShuffle ? false : s.playback.shuffle,
       },
     }));
     useProgressStore.getState().setTick({
@@ -473,6 +495,9 @@ export const useAppStore = create<AppStoreState>((set, get) => ({
       isBuffering: isElectronEnv(),
     });
 
+    if (shouldClearShuffle) {
+      void api.syncUiMetadata({ shuffle: false });
+    }
     void api.playTrack(track, startSec, true);
     void api.saveSession(queue, idx);
     void fetchTrackSideEffects(track, get, set);
@@ -517,11 +542,16 @@ export const useAppStore = create<AppStoreState>((set, get) => ({
     }
 
     if (settings.autoplayRadio && playback.track) {
+      const myIntent = playIntentSeq;
       try {
         const mix = await api.fetchRadioMix(playback.track.id);
+        // Abort if user already manually started another track or playlist while radio was fetching!
+        if (myIntent !== playIntentSeq) return;
         const fresh = mix.filter((m) => !queue.some((q) => q.id === m.id));
         if (fresh.length) {
-          await get().playTrack(fresh[0], [...queue, ...fresh]);
+          await get().playTrack(fresh[0], [...queue, ...fresh], 0, {
+            queueIndexHint: queue.length,
+          });
           return;
         }
       } catch {
