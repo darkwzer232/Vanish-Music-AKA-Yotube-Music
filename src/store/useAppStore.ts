@@ -123,6 +123,14 @@ let previewTicker: number | null = null;
 let playIntentSeq = 0;
 let lastPlayStartedAt = 0;
 let collectionRequestSeq = 0;
+// bootstrap() awaits IPC before flipping `initialized`, so two quick calls (React StrictMode
+// double-invokes effects in dev) both registered every IPC listener -> e.g. "track-ended"
+// handled twice = two tracks skipped. Share one in-flight promise instead.
+let bootstrapPromise: Promise<void> | null = null;
+// Track ids already played in the current shuffle cycle (true shuffle instead of random-with-repeats)
+const shufflePlayed = new Set<string>();
+let pendingEq: AppSettings["equalizer"] | null = null;
+let eqFlushTimer: number | null = null;
 
 function applyThemeToDom(settings: AppSettings, accentRgb: [number, number, number]) {
   const root = document.documentElement;
@@ -171,171 +179,14 @@ export const useAppStore = create<AppStoreState>((set, get) => ({
   contextMenu: null,
   toasts: [],
 
-  bootstrap: async () => {
-    if (get().initialized) return;
-    const [settings, library, playback] = await Promise.all([
-      api.getSettings(),
-      api.getLibrary(),
-      api.getPlaybackState(),
-    ]);
-
-    const restoredQueue = library.lastSession.queue?.length
-      ? library.lastSession.queue
-      : playback.track
-        ? [playback.track]
-        : [];
-    const restoredIdx = Math.min(
-      library.lastSession.queueIndex || 0,
-      Math.max(0, restoredQueue.length - 1)
-    );
-
-    set({
-      initialized: true,
-      settings,
-      library,
-      playback,
-      queue: restoredQueue,
-      queueIndex: restoredIdx,
-    });
-    useProgressStore.getState().setTick({
-      currentTime: playback.currentTime,
-      duration: playback.duration,
-      isPlaying: playback.isPlaying,
-      isBuffering: playback.isBuffering,
-      spectrum: playback.spectrum,
-    });
-
-    applyThemeToDom(settings, playback.accentRgb);
-
-    if (playback.track) {
-      void fetchTrackSideEffects(playback.track, get, set);
+  bootstrap: () => {
+    if (!bootstrapPromise) {
+      bootstrapPromise = runBootstrap(get, set).catch((err) => {
+        bootstrapPromise = null; // allow retry
+        throw err;
+      });
     }
-
-    void get().loadHome("all");
-
-    if (settings.autoCheckUpdates && settings.githubRepo.includes("/")) {
-      void get().checkUpdates();
-    }
-
-    api.listenEvent<PlaybackState>("playback-state", (pb) => {
-      get().applyExternalPlayback(pb);
-    });
-
-    // High-frequency progress ticks ONLY update lightweight useProgressStore (0 full-app re-renders!)
-    api.listenEvent<PlaybackTick>("playback-tick", (tick) => {
-      useProgressStore.getState().setTick(tick);
-      const st = get();
-      const synced = st.lyrics?.synced || [];
-      if (synced.length > 0) {
-        const idx = findActiveLyricIndex(synced, tick.currentTime);
-        if (idx !== st.activeLyricIndex) {
-          const line = idx >= 0 ? synced[idx]?.text || null : null;
-          set({ activeLyricIndex: idx });
-          if (line) void api.syncUiMetadata({ currentLyric: line });
-        }
-      }
-    });
-
-    api.listenEvent<AppSettings>("settings-updated", (nextSettings) => {
-      set({ settings: nextSettings });
-      applyThemeToDom(nextSettings, get().playback.accentRgb);
-    });
-
-    api.listenEvent<LibraryData>("library-updated", (lib) => {
-      set({ library: lib });
-    });
-
-    api.listenEvent<{ loggedIn: boolean; accountName: string | null }>("auth-changed", (info) => {
-      if (info.loggedIn) {
-        set({ authModalOpen: false });
-        get().pushToast(
-          get().settings.language === "en"
-            ? `Signed in as ${info.accountName || "Google"}`
-            : `Вход выполнен: ${info.accountName || "Google"}`,
-          "accent"
-        );
-        void get().loadHome("all");
-        void get().syncYtmPlaylists();
-      }
-    });
-
-    api.listenEvent<void>("track-ended", () => {
-      // Guard against stale track-ended events arriving right after user manually starts a new track/playlist
-      if (Date.now() - lastPlayStartedAt < 2000) return;
-      if (get().sleepAtTrackEnd) {
-        set({ sleepAtTrackEnd: false });
-        void get().togglePlay();
-        get().pushToast(
-          get().settings.language === "en"
-            ? "Sleep timer stopped playback"
-            : "Таймер сна остановил воспроизведение",
-          "accent"
-        );
-        return;
-      }
-      void get().nextTrack();
-    });
-
-    api.listenEvent<string>("tray-action", (action) => {
-      if (action === "play_pause") void get().togglePlay();
-      if (action === "next") void get().nextTrack();
-      if (action === "prev") void get().prevTrack();
-    });
-
-    api.listenEvent<string>("hotkey-action", (action) => {
-      if (action === "play_pause") void get().togglePlay();
-      if (action === "next_track") void get().nextTrack();
-      if (action === "prev_track") void get().prevTrack();
-      if (action === "volume_up") void get().setVolume(get().playback.volume + 6);
-      if (action === "volume_down") void get().setVolume(get().playback.volume - 6);
-    });
-
-    api.listenEvent<string>("island-command", (action) => {
-      if (action === "play_pause") void get().togglePlay();
-      if (action === "next") void get().nextTrack();
-      if (action === "prev") void get().prevTrack();
-      if (action === "toggle_favorite") {
-        const tr = get().playback.track;
-        if (tr) void get().toggleFavorite(tr);
-      }
-      if (action === "open_lyrics") get().setTab("lyrics");
-    });
-
-    // Browser preview ticker (only outside Electron)
-    if (!isElectronEnv() && !previewTicker) {
-      previewTicker = window.setInterval(() => {
-        const st = get();
-        if (!st.playback.isPlaying || !st.playback.track) return;
-        const nextTime = st.playback.currentTime + 0.4 * st.playback.playbackRate;
-        const dur = st.playback.duration || st.playback.track.durationSec || 210;
-        if (nextTime >= dur) {
-          void st.nextTrack();
-          return;
-        }
-        const t = Date.now() * 0.004;
-        const spectrum = [0, 1, 2, 3, 4].map((i) =>
-          Math.max(0.18, Math.min(0.96, 0.52 + 0.32 * Math.sin(t + i * 1.15)))
-        );
-        st.applyExternalPlayback({
-          ...st.playback,
-          currentTime: nextTime,
-          duration: dur,
-          spectrum,
-        });
-      }, 400);
-    }
-
-    window.setInterval(() => {
-      const end = get().sleepTimerEndMs;
-      if (end && Date.now() >= end) {
-        set({ sleepTimerEndMs: null });
-        if (get().playback.isPlaying) void get().togglePlay();
-        get().pushToast(
-          get().settings.language === "en" ? "Sleep timer finished" : "Таймер сна завершён",
-          "accent"
-        );
-      }
-    }, 1000);
+    return bootstrapPromise;
   },
 
   setTab: (tab) => {
@@ -458,6 +309,7 @@ export const useAppStore = create<AppStoreState>((set, get) => ({
 
   playTrack: async (track, newQueue, startSec = 0, options) => {
     playIntentSeq += 1;
+    if (newQueue && newQueue !== get().queue) shufflePlayed.clear();
     lastPlayStartedAt = Date.now();
 
     let queue = newQueue ? [...newQueue] : [...get().queue];
@@ -530,8 +382,21 @@ export const useAppStore = create<AppStoreState>((set, get) => ({
 
     let nextIdx = queueIndex + 1;
     if (playback.shuffle && queue.length > 1) {
-      nextIdx = Math.floor(Math.random() * queue.length);
-      if (nextIdx === queueIndex) nextIdx = (queueIndex + 1) % queue.length;
+      // Each track once per cycle. The old Math.random() pick repeated songs and, since the
+      // index was always < queue.length, a shuffled queue never finished (radio/repeat-off ignored).
+      if (playback.track) shufflePlayed.add(playback.track.id);
+      const pool = (skipPlayed: boolean) =>
+        queue
+          .map((_, i) => i)
+          .filter((i) => i !== queueIndex && (!skipPlayed || !shufflePlayed.has(queue[i].id)));
+      let candidates = pool(true);
+      if (!candidates.length && playback.repeatMode === "all") {
+        shufflePlayed.clear();
+        candidates = pool(false);
+      }
+      nextIdx = candidates.length
+        ? candidates[Math.floor(Math.random() * candidates.length)]
+        : queue.length; // cycle exhausted -> fall through to radio / stop
     }
 
     if (nextIdx < queue.length) {
@@ -596,6 +461,7 @@ export const useAppStore = create<AppStoreState>((set, get) => ({
 
   toggleShuffle: () => {
     const shuffle = !get().playback.shuffle;
+    shufflePlayed.clear();
     set((s) => ({ playback: { ...s.playback, shuffle } }));
     void api.syncUiMetadata({ shuffle });
   },
@@ -698,10 +564,19 @@ export const useAppStore = create<AppStoreState>((set, get) => ({
   setAuthModalOpen: (open) => set({ authModalOpen: open }),
 
   updateEqualizer: async (nextEq) => {
+    // UI updates instantly; the IPC (Web Audio update + settings write + broadcast to every
+    // window) is coalesced to one call per ~50 ms while a fader is being dragged.
     set((s) => ({
       settings: { ...s.settings, equalizer: nextEq },
     }));
-    await api.setEqualizer(nextEq);
+    pendingEq = nextEq;
+    if (eqFlushTimer !== null) return;
+    eqFlushTimer = window.setTimeout(() => {
+      eqFlushTimer = null;
+      const eq = pendingEq;
+      pendingEq = null;
+      if (eq) void api.setEqualizer(eq);
+    }, 50);
   },
 
   toggleFavorite: async (track) => {
@@ -909,6 +784,178 @@ export const useAppStore = create<AppStoreState>((set, get) => ({
   },
 }));
 
+type StoreGet = () => AppStoreState;
+type StoreSet = (
+  partial: Partial<AppStoreState> | ((s: AppStoreState) => Partial<AppStoreState>)
+) => void;
+
+async function runBootstrap(get: StoreGet, set: StoreSet): Promise<void> {
+  if (get().initialized) return;
+  const [settings, library, playback] = await Promise.all([
+    api.getSettings(),
+    api.getLibrary(),
+    api.getPlaybackState(),
+  ]);
+
+  const restoredQueue = library.lastSession.queue?.length
+    ? library.lastSession.queue
+    : playback.track
+      ? [playback.track]
+      : [];
+  const restoredIdx = Math.min(
+    library.lastSession.queueIndex || 0,
+    Math.max(0, restoredQueue.length - 1)
+  );
+
+  set({
+    initialized: true,
+    settings,
+    library,
+    playback,
+    queue: restoredQueue,
+    queueIndex: restoredIdx,
+  });
+  useProgressStore.getState().setTick({
+    currentTime: playback.currentTime,
+    duration: playback.duration,
+    isPlaying: playback.isPlaying,
+    isBuffering: playback.isBuffering,
+    spectrum: playback.spectrum,
+  });
+
+  applyThemeToDom(settings, playback.accentRgb);
+
+  if (playback.track) {
+    void fetchTrackSideEffects(playback.track, get, set);
+  }
+
+  void get().loadHome("all");
+
+  if (settings.autoCheckUpdates && settings.githubRepo.includes("/")) {
+    void get().checkUpdates();
+  }
+
+  api.listenEvent<PlaybackState>("playback-state", (pb) => {
+    get().applyExternalPlayback(pb);
+  });
+
+  // High-frequency progress ticks ONLY update lightweight useProgressStore (0 full-app re-renders!)
+  api.listenEvent<PlaybackTick>("playback-tick", (tick) => {
+    useProgressStore.getState().setTick(tick);
+    const st = get();
+    const synced = st.lyrics?.synced || [];
+    if (synced.length > 0) {
+      const idx = findActiveLyricIndex(synced, tick.currentTime);
+      if (idx !== st.activeLyricIndex) {
+        const line = idx >= 0 ? synced[idx]?.text || null : null;
+        set({ activeLyricIndex: idx });
+        if (line) void api.syncUiMetadata({ currentLyric: line });
+      }
+    }
+  });
+
+  api.listenEvent<AppSettings>("settings-updated", (nextSettings) => {
+    set({ settings: nextSettings });
+    applyThemeToDom(nextSettings, get().playback.accentRgb);
+  });
+
+  api.listenEvent<LibraryData>("library-updated", (lib) => {
+    set({ library: lib });
+  });
+
+  api.listenEvent<{ loggedIn: boolean; accountName: string | null }>("auth-changed", (info) => {
+    if (info.loggedIn) {
+      set({ authModalOpen: false });
+      get().pushToast(
+        get().settings.language === "en"
+          ? `Signed in as ${info.accountName || "Google"}`
+          : `Вход выполнен: ${info.accountName || "Google"}`,
+        "accent"
+      );
+      void get().loadHome("all");
+      void get().syncYtmPlaylists();
+    }
+  });
+
+  api.listenEvent<void>("track-ended", () => {
+    // Guard against stale track-ended events arriving right after user manually starts a new track/playlist
+    if (Date.now() - lastPlayStartedAt < 2000) return;
+    if (get().sleepAtTrackEnd) {
+      set({ sleepAtTrackEnd: false });
+      void get().togglePlay();
+      get().pushToast(
+        get().settings.language === "en"
+          ? "Sleep timer stopped playback"
+          : "Таймер сна остановил воспроизведение",
+        "accent"
+      );
+      return;
+    }
+    void get().nextTrack();
+  });
+
+  api.listenEvent<string>("tray-action", (action) => {
+    if (action === "play_pause") void get().togglePlay();
+    if (action === "next") void get().nextTrack();
+    if (action === "prev") void get().prevTrack();
+  });
+
+  api.listenEvent<string>("hotkey-action", (action) => {
+    if (action === "play_pause") void get().togglePlay();
+    if (action === "next_track") void get().nextTrack();
+    if (action === "prev_track") void get().prevTrack();
+    if (action === "volume_up") void get().setVolume(get().playback.volume + 6);
+    if (action === "volume_down") void get().setVolume(get().playback.volume - 6);
+  });
+
+  api.listenEvent<string>("island-command", (action) => {
+    if (action === "play_pause") void get().togglePlay();
+    if (action === "next") void get().nextTrack();
+    if (action === "prev") void get().prevTrack();
+    if (action === "toggle_favorite") {
+      const tr = get().playback.track;
+      if (tr) void get().toggleFavorite(tr);
+    }
+    if (action === "open_lyrics") get().setTab("lyrics");
+  });
+
+  // Browser preview ticker (only outside Electron)
+  if (!isElectronEnv() && !previewTicker) {
+    previewTicker = window.setInterval(() => {
+      const st = get();
+      if (!st.playback.isPlaying || !st.playback.track) return;
+      const nextTime = st.playback.currentTime + 0.4 * st.playback.playbackRate;
+      const dur = st.playback.duration || st.playback.track.durationSec || 210;
+      if (nextTime >= dur) {
+        void st.nextTrack();
+        return;
+      }
+      const t = Date.now() * 0.004;
+      const spectrum = [0, 1, 2, 3, 4].map((i) =>
+        Math.max(0.18, Math.min(0.96, 0.52 + 0.32 * Math.sin(t + i * 1.15)))
+      );
+      st.applyExternalPlayback({
+        ...st.playback,
+        currentTime: nextTime,
+        duration: dur,
+        spectrum,
+      });
+    }, 400);
+  }
+
+  window.setInterval(() => {
+    const end = get().sleepTimerEndMs;
+    if (end && Date.now() >= end) {
+      set({ sleepTimerEndMs: null });
+      if (get().playback.isPlaying) void get().togglePlay();
+      get().pushToast(
+        get().settings.language === "en" ? "Sleep timer finished" : "Таймер сна завершён",
+        "accent"
+      );
+    }
+  }, 1000);
+}
+
 async function fetchTrackSideEffects(
   track: Track,
   get: () => AppStoreState,
@@ -926,7 +973,14 @@ async function fetchTrackSideEffects(
 
   if (track.id !== lastLyricsTrackId) {
     lastLyricsTrackId = track.id;
-    set({ lyricsLoading: true, activeLyricIndex: -1 });
+    // Drop the previous song's lyrics right away: before, the old synced lines kept being
+    // matched against the new track's timestamps (wrong lines in Lyrics view & Dynamic Island).
+    set((s) => ({
+      lyrics: null,
+      lyricsLoading: true,
+      activeLyricIndex: -1,
+      playback: { ...s.playback, currentLyric: null },
+    }));
     try {
       const res = await api.fetchLyrics(track);
       if (get().playback.track?.id === track.id) {

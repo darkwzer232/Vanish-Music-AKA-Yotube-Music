@@ -1,6 +1,7 @@
 import React from "react";
 import { Play, Shuffle, Heart, Loader2 } from "lucide-react";
 import { useAppStore } from "../../store/useAppStore";
+import { useShallow } from "zustand/react/shallow";
 import { useT } from "../../i18n/translations";
 import { formatTime } from "../../lib/format";
 import { SquareShelfCard } from "../TrackCard";
@@ -16,7 +17,18 @@ export const CollectionView: React.FC = () => {
     playTrack,
     toggleFavorite,
     openContextMenu,
-  } = useAppStore();
+  } = useAppStore(
+    useShallow((s) => ({
+      activeCollection: s.activeCollection,
+      collectionLoading: s.collectionLoading,
+      playback: s.playback,
+      library: s.library,
+      settings: s.settings,
+      playTrack: s.playTrack,
+      toggleFavorite: s.toggleFavorite,
+      openContextMenu: s.openContextMenu,
+    }))
+  );
   const t = useT(settings.language);
 
   if (collectionLoading) {

@@ -1,7 +1,8 @@
-import React from "react";
+import React, { useCallback, useEffect, useRef, useState } from "react";
 import { motion } from "motion/react";
-import { RefreshCw, Loader2 } from "lucide-react";
+import { RefreshCw, Loader2, ChevronLeft, ChevronRight } from "lucide-react";
 import { useAppStore } from "../../store/useAppStore";
+import { useShallow } from "zustand/react/shallow";
 import { useT } from "../../i18n/translations";
 import { CompactTrackCard, SquareShelfCard } from "../TrackCard";
 import type { Track } from "../../types/music";
@@ -20,8 +21,94 @@ function getGreeting(lang: string): string {
   return "Добрый вечер";
 }
 
+/**
+ * Horizontal shelf with snap scrolling + prev/next buttons.
+ * Replaces the wrapping grid that left a lone card on a second row.
+ */
+const ShelfCarousel: React.FC<{ title: string; subtitle?: string | null; children: React.ReactNode }> = ({
+  title,
+  subtitle,
+  children,
+}) => {
+  const scrollerRef = useRef<HTMLDivElement | null>(null);
+  const [edges, setEdges] = useState({ start: true, end: true });
+
+  const measure = useCallback(() => {
+    const el = scrollerRef.current;
+    if (!el) return;
+    const start = el.scrollLeft <= 2;
+    const end = el.scrollLeft + el.clientWidth >= el.scrollWidth - 2;
+    setEdges((prev) => (prev.start === start && prev.end === end ? prev : { start, end }));
+  }, []);
+
+  useEffect(() => {
+    const el = scrollerRef.current;
+    if (!el) return;
+    measure();
+    const ro = new ResizeObserver(measure);
+    ro.observe(el);
+    el.addEventListener("scroll", measure, { passive: true });
+    return () => {
+      ro.disconnect();
+      el.removeEventListener("scroll", measure);
+    };
+  }, [measure]);
+
+  const page = (dir: 1 | -1) => {
+    const el = scrollerRef.current;
+    if (!el) return;
+    el.scrollBy({ left: dir * el.clientWidth * 0.9, behavior: "smooth" });
+  };
+
+  return (
+    <>
+      <div className="shelf-head">
+        <div>
+          <h2 className="shelf-title">{title}</h2>
+          {subtitle && <div className="shelf-sub">{subtitle}</div>}
+        </div>
+        {!(edges.start && edges.end) && (
+          <div className="shelf-nav">
+            <button
+              className="icon-btn"
+              onClick={() => page(-1)}
+              disabled={edges.start}
+              aria-label="Scroll left"
+            >
+              <ChevronLeft size={17} />
+            </button>
+            <button
+              className="icon-btn"
+              onClick={() => page(1)}
+              disabled={edges.end}
+              aria-label="Scroll right"
+            >
+              <ChevronRight size={17} />
+            </button>
+          </div>
+        )}
+      </div>
+      <div
+        ref={scrollerRef}
+        className={`square-grid shelf-carousel ${edges.end ? "" : "fade-end"} ${edges.start ? "" : "fade-start"}`}
+      >
+        {children}
+      </div>
+    </>
+  );
+};
+
 export const HomeView: React.FC = () => {
-  const { homeShelves, homeLoading, homeError, activeMood, settings, loadHome } = useAppStore();
+  const { homeShelves, homeLoading, homeError, activeMood, settings, loadHome } = useAppStore(
+    useShallow((s) => ({
+      homeShelves: s.homeShelves,
+      homeLoading: s.homeLoading,
+      homeError: s.homeError,
+      activeMood: s.activeMood,
+      settings: s.settings,
+      loadHome: s.loadHome,
+    }))
+  );
   const t = useT(settings.language);
   const isEn = settings.language === "en";
 
@@ -115,14 +202,14 @@ export const HomeView: React.FC = () => {
             animate={{ opacity: 1, y: 0 }}
             transition={{ duration: 0.28, delay: Math.min(sIdx * 0.06, 0.24), ease: [0.22, 1, 0.36, 1] }}
           >
-            <div className="shelf-head">
-              <div>
-                <h2 className="shelf-title">{shelf.title}</h2>
-                {shelf.subtitle && <div className="shelf-sub">{shelf.subtitle}</div>}
-              </div>
-            </div>
-
             {shelf.layout === "compact-grid" && shelfTracks.length > 0 ? (
+              <>
+              <div className="shelf-head">
+                <div>
+                  <h2 className="shelf-title">{shelf.title}</h2>
+                  {shelf.subtitle && <div className="shelf-sub">{shelf.subtitle}</div>}
+                </div>
+              </div>
               <div className="compact-grid">
                 {shelfTracks.slice(0, 8).map((track) => (
                   <CompactTrackCard
@@ -132,16 +219,17 @@ export const HomeView: React.FC = () => {
                   />
                 ))}
               </div>
+              </>
             ) : (
-              <div className="square-grid">
-                {shelf.items.slice(0, 12).map((item) => (
+              <ShelfCarousel title={shelf.title} subtitle={shelf.subtitle}>
+                {shelf.items.slice(0, 20).map((item) => (
                   <SquareShelfCard
                     key={item.id}
                     item={item}
                     siblingTracks={shelfTracks}
                   />
                 ))}
-              </div>
+              </ShelfCarousel>
             )}
           </motion.section>
         );

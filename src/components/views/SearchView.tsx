@@ -1,14 +1,23 @@
 import React, { useState } from "react";
 import { Loader2, Search, Clock } from "lucide-react";
 import { useAppStore } from "../../store/useAppStore";
+import { useShallow } from "zustand/react/shallow";
 import { useT } from "../../i18n/translations";
 import { CompactTrackCard, SquareShelfCard } from "../TrackCard";
 
 type FilterTab = "all" | "songs" | "artists" | "albums" | "playlists";
 
 export const SearchView: React.FC = () => {
-  const { searchResult, searchLoading, searchQuery, library, settings, runSearch } =
-    useAppStore();
+  const { searchResult, searchLoading, searchQuery, library, settings, runSearch } = useAppStore(
+    useShallow((s) => ({
+      searchResult: s.searchResult,
+      searchLoading: s.searchLoading,
+      searchQuery: s.searchQuery,
+      library: s.library,
+      settings: s.settings,
+      runSearch: s.runSearch,
+    }))
+  );
   const t = useT(settings.language);
   const [filter, setFilter] = useState<FilterTab>("all");
 

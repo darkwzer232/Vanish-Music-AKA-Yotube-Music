@@ -1,6 +1,7 @@
 import React, { useEffect } from "react";
 import { AnimatePresence, motion } from "motion/react";
 import { useAppStore } from "./store/useAppStore";
+import { useShallow } from "zustand/react/shallow";
 import { useProgressStore } from "./store/useProgressStore";
 import { TitleBar } from "./components/TitleBar";
 import { Sidebar } from "./components/Sidebar";
@@ -30,7 +31,20 @@ export const App: React.FC = () => {
     setQueueOpen,
     eqOpen,
     setEqOpen,
-  } = useAppStore();
+  } = useAppStore(
+    useShallow((s) => ({
+      activeTab: s.activeTab,
+      bootstrap: s.bootstrap,
+      togglePlay: s.togglePlay,
+      toggleMute: s.toggleMute,
+      seekTo: s.seekTo,
+      setTab: s.setTab,
+      queueOpen: s.queueOpen,
+      setQueueOpen: s.setQueueOpen,
+      eqOpen: s.eqOpen,
+      setEqOpen: s.setEqOpen,
+    }))
+  );
 
   useEffect(() => {
     void bootstrap();

@@ -11,6 +11,7 @@ import {
   FolderPlus,
 } from "lucide-react";
 import { useAppStore } from "../store/useAppStore";
+import { useShallow } from "zustand/react/shallow";
 import { useT } from "../i18n/translations";
 
 export const ContextMenu: React.FC = () => {
@@ -26,7 +27,21 @@ export const ContextMenu: React.FC = () => {
     addToPlaylist,
     openCollection,
     pushToast,
-  } = useAppStore();
+  } = useAppStore(
+    useShallow((s) => ({
+      contextMenu: s.contextMenu,
+      closeContextMenu: s.closeContextMenu,
+      settings: s.settings,
+      library: s.library,
+      playTrack: s.playTrack,
+      addToQueue: s.addToQueue,
+      startRadioFromTrack: s.startRadioFromTrack,
+      toggleFavorite: s.toggleFavorite,
+      addToPlaylist: s.addToPlaylist,
+      openCollection: s.openCollection,
+      pushToast: s.pushToast,
+    }))
+  );
   const t = useT(settings.language);
 
   useEffect(() => {

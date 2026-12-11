@@ -13,6 +13,7 @@ import {
   KeyRound,
 } from "lucide-react";
 import { useAppStore } from "../../store/useAppStore";
+import { useShallow } from "zustand/react/shallow";
 import { useT } from "../../i18n/translations";
 import { api } from "../../lib/bridge";
 import type { AppSettings, ThemeId } from "../../types/music";
@@ -52,7 +53,18 @@ export const SettingsView: React.FC = () => {
     setAuthModalOpen,
     logoutGoogle,
     importGoogleCookies,
-  } = useAppStore();
+  } = useAppStore(
+    useShallow((s) => ({
+      settings: s.settings,
+      playback: s.playback,
+      updateInfo: s.updateInfo,
+      saveSettings: s.saveSettings,
+      checkUpdates: s.checkUpdates,
+      setAuthModalOpen: s.setAuthModalOpen,
+      logoutGoogle: s.logoutGoogle,
+      importGoogleCookies: s.importGoogleCookies,
+    }))
+  );
   const t = useT(settings.language);
   const isEn = settings.language === "en";
   const [draft, setDraft] = useState<AppSettings>(settings);

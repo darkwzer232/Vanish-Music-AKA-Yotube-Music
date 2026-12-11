@@ -9,14 +9,22 @@ interface LrcLibRecord {
   instrumental?: boolean;
 }
 
-export class LyricsService {
-  private memCache = new Map<string, LyricsResponse>();
+const MEM_CACHE_LIMIT = 150;
+const FETCH_TIMEOUT_MS = 8000;
 
-  private cacheFile(trackId: string): string {
-    const dir = path.join(getDataDir(), "lyrics-cache");
-    fs.mkdirSync(dir, { recursive: true });
-    const safe = trackId.replace(/[^a-zA-Z0-9_-]/g, "");
-    return path.join(dir, `${safe}.json`);
+export class LyricsService {
+  // LRU (Map keeps insertion order). Was unbounded: grew for every track ever played in a session.
+  private memCache = new Map<string, LyricsResponse>();
+  // De-duplicate concurrent requests for the same track (track change + island + retry)
+  private inFlight = new Map<string, Promise<LyricsResponse>>();
+
+  private remember(trackId: string, res: LyricsResponse) {
+    this.memCache.delete(trackId);
+    this.memCache.set(trackId, res);
+    if (this.memCache.size > MEM_CACHE_LIMIT) {
+      const oldest = this.memCache.keys().next().value;
+      if (oldest !== undefined) this.memCache.delete(oldest);
+    }
   }
 
   async fetch(
@@ -27,13 +35,38 @@ export class LyricsService {
     durationSec = 0
   ): Promise<LyricsResponse> {
     const mem = this.memCache.get(trackId);
-    if (mem) return mem;
+    if (mem) {
+      this.remember(trackId, mem); // bump recency
+      return mem;
+    }
+    const pending = this.inFlight.get(trackId);
+    if (pending) return pending;
+    const job = this.fetchUncached(trackId, title, artist, album, durationSec).finally(() => {
+      this.inFlight.delete(trackId);
+    });
+    this.inFlight.set(trackId, job);
+    return job;
+  }
 
+  private cacheFile(trackId: string): string {
+    const dir = path.join(getDataDir(), "lyrics-cache");
+    fs.mkdirSync(dir, { recursive: true });
+    const safe = trackId.replace(/[^a-zA-Z0-9_-]/g, "");
+    return path.join(dir, `${safe}.json`);
+  }
+
+  private async fetchUncached(
+    trackId: string,
+    title: string,
+    artist: string,
+    album?: string | null,
+    durationSec = 0
+  ): Promise<LyricsResponse> {
     const disk = this.cacheFile(trackId);
     try {
       if (fs.existsSync(disk)) {
         const parsed = JSON.parse(fs.readFileSync(disk, "utf8")) as LyricsResponse;
-        this.memCache.set(trackId, parsed);
+        this.remember(trackId, parsed);
         return parsed;
       }
     } catch {
@@ -65,7 +98,7 @@ export class LyricsService {
         };
 
     if (response.synced.length > 0 || response.plain || response.instrumental) {
-      this.memCache.set(trackId, response);
+      this.remember(trackId, response);
       try {
         fs.writeFileSync(disk, JSON.stringify(response), "utf8");
       } catch {
@@ -92,6 +125,7 @@ export class LyricsService {
     try {
       const res = await fetch(`https://lrclib.net/api/get?${params.toString()}`, {
         headers: { "User-Agent": "VanishSound/1.1.0 (https://github.com/vanish-sound)" },
+        signal: AbortSignal.timeout(FETCH_TIMEOUT_MS),
       });
       if (!res.ok) return null;
       return (await res.json()) as LrcLibRecord;
@@ -107,6 +141,7 @@ export class LyricsService {
         `https://lrclib.net/api/search?q=${encodeURIComponent(q)}`,
         {
           headers: { "User-Agent": "VanishSound/1.1.0 (https://github.com/vanish-sound)" },
+        signal: AbortSignal.timeout(FETCH_TIMEOUT_MS),
         }
       );
       if (!res.ok) return null;

@@ -2,6 +2,7 @@ import React, { useEffect, useRef, useState } from "react";
 import { motion } from "motion/react";
 import { Heart, Radio, AlignLeft, ListMusic, Disc3, Maximize2 } from "lucide-react";
 import { useAppStore } from "../../store/useAppStore";
+import { useShallow } from "zustand/react/shallow";
 import { useT } from "../../i18n/translations";
 import { Artwork } from "../Artwork";
 
@@ -19,7 +20,22 @@ export const NowPlayingView: React.FC = () => {
     seekTo,
     playTrack,
     setTab,
-  } = useAppStore();
+  } = useAppStore(
+    useShallow((s) => ({
+      playback: s.playback,
+      settings: s.settings,
+      lyrics: s.lyrics,
+      lyricsLoading: s.lyricsLoading,
+      activeLyricIndex: s.activeLyricIndex,
+      queue: s.queue,
+      queueIndex: s.queueIndex,
+      toggleFavorite: s.toggleFavorite,
+      startRadioFromTrack: s.startRadioFromTrack,
+      seekTo: s.seekTo,
+      playTrack: s.playTrack,
+      setTab: s.setTab,
+    }))
+  );
   const t = useT(settings.language);
   const [rightPanel, setRightPanel] = useState<"lyrics" | "queue">("lyrics");
   const activeRef = useRef<HTMLButtonElement | null>(null);

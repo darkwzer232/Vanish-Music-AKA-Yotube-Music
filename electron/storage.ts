@@ -136,26 +136,130 @@ export function loadSettings(): AppSettings {
   return merged;
 }
 
+// Crash-safe write: write a temp file, then rename over the target (atomic on NTFS/ext4).
+// A plain writeFileSync interrupted by a crash/power loss left a truncated JSON, and the
+// loader then silently fell back to defaults = the user's whole library was lost.
+function writeFileAtomic(file: string, data: string): void {
+  const tmp = `${file}.tmp`;
+  fs.writeFileSync(tmp, data, "utf8");
+  try {
+    fs.renameSync(tmp, file);
+  } catch {
+    // Windows: rename can fail if an AV scanner holds the target open; fall back to direct write
+    fs.writeFileSync(file, data, "utf8");
+    try {
+      fs.unlinkSync(tmp);
+    } catch {
+      // ignore
+    }
+  }
+}
+
 export function saveSettings(settings: AppSettings): void {
-  fs.writeFileSync(settingsFile(), JSON.stringify(settings, null, 2), "utf8");
+  if (settingsTimer) clearTimeout(settingsTimer);
+  settingsTimer = null;
+  pendingSettings = null;
+  writeFileAtomic(settingsFile(), JSON.stringify(settings, null, 2));
+}
+
+let pendingSettings: AppSettings | null = null;
+let settingsTimer: NodeJS.Timeout | null = null;
+
+/** Debounced settings write for slider-driven changes (EQ faders, playback rate). */
+export function scheduleSaveSettings(settings: AppSettings, delayMs = 800): void {
+  pendingSettings = settings;
+  if (settingsTimer) clearTimeout(settingsTimer);
+  settingsTimer = setTimeout(() => {
+    const target = pendingSettings;
+    settingsTimer = null;
+    pendingSettings = null;
+    if (!target) return;
+    try {
+      saveSettings(target);
+    } catch {
+      // ignore
+    }
+  }, delayMs);
+}
+
+export function flushSettings(): void {
+  if (pendingSettings) {
+    try {
+      saveSettings(pendingSettings);
+    } catch {
+      // ignore
+    }
+  }
 }
 
 export function loadLibrary(): LibraryData {
+  const file = libraryFile();
+  let raw: string;
   try {
-    const raw = fs.readFileSync(libraryFile(), "utf8");
+    raw = fs.readFileSync(file, "utf8");
+  } catch {
+    return structuredClone(DEFAULT_LIBRARY); // first run
+  }
+  try {
     const parsed = JSON.parse(raw);
+    const defaults = structuredClone(DEFAULT_LIBRARY); // never share default arrays by reference
     return {
-      ...DEFAULT_LIBRARY,
+      ...defaults,
       ...parsed,
-      lastSession: { ...DEFAULT_LIBRARY.lastSession, ...(parsed.lastSession || {}) },
+      lastSession: { ...defaults.lastSession, ...(parsed.lastSession || {}) },
     };
   } catch {
+    // Corrupted file: keep a copy instead of overwriting it with an empty library on next save
+    try {
+      fs.copyFileSync(file, `${file}.corrupt-${Date.now()}.bak`);
+    } catch {
+      // ignore
+    }
     return structuredClone(DEFAULT_LIBRARY);
   }
 }
 
 export function saveLibrary(lib: LibraryData): void {
-  fs.writeFileSync(libraryFile(), JSON.stringify(lib, null, 2), "utf8");
+  cancelScheduledLibrarySave();
+  // Compact JSON: library.json is machine-read only; pretty-printing doubled its size & write time
+  writeFileAtomic(libraryFile(), JSON.stringify(lib));
+}
+
+// Debounced save for high-frequency mutations (volume drag, queue edits, session position).
+// Previously every volume slider pixel did a synchronous full library write on the main thread.
+let pendingLibrary: LibraryData | null = null;
+let libraryTimer: NodeJS.Timeout | null = null;
+
+function cancelScheduledLibrarySave(): void {
+  if (libraryTimer) clearTimeout(libraryTimer);
+  libraryTimer = null;
+  pendingLibrary = null;
+}
+
+export function scheduleSaveLibrary(lib: LibraryData, delayMs = 1500): void {
+  pendingLibrary = lib;
+  if (libraryTimer) clearTimeout(libraryTimer);
+  libraryTimer = setTimeout(() => {
+    const target = pendingLibrary;
+    libraryTimer = null;
+    pendingLibrary = null;
+    if (!target) return;
+    try {
+      saveLibrary(target);
+    } catch {
+      // non-fatal; next mutation retries
+    }
+  }, delayMs);
+}
+
+export function flushLibrary(): void {
+  const target = pendingLibrary;
+  if (!target) return;
+  try {
+    saveLibrary(target);
+  } catch {
+    // ignore
+  }
 }
 
 export function nowUnix(): number {

@@ -10,6 +10,10 @@ interface ScrubBarProps {
   showTimeTooltip?: boolean;
   height?: number;
   className?: string;
+  /** Keyboard step for Arrow keys (PageUp/PageDown = 4x) */
+  step?: number;
+  ariaLabel?: string;
+  formatValue?: (value: number) => string;
 }
 
 export const ScrubBar: React.FC<ScrubBarProps> = ({
@@ -20,6 +24,9 @@ export const ScrubBar: React.FC<ScrubBarProps> = ({
   onDragStateChange,
   showTimeTooltip = false,
   className = "",
+  step,
+  ariaLabel,
+  formatValue,
 }) => {
   const trackRef = useRef<HTMLDivElement | null>(null);
   const draggingRef = useRef(false);
@@ -88,6 +95,25 @@ export const ScrubBar: React.FC<ScrubBarProps> = ({
 
   const active = dragging || hoverPct !== null;
 
+  // Keyboard support for role="slider" (it was focusable but did nothing).
+  // stopPropagation keeps the global Arrow-key seek shortcut from firing twice.
+  const handleKeyDown = (e: React.KeyboardEvent<HTMLDivElement>) => {
+    const unit = step ?? safeMax / 50;
+    let next: number | null = null;
+    if (e.key === "ArrowRight" || e.key === "ArrowUp") next = value + unit;
+    else if (e.key === "ArrowLeft" || e.key === "ArrowDown") next = value - unit;
+    else if (e.key === "PageUp") next = value + unit * 4;
+    else if (e.key === "PageDown") next = value - unit * 4;
+    else if (e.key === "Home") next = 0;
+    else if (e.key === "End") next = safeMax;
+    if (next === null) return;
+    e.preventDefault();
+    e.stopPropagation();
+    const clamped = Math.max(0, Math.min(safeMax, next));
+    onChange(clamped);
+    onCommit?.(clamped);
+  };
+
   return (
     <div
       ref={trackRef}
@@ -100,10 +126,13 @@ export const ScrubBar: React.FC<ScrubBarProps> = ({
       onPointerLeave={() => {
         if (!draggingRef.current) setHoverPct(null);
       }}
+      onKeyDown={handleKeyDown}
       role="slider"
+      aria-label={ariaLabel}
       aria-valuemin={0}
       aria-valuemax={Math.round(safeMax)}
       aria-valuenow={Math.round(value)}
+      aria-valuetext={formatValue ? formatValue(value) : undefined}
       tabIndex={0}
     >
       {showTimeTooltip && hoverPct !== null && max > 1 && (
