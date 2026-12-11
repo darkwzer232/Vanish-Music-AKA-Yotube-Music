@@ -54,6 +54,21 @@ const api = {
   checkUpdates: () => ipcRenderer.invoke("check-updates"),
   openExternal: (url: string) => ipcRenderer.invoke("open-external", url),
 
+  // Import from other services
+  importAccountStatus: () => ipcRenderer.invoke("import-account-status"),
+  importSpotifyRedirectUri: () => ipcRenderer.invoke("import-spotify-redirect-uri"),
+  importConnect: (service: string, clientId?: string) =>
+    ipcRenderer.invoke("import-connect", { service, clientId }),
+  importDisconnect: (service: string) => ipcRenderer.invoke("import-disconnect", service),
+  importLoadLink: (url: string) => ipcRenderer.invoke("import-load-link", url),
+  importLoadAccount: (service: string) => ipcRenderer.invoke("import-load-account", service),
+  importLoadText: (text: string, name?: string) => ipcRenderer.invoke("import-load-text", { text, name }),
+  importPickFiles: () => ipcRenderer.invoke("import-pick-files"),
+  importMatch: (jobId: string, collections: unknown) =>
+    ipcRenderer.invoke("import-match", { jobId, collections }),
+  importCancel: (jobId: string) => ipcRenderer.invoke("import-cancel", jobId),
+  importSave: (req: unknown) => ipcRenderer.invoke("import-save", req),
+
   // Dynamic Island
   toggleIsland: () => ipcRenderer.invoke("toggle-island"),
   setIslandIgnoreMouse: (ignore: boolean) => ipcRenderer.send("island-ignore-mouse", ignore),

@@ -16,6 +16,7 @@ import { InnertubeService } from "./innertube";
 import { buildCleanChromeUA, YtmChromiumEngine } from "./ytmEngine";
 import { detectSystemBrowsers, ExternalBrowserAuthManager } from "./googleAuth";
 import { DynamicIslandWindow } from "./island";
+import { registerImportIpc } from "./importIpc";
 import type { AppSettings, LibraryData, PlaybackState, Track, UpdateInfo } from "./types";
 
 const isDev =
@@ -51,6 +52,56 @@ function broadcast(channel: string, payload: unknown) {
     mainWin.webContents.send(channel, payload);
   }
   island?.send(channel, payload);
+}
+
+// ── Taskbar thumbnail buttons (Windows): prev / play-pause / next under the taskbar preview ──
+const thumbIcons = new Map<string, Electron.NativeImage>();
+let thumbbarPlaying: boolean | null = null;
+
+function thumbIcon(name: string) {
+  let img = thumbIcons.get(name);
+  if (!img) {
+    img = nativeImage.createFromPath(iconPath(`thumb-${name}.png`)); // picks up thumb-<name>@2x.png on HiDPI
+    thumbIcons.set(name, img);
+  }
+  return img;
+}
+
+function updateThumbarButtons(force = false) {
+  if (process.platform !== "win32" || !mainWin || mainWin.isDestroyed()) return;
+  const playing = Boolean(playback.isPlaying);
+  if (!force && thumbbarPlaying === playing) return;
+  thumbbarPlaying = playing;
+  const en = settings.language === "en";
+  const hasTrack = Boolean(playback.track);
+  mainWin.setThumbarButtons([
+    {
+      tooltip: en ? "Previous" : "Предыдущий",
+      icon: thumbIcon("prev"),
+      flags: hasTrack ? [] : ["disabled"],
+      click: () => broadcast("hotkey-action", "prev_track"),
+    },
+    {
+      tooltip: playing ? (en ? "Pause" : "Пауза") : en ? "Play" : "Играть",
+      icon: thumbIcon(playing ? "pause" : "play"),
+      flags: hasTrack ? [] : ["disabled"],
+      click: () => broadcast("hotkey-action", "play_pause"),
+    },
+    {
+      tooltip: en ? "Next" : "Следующий",
+      icon: thumbIcon("next"),
+      flags: hasTrack ? [] : ["disabled"],
+      click: () => broadcast("hotkey-action", "next_track"),
+    },
+  ]);
+}
+
+/** Hardware media keys / Windows media overlay, captured from the engine page's media session. */
+function handleMediaAction(action: string) {
+  if (action === "play" && playback.isPlaying) return;
+  if (action === "pause" && !playback.isPlaying) return;
+  if (action === "play" || action === "pause") broadcast("hotkey-action", "play_pause");
+  else if (action === "next_track" || action === "prev_track") broadcast("hotkey-action", action);
 }
 
 function broadcastPlayback() {
@@ -107,7 +158,10 @@ function createMainWindow() {
 
   mainWin.once("ready-to-show", () => {
     mainWin?.show();
+    updateThumbarButtons(true);
   });
+  // Windows drops thumbnail buttons when the window is hidden to tray and shown again
+  mainWin.on("show", () => updateThumbarButtons(true));
 
   mainWin.on("close", (e) => {
     library.lastSession.track = playback.track || null;
@@ -298,6 +352,13 @@ function compareSemver(a: string, b: string): number {
 }
 
 function wireIpc() {
+  registerImportIpc({
+    getMainWin: () => mainWin,
+    getLibrary: () => library,
+    broadcast,
+    search: async (query) => (await innertube.search(query, settings.language)).tracks,
+  });
+
   // Window controls
   ipcMain.on("win-minimize", () => mainWin?.minimize());
   ipcMain.on("win-toggle-maximize", () => {
@@ -323,6 +384,8 @@ function wireIpc() {
     rebuildTrayMenu();
     void ytmEngine.setRate(settings.playbackRate);
     void ytmEngine.setEqualizer(settings.equalizer);
+    ytmEngine.setNormalizeLoudness(settings.normalizeVolume);
+    updateThumbarButtons(true);
     playback.playbackRate = settings.playbackRate;
     broadcast("settings-updated", settings);
     broadcastPlayback();
@@ -670,6 +733,7 @@ if (!gotLock) {
       onEnded: () => {
         broadcast("track-ended", undefined);
       },
+      onMediaAction: handleMediaAction,
       onTelemetry: (data) => {
         playback.ytmReady = true;
         if (data.currentTime > 0 || !playback.isBuffering) {
@@ -709,6 +773,7 @@ if (!gotLock) {
         // Only send full playback-state when play/buffering state actually transitions
         if (prevPlaying !== playback.isPlaying || prevBuf !== playback.isBuffering) {
           broadcastPlayback();
+          updateThumbarButtons();
         }
       },
     });
@@ -728,6 +793,7 @@ if (!gotLock) {
     await ytmEngine.setVolume(playback.volume);
     await ytmEngine.setRate(playback.playbackRate);
     await ytmEngine.setEqualizer(settings.equalizer);
+    ytmEngine.setNormalizeLoudness(settings.normalizeVolume);
     island.create(settings.island, () => {
       island.send("settings-updated", settings);
       island.send("playback-state", playback);

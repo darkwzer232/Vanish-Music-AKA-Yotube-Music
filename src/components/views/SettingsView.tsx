@@ -497,6 +497,17 @@ export const SettingsView: React.FC = () => {
         </div>
 
         <div className="setting-row">
+          <div className="setting-text">
+            <span className="setting-label">{t.normalizeLabel}</span>
+            <span className="setting-desc">{t.normalizeDesc}</span>
+          </div>
+          <Switch
+            value={draft.normalizeVolume}
+            onChange={(normalizeVolume) => setDraft({ ...draft, normalizeVolume })}
+          />
+        </div>
+
+        <div className="setting-row">
           <span className="setting-label">{t.autoplayLabel}</span>
           <Switch
             value={draft.autoplayRadio}

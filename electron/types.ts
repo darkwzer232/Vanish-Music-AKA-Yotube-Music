@@ -123,6 +123,7 @@ export interface AppSettings {
   autoCheckUpdates: boolean;
   githubRepo: string;
   autoplayRadio: boolean;
+  normalizeVolume: boolean;
   playbackRate: number;
   island: DynamicIslandConfig;
   hotkeys: HotkeysConfig;

@@ -45,8 +45,23 @@ interface PendingTrack {
 // Telemetry probe installed ONCE per page load, then invoked with a ~60-byte call each tick
 // (previously ~5 KB of fresh JS was sent & compiled by V8 every 450 ms).
 const POLL_FN_SOURCE = `
-  window.__vanishPoll = function (desiredPlaying, desiredMuted, desiredVolume) {
+  window.__vanishPoll = function (desiredPlaying, desiredMuted, desiredVolume, normalize) {
                 const p = document.querySelector('#movie_player');
+
+                // Windows media keys / SMTC overlay talk to this page's media session. YTM's own
+                // handlers would skip inside YTM's queue and desync the app, so we take them over
+                // and hand the action to Vanish (re-asserted every tick: YTM re-registers on track change).
+                const ms = navigator.mediaSession;
+                if (ms && typeof ms.setActionHandler === 'function') {
+                  const q = window.__VANISH_MEDIA_ACTIONS__ || (window.__VANISH_MEDIA_ACTIONS__ = []);
+                  const map = { play: 'play', pause: 'pause', stop: 'pause', nexttrack: 'next_track', previoustrack: 'prev_track' };
+                  for (const k of Object.keys(map)) {
+                    try { ms.setActionHandler(k, () => { if (q.length < 8) q.push(map[k]); }); } catch {}
+                  }
+                }
+                const mediaActions = window.__VANISH_MEDIA_ACTIONS__ && window.__VANISH_MEDIA_ACTIONS__.length
+                  ? window.__VANISH_MEDIA_ACTIONS__.splice(0)
+                  : null;
                 const v = document.querySelector('video.html5-main-video') || document.querySelector('video');
                 const checkAd = () => Boolean(
                   (p && (p.classList.contains('ad-showing') || p.classList.contains('ad-interrupting'))) ||
@@ -126,6 +141,25 @@ const POLL_FN_SOURCE = `
                 // Keep Web Audio EQ graph running if audio device switch suspended AudioContext
                 let liveSpectrum = null;
                 const g = v.__vanishEqGraph;
+                // Loudness normalization: YouTube reports how many dB a track is above its reference.
+                // Attenuate only (never boost: boosting clips). Skip when YouTube already lowered the
+                // element volume itself ("stable volume"), so tracks are not normalized twice.
+                let normDb = 0;
+                if (g && g.norm) {
+                  if (normalize && p && typeof p.getPlayerResponse === 'function') {
+                    try {
+                      const resp = p.getPlayerResponse();
+                      const ld = Number(resp && resp.playerConfig && resp.playerConfig.audioConfig && resp.playerConfig.audioConfig.loudnessDb);
+                      const ytAlreadyLowered = !v.muted && desiredVolume > 5 && v.volume * 100 < desiredVolume - 3;
+                      if (Number.isFinite(ld) && ld > 0 && !ytAlreadyLowered) normDb = -Math.min(12, ld);
+                    } catch {}
+                  }
+                  const target = Math.pow(10, normDb / 20);
+                  if (g.normTarget !== target) {
+                    g.normTarget = target;
+                    try { g.norm.gain.setTargetAtTime(target, g.ctx.currentTime, 0.25); } catch {}
+                  }
+                }
                 if (g && g.analyser) {
                   if (isPlaying && g.ctx.state === 'suspended') {
                     g.ctx.resume().catch(() => {});
@@ -157,7 +191,9 @@ const POLL_FN_SOURCE = `
                   adsHit,
                   videoId: actualVideoId,
                   hasEq: Boolean(g),
-                  liveSpectrum
+                  liveSpectrum,
+                  mediaActions,
+                  normDb
                 };
   };
 `;
@@ -203,6 +239,8 @@ export class YtmChromiumEngine {
   private onTelemetry: (data: YtmTelemetry) => void;
   private onEnded: () => void;
   private onReady: () => void;
+  private onMediaAction?: (action: string) => void;
+  private normalizeLoudness = true;
 
   constructor(callbacks: {
     onAdBlocked: () => void;
@@ -210,12 +248,14 @@ export class YtmChromiumEngine {
     onTelemetry: (data: YtmTelemetry) => void;
     onEnded: () => void;
     onReady: () => void;
+    onMediaAction?: (action: string) => void;
   }) {
     this.onAdBlocked = callbacks.onAdBlocked;
     this.onAuthCompleted = callbacks.onAuthCompleted;
     this.onTelemetry = callbacks.onTelemetry;
     this.onEnded = callbacks.onEnded;
     this.onReady = callbacks.onReady;
+    this.onMediaAction = callbacks.onMediaAction;
 
     this.cleanChromeUA = buildCleanChromeUA();
     app.userAgentFallback = this.cleanChromeUA;
@@ -556,6 +596,8 @@ export class YtmChromiumEngine {
             }
 
             const source = ctx.createMediaElementSource(v);
+            const norm = ctx.createGain(); // loudness normalization, driven by __vanishPoll
+            source.connect(norm);
             const preamp = ctx.createGain();
             const bassShelf = ctx.createBiquadFilter();
             bassShelf.type = 'lowshelf';
@@ -595,6 +637,8 @@ export class YtmChromiumEngine {
               el: v,
               ctx,
               source,
+              norm,
+              normTarget: 1,
               preamp,
               bassShelf,
               filters,
@@ -620,16 +664,16 @@ export class YtmChromiumEngine {
           const route = active ? (wantLimiter ? 'eq+lim' : 'eq') : 'bypass';
           if (route !== graph.route) {
             try {
-              graph.source.disconnect();
+              graph.norm.disconnect();
               graph.lastFilter.disconnect();
               graph.compressor.disconnect();
               const tail = wantLimiter ? graph.compressor : graph.analyser;
               if (wantLimiter) graph.compressor.connect(graph.analyser);
               if (active) {
-                graph.source.connect(graph.preamp);
+                graph.norm.connect(graph.preamp);
                 graph.lastFilter.connect(tail);
               } else {
-                graph.source.connect(graph.analyser);
+                graph.norm.connect(graph.analyser);
               }
               graph.route = route;
             } catch {}
@@ -974,8 +1018,13 @@ export class YtmChromiumEngine {
     }
   }
 
+  /** Loudness normalization on/off; applied by the next telemetry tick. */
+  setNormalizeLoudness(on: boolean) {
+    this.normalizeLoudness = Boolean(on);
+  }
+
   private async pollPage(): Promise<any> {
-    const args = `${this.desiredPlaying}, ${this.desiredMuted}, ${this.desiredVolume}`;
+    const args = `${this.desiredPlaying}, ${this.desiredMuted}, ${this.desiredVolume}, ${this.normalizeLoudness}`;
     const snap = await this.execSafe(
       `typeof window.__vanishPoll === 'function' ? window.__vanishPoll(${args}) : '__install__'`
     );
@@ -999,6 +1048,9 @@ export class YtmChromiumEngine {
             const snap = await this.pollPage();
 
             if (snap) {
+              if (Array.isArray(snap.mediaActions)) {
+                for (const a of snap.mediaActions) this.onMediaAction?.(String(a));
+              }
               if (!snap.hasEq && snap.isPlaying) {
                 void this.applyEqualizerToPage();
               }

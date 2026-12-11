@@ -18,6 +18,7 @@ import { LyricsView } from "./components/views/LyricsView";
 import { LibraryView } from "./components/views/LibraryView";
 import { CollectionView } from "./components/views/CollectionView";
 import { SettingsView } from "./components/views/SettingsView";
+import { ImportView } from "./components/views/ImportView";
 
 export const App: React.FC = () => {
   const {
@@ -105,6 +106,7 @@ export const App: React.FC = () => {
             {activeTab === "library" && <LibraryView />}
             {activeTab === "collection" && <CollectionView />}
             {activeTab === "settings" && <SettingsView />}
+            {activeTab === "import" && <ImportView />}
           </motion.div>
         </AnimatePresence>
       </main>

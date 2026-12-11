@@ -129,6 +129,7 @@ export interface AppSettings {
   autoCheckUpdates: boolean;
   githubRepo: string;
   autoplayRadio: boolean;
+  normalizeVolume: boolean;
   playbackRate: number;
   island: DynamicIslandConfig;
   hotkeys: HotkeysConfig;
@@ -197,7 +198,8 @@ export type NavTab =
   | "lyrics"
   | "library"
   | "collection"
-  | "settings";
+  | "settings"
+  | "import";
 
 export interface ContextMenuState {
   x: number;
