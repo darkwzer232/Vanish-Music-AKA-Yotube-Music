@@ -3,6 +3,7 @@ import { motion } from "motion/react";
 import { Play, Pause, Heart } from "lucide-react";
 import type { ShelfItem, Track } from "../types/music";
 import { useAppStore } from "../store/useAppStore";
+import { useShallow } from "zustand/react/shallow";
 import { Artwork } from "./Artwork";
 
 interface CompactTrackCardProps {
@@ -14,19 +15,40 @@ export const CompactTrackCard: React.FC<CompactTrackCardProps> = ({
   track,
   queueContext,
 }) => {
-  const { playback, library, playTrack, togglePlay, toggleFavorite, openContextMenu } =
-    useAppStore();
+  // Select primitives only: a card re-renders when ITS play/like state flips,
+  // not on every playback/library update (dozens of cards are mounted at once).
+  const { isCurrent, isPlayingThis, isFav, playTrack, togglePlay, toggleFavorite, openContextMenu } =
+    useAppStore(
+      useShallow((s) => ({
+        isCurrent: s.playback.track?.id === track.id,
+        isPlayingThis: s.playback.track?.id === track.id && s.playback.isPlaying,
+        isFav: s.library.favorites.some((f) => f.id === track.id),
+        playTrack: s.playTrack,
+        togglePlay: s.togglePlay,
+        toggleFavorite: s.toggleFavorite,
+        openContextMenu: s.openContextMenu,
+      }))
+    );
 
-  const isCurrent = playback.track?.id === track.id;
-  const isFav = library.favorites.some((f) => f.id === track.id);
+  const activate = () => {
+    if (isCurrent) void togglePlay();
+    else void playTrack(track, queueContext);
+  };
 
   return (
     <motion.div
       whileTap={{ scale: 0.99 }}
       className={`compact-row ${isCurrent ? "playing" : ""}`}
-      onClick={() => {
-        if (isCurrent) void togglePlay();
-        else void playTrack(track, queueContext);
+      role="button"
+      tabIndex={0}
+      aria-label={`${track.title} — ${track.artist}`}
+      onClick={activate}
+      onKeyDown={(e) => {
+        if (e.key === "Enter" || e.key === " ") {
+          e.preventDefault();
+          e.stopPropagation();
+          activate();
+        }
       }}
       onContextMenu={(e) => {
         e.preventDefault();
@@ -36,7 +58,7 @@ export const CompactTrackCard: React.FC<CompactTrackCardProps> = ({
       <div className="thumb-sm">
         <Artwork src={track.thumbnail} alt={track.title} iconSize={16} />
         <div className="thumb-play-mask">
-          {isCurrent && playback.isPlaying ? (
+          {isPlayingThis ? (
             <Pause size={17} fill="currentColor" />
           ) : (
             <Play size={17} fill="currentColor" style={{ marginLeft: 2 }} />
@@ -54,6 +76,8 @@ export const CompactTrackCard: React.FC<CompactTrackCardProps> = ({
 
       <button
         className={`icon-btn row-like ${isFav ? "liked" : ""}`}
+        aria-label={isFav ? "Remove from favorites" : "Add to favorites"}
+        aria-pressed={isFav}
         onClick={(e) => {
           e.stopPropagation();
           void toggleFavorite(track);
@@ -74,19 +98,29 @@ export const SquareShelfCard: React.FC<SquareShelfCardProps> = ({
   item,
   siblingTracks,
 }) => {
+  const track = item.track || null;
+  const trackId = track?.id ?? null;
   const {
-    playback,
-    library,
+    isCurrent,
+    isPlayingThis,
+    isFav,
     playTrack,
     togglePlay,
     toggleFavorite,
     openCollection,
     openContextMenu,
-  } = useAppStore();
-
-  const track = item.track || null;
-  const isCurrent = track ? playback.track?.id === track.id : false;
-  const isFav = track ? library.favorites.some((f) => f.id === track.id) : false;
+  } = useAppStore(
+    useShallow((s) => ({
+      isCurrent: trackId !== null && s.playback.track?.id === trackId,
+      isPlayingThis: trackId !== null && s.playback.track?.id === trackId && s.playback.isPlaying,
+      isFav: trackId !== null && s.library.favorites.some((f) => f.id === trackId),
+      playTrack: s.playTrack,
+      togglePlay: s.togglePlay,
+      toggleFavorite: s.toggleFavorite,
+      openCollection: s.openCollection,
+      openContextMenu: s.openContextMenu,
+    }))
+  );
 
   const handleClick = () => {
     if (track) {
@@ -102,7 +136,17 @@ export const SquareShelfCard: React.FC<SquareShelfCardProps> = ({
       whileHover={{ y: -3 }}
       transition={{ type: "spring", stiffness: 360, damping: 28 }}
       className="square-card"
+      role="button"
+      tabIndex={0}
+      aria-label={item.subtitle ? `${item.title} — ${item.subtitle}` : item.title}
       onClick={handleClick}
+      onKeyDown={(e) => {
+        if (e.key === "Enter" || e.key === " ") {
+          e.preventDefault();
+          e.stopPropagation();
+          handleClick();
+        }
+      }}
       onContextMenu={(e) => {
         if (!track) return;
         e.preventDefault();
@@ -112,7 +156,7 @@ export const SquareShelfCard: React.FC<SquareShelfCardProps> = ({
       <div className={`square-art-wrap ${item.itemType === "artist" ? "artist" : ""}`}>
         <Artwork src={item.thumbnail} alt={item.title} iconSize={28} />
         <div className="square-fab">
-          {isCurrent && playback.isPlaying ? (
+          {isPlayingThis ? (
             <Pause size={16} fill="currentColor" />
           ) : (
             <Play size={16} fill="currentColor" style={{ marginLeft: 2 }} />

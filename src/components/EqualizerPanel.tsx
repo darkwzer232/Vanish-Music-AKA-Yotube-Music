@@ -2,6 +2,7 @@ import React, { useRef } from "react";
 import { AnimatePresence, motion } from "motion/react";
 import { X, RotateCcw, SlidersHorizontal, Shield } from "lucide-react";
 import { useAppStore } from "../store/useAppStore";
+import { useShallow } from "zustand/react/shallow";
 import { useProgressStore } from "../store/useProgressStore";
 import { ScrubBar } from "./ScrubBar";
 import type { EqualizerConfig } from "../types/music";
@@ -81,7 +82,7 @@ const VerticalFader: React.FC<VerticalFaderProps> = ({ label, value, disabled, o
     const rect = el.getBoundingClientRect();
     const ratio = Math.max(0, Math.min(1, (clientY - rect.top) / Math.max(rect.height, 1)));
     const db = Math.round((12 - ratio * 24) * 2) / 2; // 0.5 dB steps
-    onChange(db);
+    if (db !== value) onChange(db); // pointermove fires constantly; skip no-op updates
   };
 
   const handlePointerDown = (e: React.PointerEvent<HTMLDivElement>) => {
@@ -109,6 +110,31 @@ const VerticalFader: React.FC<VerticalFaderProps> = ({ label, value, disabled, o
         onPointerDown={handlePointerDown}
         onPointerMove={handlePointerMove}
         onDoubleClick={() => onChange(0)}
+        onKeyDown={(e) => {
+          const clamp = (v: number) => Math.max(-12, Math.min(12, v));
+          let next: number | null = null;
+          if (e.key === "ArrowUp" || e.key === "ArrowRight") next = value + 0.5;
+          else if (e.key === "ArrowDown" || e.key === "ArrowLeft") next = value - 0.5;
+          else if (e.key === "PageUp") next = value + 3;
+          else if (e.key === "PageDown") next = value - 3;
+          else if (e.key === "Home") next = 12;
+          else if (e.key === "End") next = -12;
+          else if (e.key === "0" || e.key === "Delete" || e.key === "Backspace") next = 0;
+          if (next === null) return;
+          e.preventDefault();
+          e.stopPropagation();
+          const v = clamp(next);
+          if (v !== value) onChange(v);
+        }}
+        role="slider"
+        tabIndex={disabled ? -1 : 0}
+        aria-label={`${label} Hz`}
+        aria-orientation="vertical"
+        aria-valuemin={-12}
+        aria-valuemax={12}
+        aria-valuenow={value}
+        aria-valuetext={`${value > 0 ? "+" : ""}${value} dB`}
+        aria-disabled={disabled}
         title="Double-click to reset to 0 dB"
       >
         <div className="eq-fader-rail">
@@ -126,7 +152,14 @@ const VerticalFader: React.FC<VerticalFaderProps> = ({ label, value, disabled, o
 };
 
 export const EqualizerPanel: React.FC = () => {
-  const { eqOpen, setEqOpen, settings, updateEqualizer } = useAppStore();
+  const { eqOpen, setEqOpen, settings, updateEqualizer } = useAppStore(
+    useShallow((s) => ({
+      eqOpen: s.eqOpen,
+      setEqOpen: s.setEqOpen,
+      settings: s.settings,
+      updateEqualizer: s.updateEqualizer,
+    }))
+  );
   const spectrum = useProgressStore((s) => s.spectrum);
   const isPlaying = useProgressStore((s) => s.isPlaying);
   const isEn = settings.language === "en";

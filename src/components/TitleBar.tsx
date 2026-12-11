@@ -13,6 +13,7 @@ import {
   Download,
 } from "lucide-react";
 import { useAppStore } from "../store/useAppStore";
+import { useShallow } from "zustand/react/shallow";
 import { useT } from "../i18n/translations";
 import { api } from "../lib/bridge";
 
@@ -31,7 +32,23 @@ export const TitleBar: React.FC = () => {
     syncYtmPlaylists,
     goBack,
     setTab,
-  } = useAppStore();
+  } = useAppStore(
+    useShallow((s) => ({
+      settings: s.settings,
+      playback: s.playback,
+      searchQuery: s.searchQuery,
+      tabHistory: s.tabHistory,
+      updateInfo: s.updateInfo,
+      runSearch: s.runSearch,
+      toggleIsland: s.toggleIsland,
+      openGoogleLogin: s.openGoogleLogin,
+      setAuthModalOpen: s.setAuthModalOpen,
+      logoutGoogle: s.logoutGoogle,
+      syncYtmPlaylists: s.syncYtmPlaylists,
+      goBack: s.goBack,
+      setTab: s.setTab,
+    }))
+  );
   const t = useT(settings.language);
   const [input, setInput] = useState(searchQuery);
   const [accountMenu, setAccountMenu] = useState(false);

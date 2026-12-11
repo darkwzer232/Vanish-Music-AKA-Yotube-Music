@@ -1,6 +1,7 @@
 import React, { useState } from "react";
 import { Heart, ListMusic, History, Plus, Trash2, RefreshCw, Play } from "lucide-react";
 import { useAppStore } from "../../store/useAppStore";
+import { useShallow } from "zustand/react/shallow";
 import { useT } from "../../i18n/translations";
 import { CompactTrackCard } from "../TrackCard";
 import { Artwork } from "../Artwork";
@@ -20,7 +21,20 @@ export const LibraryView: React.FC = () => {
     clearHistory,
     syncYtmPlaylists,
     setAuthModalOpen,
-  } = useAppStore();
+  } = useAppStore(
+    useShallow((s) => ({
+      library: s.library,
+      playback: s.playback,
+      settings: s.settings,
+      playTrack: s.playTrack,
+      createPlaylist: s.createPlaylist,
+      deletePlaylist: s.deletePlaylist,
+      openLocalPlaylist: s.openLocalPlaylist,
+      clearHistory: s.clearHistory,
+      syncYtmPlaylists: s.syncYtmPlaylists,
+      setAuthModalOpen: s.setAuthModalOpen,
+    }))
+  );
   const t = useT(settings.language);
   const [subTab, setSubTab] = useState<LibSubTab>("favorites");
   const [creating, setCreating] = useState(false);

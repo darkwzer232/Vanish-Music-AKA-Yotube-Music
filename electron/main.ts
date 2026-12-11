@@ -37,6 +37,7 @@ let ytmEngine: YtmChromiumEngine;
 let externalAuth: ExternalBrowserAuthManager;
 let innertube: InnertubeService;
 let island: DynamicIslandWindow;
+let adBroadcastTimer: NodeJS.Timeout | null = null;
 
 function iconPath(name = "icon.png"): string {
   if (app.isPackaged) {
@@ -123,6 +124,13 @@ function createMainWindow() {
         broadcastPlayback();
       }
     }
+  });
+
+  mainWin.on("closed", () => {
+    mainWin = null;
+    // Without tray mode the hidden YTM engine + island windows kept the process alive
+    // (music kept playing with no UI and no way to stop it except Task Manager).
+    if (!isQuitting) app.quit();
   });
 
   mainWin.on("focus", () => {
@@ -331,7 +339,7 @@ function wireIpc() {
 
   ipcMain.handle("search-music", async (_ev, query: string) => {
     storage.pushSearchHistory(library, query);
-    storage.saveLibrary(library);
+    storage.scheduleSaveLibrary(library);
     return innertube.search(query, settings.language);
   });
 
@@ -372,7 +380,7 @@ function wireIpc() {
       storage.pushHistory(library, tr);
       library.lastSession.track = tr;
       library.lastSession.positionSec = startSec;
-      storage.saveLibrary(library);
+      storage.scheduleSaveLibrary(library);
       broadcast("library-updated", library);
     } catch {
       // non-fatal disk save error should never block playback
@@ -435,10 +443,10 @@ function wireIpc() {
     const vol = Math.max(0, Math.min(100, Math.round(volume)));
     playback.volume = vol;
     playback.muted = vol === 0;
-    playback.toastText = `Громкость ${vol}%`;
+    playback.toastText = settings.language === "en" ? `Volume ${vol}%` : `Громкость ${vol}%`;
     playback.toastSeq += 1;
     library.lastSession.volume = vol;
-    storage.saveLibrary(library);
+    storage.scheduleSaveLibrary(library);
     broadcastPlayback();
     await ytmEngine.setVolume(vol);
   });
@@ -453,16 +461,18 @@ function wireIpc() {
     const clamped = Math.max(0.5, Math.min(2.0, Number(rate) || 1.0));
     playback.playbackRate = clamped;
     settings.playbackRate = clamped;
-    storage.saveSettings(settings);
+    storage.scheduleSaveSettings(settings);
     broadcastPlayback();
     await ytmEngine.setRate(clamped);
   });
 
   ipcMain.handle("set-equalizer", async (_ev, eq: AppSettings["equalizer"]) => {
     settings.equalizer = eq;
-    storage.saveSettings(settings);
+    storage.scheduleSaveSettings(settings);
     await ytmEngine.setEqualizer(eq);
-    broadcast("settings-updated", settings);
+    // Only the island needs the push; the main window already holds this state (it sent it),
+    // and re-broadcasting to it re-applied the theme on every fader step.
+    island.send("settings-updated", settings);
     return settings.equalizer;
   });
 
@@ -482,7 +492,7 @@ function wireIpc() {
       queue,
       queueIndex,
     });
-    storage.saveLibrary(library);
+    storage.scheduleSaveLibrary(library);
   });
 
   // Library Mutations
@@ -589,7 +599,16 @@ function wireIpc() {
   });
 
   ipcMain.handle("check-updates", () => checkGithubUpdates());
-  ipcMain.handle("open-external", (_ev, url: string) => shell.openExternal(url));
+  ipcMain.handle("open-external", (_ev, url: string) => {
+    // Only real web links: never let a renderer open file://, ms-settings:, custom protocol handlers etc.
+    try {
+      const parsed = new URL(String(url));
+      if (parsed.protocol !== "https:" && parsed.protocol !== "http:") return false;
+      return shell.openExternal(parsed.toString());
+    } catch {
+      return false;
+    }
+  });
 
   // Dynamic Island Commands
   ipcMain.handle("toggle-island", () => toggleIslandVisibility());
@@ -633,7 +652,13 @@ if (!gotLock) {
     ytmEngine = new YtmChromiumEngine({
       onAdBlocked: () => {
         playback.adBlockedCount += 1;
-        broadcastPlayback();
+        // Coalesce: blocked tracker requests arrive in bursts; one full-state broadcast per second max
+        if (!adBroadcastTimer) {
+          adBroadcastTimer = setTimeout(() => {
+            adBroadcastTimer = null;
+            broadcastPlayback();
+          }, 1000);
+        }
       },
       onAuthCompleted: () => {
         void refreshAuthAccount();
@@ -715,6 +740,17 @@ if (!gotLock) {
 
   app.on("before-quit", () => {
     isQuitting = true;
+    storage.flushSettings();
+    if (library && playback) {
+      library.lastSession.track = playback.track || null;
+      library.lastSession.positionSec = playback.currentTime;
+      library.lastSession.volume = playback.volume;
+      try {
+        storage.saveLibrary(library);
+      } catch {
+        storage.flushLibrary();
+      }
+    }
     globalShortcut.unregisterAll();
     discord?.clear();
     discord?.disconnect();

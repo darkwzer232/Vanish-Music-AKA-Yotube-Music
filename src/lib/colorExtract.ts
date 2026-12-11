@@ -18,17 +18,47 @@ function hashSeed(input: string): number {
   return Math.abs(h);
 }
 
-export async function extractDominantRgb(
+// Small LRU so replaying / skipping back doesn't re-download and re-decode the cover each time
+const RGB_CACHE_LIMIT = 120;
+const rgbCache = new Map<string, Promise<[number, number, number]>>();
+
+export function extractDominantRgb(
   imageUrl: string,
   seedKey: string
 ): Promise<[number, number, number]> {
   const fallback = PALETTE_FALLBACKS[hashSeed(seedKey || imageUrl) % PALETTE_FALLBACKS.length];
-  if (!imageUrl) return fallback;
+  if (!imageUrl) return Promise.resolve(fallback);
 
+  const cached = rgbCache.get(imageUrl);
+  if (cached) {
+    rgbCache.delete(imageUrl);
+    rgbCache.set(imageUrl, cached);
+    return cached;
+  }
+  const job = computeDominantRgb(imageUrl, fallback);
+  rgbCache.set(imageUrl, job);
+  if (rgbCache.size > RGB_CACHE_LIMIT) {
+    const oldest = rgbCache.keys().next().value;
+    if (oldest !== undefined) rgbCache.delete(oldest);
+  }
+  return job;
+}
+
+function computeDominantRgb(
+  imageUrl: string,
+  fallback: [number, number, number]
+): Promise<[number, number, number]> {
   return new Promise((resolve) => {
     const img = new Image();
     img.crossOrigin = "anonymous";
-    const timer = setTimeout(() => resolve(fallback), 2500);
+    img.decoding = "async";
+    const timer = setTimeout(() => {
+      img.onload = null;
+      img.onerror = null;
+      img.src = ""; // abort the download instead of letting it finish in the background
+      rgbCache.delete(imageUrl); // don't cache a timeout as the final answer
+      resolve(fallback);
+    }, 2500);
 
     img.onload = () => {
       clearTimeout(timer);

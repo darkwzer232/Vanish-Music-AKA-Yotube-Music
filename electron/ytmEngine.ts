@@ -42,6 +42,126 @@ interface PendingTrack {
   autoplay: boolean;
 }
 
+// Telemetry probe installed ONCE per page load, then invoked with a ~60-byte call each tick
+// (previously ~5 KB of fresh JS was sent & compiled by V8 every 450 ms).
+const POLL_FN_SOURCE = `
+  window.__vanishPoll = function (desiredPlaying, desiredMuted, desiredVolume) {
+                const p = document.querySelector('#movie_player');
+                const v = document.querySelector('video.html5-main-video') || document.querySelector('video');
+                const checkAd = () => Boolean(
+                  (p && (p.classList.contains('ad-showing') || p.classList.contains('ad-interrupting'))) ||
+                  document.querySelector('.ytp-ad-player-overlay, .ytp-ad-module .ytp-ad-text')
+                );
+
+                // Keep YouTube Music's inactivity timer alive & auto-dismiss "Are you still listening?" dialogs
+                if (desiredPlaying) {
+                  window._lact = Date.now();
+                  const youThereBtn = document.querySelector(
+                    'ytmusic-you-there-renderer button, ytmusic-you-there-renderer #button, yt-confirm-dialog-renderer #confirm-button button, tp-yt-paper-dialog yt-button-renderer#confirm-button button'
+                  );
+                  if (youThereBtn && youThereBtn.offsetParent !== null) {
+                    try { youThereBtn.click(); } catch {}
+                  }
+                }
+
+                let adSkipped = false;
+                if (p && v) {
+                  if (checkAd()) {
+                    adSkipped = true;
+                    window.__VANISH_WAS_AD__ = true;
+                    v.muted = true;
+                    if (Number.isFinite(v.duration) && v.duration > 0) v.currentTime = v.duration;
+                    const skip = document.querySelector('.ytp-ad-skip-button, .ytp-ad-skip-button-modern, .ytp-skip-ad-button');
+                    if (skip) skip.click();
+                  } else if (window.__VANISH_WAS_AD__) {
+                    // Restore user volume/mute immediately after an ad finishes!
+                    window.__VANISH_WAS_AD__ = false;
+                    v.muted = desiredMuted;
+                    v.volume = desiredVolume / 100;
+                    if (p.unMute && !desiredMuted) p.unMute();
+                    if (p.setVolume) p.setVolume(desiredVolume);
+                  }
+                }
+                const adsHit = window.__VANISH_ADS_HIT__ || 0;
+                window.__VANISH_ADS_HIT__ = 0;
+                if (!v) return null;
+
+                // Attach instant DOM ended & player state listeners (ad-safe!) so YTM web autoplay never hijacks the next song
+                if (!v.__vanishEndedHooked) {
+                  v.__vanishEndedHooked = true;
+                  v.addEventListener('ended', () => {
+                    if (checkAd()) return;
+                    const vd = p && typeof p.getVideoData === 'function' ? p.getVideoData() : null;
+                    const vid = (vd && vd.video_id) || '';
+                    if (window.__VANISH_EXPECTED_VID__ && vid && vid !== window.__VANISH_EXPECTED_VID__) return;
+                    window.__VANISH_ENDED_VID__ = vid || window.__VANISH_EXPECTED_VID__ || 'ended';
+                    try { v.pause(); if (p && p.pauseVideo) p.pauseVideo(); } catch {}
+                  });
+                }
+                if (p && !p.__vanishStateHooked && typeof p.addEventListener === 'function') {
+                  p.__vanishStateHooked = true;
+                  try {
+                    p.addEventListener('onStateChange', (st) => {
+                      if (st === 0 && !checkAd()) {
+                        const vd = typeof p.getVideoData === 'function' ? p.getVideoData() : null;
+                        const vid = (vd && vd.video_id) || '';
+                        if (window.__VANISH_EXPECTED_VID__ && vid && vid !== window.__VANISH_EXPECTED_VID__) return;
+                        window.__VANISH_ENDED_VID__ = vid || window.__VANISH_EXPECTED_VID__ || 'ended';
+                        try { if (p.pauseVideo) p.pauseVideo(); } catch {}
+                      }
+                    });
+                  } catch {}
+                }
+
+                const currentTime = Number.isFinite(v.currentTime) ? v.currentTime : 0;
+                const duration = Number.isFinite(v.duration) ? v.duration : 0;
+                const pState = p && typeof p.getPlayerState === 'function' ? p.getPlayerState() : -1;
+                const isPlaying = !adSkipped && !v.paused && !v.ended && v.readyState >= 2;
+                const isBuffering = !adSkipped && !v.paused && v.readyState < 3;
+                const endedEvent = Boolean(window.__VANISH_ENDED_VID__);
+                const ended = !adSkipped && (endedEvent || (duration > 3 && (v.ended || pState === 0)));
+                const vData = p && typeof p.getVideoData === 'function' ? p.getVideoData() : null;
+                const actualVideoId = (vData && vData.video_id) || new URLSearchParams(window.location.search).get('v') || '';
+
+                // Keep Web Audio EQ graph running if audio device switch suspended AudioContext
+                let liveSpectrum = null;
+                const g = v.__vanishEqGraph;
+                if (g && g.analyser) {
+                  if (isPlaying && g.ctx.state === 'suspended') {
+                    g.ctx.resume().catch(() => {});
+                  }
+                  if (isPlaying) {
+                    g.analyser.getByteFrequencyData(g.bins);
+                    const ranges = [[1, 3], [3, 7], [7, 14], [14, 26], [26, 46]];
+                    const bands = ranges.map(([lo, hi]) => {
+                      let sum = 0;
+                      for (let i = lo; i < Math.min(hi, g.bins.length); i++) sum += g.bins[i];
+                      const avg = sum / Math.max(1, Math.min(hi, g.bins.length) - lo);
+                      return Math.max(0.14, Math.min(0.98, Number((avg / 215).toFixed(3))));
+                    });
+                    if (bands.some((b) => b > 0.17)) liveSpectrum = bands;
+                  }
+                }
+
+                return {
+                  currentTime,
+                  duration,
+                  isPlaying,
+                  isBuffering,
+                  paused: Boolean(v.paused),
+                  pState,
+                  volume: Math.round(v.volume * 100),
+                  muted: v.muted,
+                  ended,
+                  adSkipped,
+                  adsHit,
+                  videoId: actualVideoId,
+                  hasEq: Boolean(g),
+                  liveSpectrum
+                };
+  };
+`;
+
 export class YtmChromiumEngine {
   public readonly ytmSession: Session;
   public readonly cleanChromeUA: string;
@@ -75,6 +195,8 @@ export class YtmChromiumEngine {
   private lastTrackSwitchAt = 0;
   private pollTimer: NodeJS.Timeout | null = null;
   private engineReady = false;
+  private authHandled = false;
+  private ensureInFlightKey = "";
 
   private onAdBlocked: () => void;
   private onAuthCompleted: () => void;
@@ -323,6 +445,19 @@ export class YtmChromiumEngine {
 
   private async ensureWatchPlayback(target: PendingTrack) {
     if (!this.engineWin || this.engineWin.isDestroyed()) return;
+    // dom-ready and did-finish-load both fire for one navigation: run the 4s start-up loop once
+    const key = `${target.videoId}_${this.playSeq}`;
+    if (this.ensureInFlightKey === key) return;
+    this.ensureInFlightKey = key;
+    try {
+      await this.ensureWatchPlaybackInner(target);
+    } finally {
+      if (this.ensureInFlightKey === key) this.ensureInFlightKey = "";
+    }
+  }
+
+  private async ensureWatchPlaybackInner(target: PendingTrack) {
+    if (!this.engineWin || this.engineWin.isDestroyed()) return;
     const vol = this.desiredVolume;
     const muted = this.desiredMuted;
     const rate = this.desiredRate;
@@ -407,7 +542,19 @@ export class YtmChromiumEngine {
           if (!graph) {
             const AudioCtx = window.AudioContext || window.webkitAudioContext;
             if (!AudioCtx) return null;
-            const ctx = new AudioCtx();
+            // ONE AudioContext per page. If YTM ever swaps the <video> element we reuse it
+            // instead of leaking a new context (Chromium caps live contexts) per element.
+            // latencyHint 'playback' = bigger render quantum -> fewer wakeups, less CPU for music.
+            let ctx = window.__vanishAudioCtx;
+            if (!ctx || ctx.state === 'closed') {
+              try { ctx = new AudioCtx({ latencyHint: 'playback' }); } catch { ctx = new AudioCtx(); }
+              window.__vanishAudioCtx = ctx;
+            }
+            const prevGraph = window.__vanishActiveGraph;
+            if (prevGraph && prevGraph.el !== v) {
+              try { prevGraph.source.disconnect(); prevGraph.analyser.disconnect(); } catch {}
+            }
+
             const source = ctx.createMediaElementSource(v);
             const preamp = ctx.createGain();
             const bassShelf = ctx.createBiquadFilter();
@@ -435,18 +582,17 @@ export class YtmChromiumEngine {
             analyser.fftSize = 128;
             analyser.smoothingTimeConstant = 0.72;
 
-            source.connect(preamp);
+            // Fixed internal EQ chain; the entry/exit routing is decided below
             preamp.connect(bassShelf);
             let prev = bassShelf;
             for (const f of filters) {
               prev.connect(f);
               prev = f;
             }
-            prev.connect(compressor);
-            compressor.connect(analyser);
             analyser.connect(ctx.destination);
 
             graph = {
+              el: v,
               ctx,
               source,
               preamp,
@@ -455,43 +601,55 @@ export class YtmChromiumEngine {
               compressor,
               analyser,
               lastFilter: prev,
-              limiterConnected: true,
+              route: '',
               bins: new Uint8Array(analyser.frequencyBinCount),
             };
             v.__vanishEqGraph = graph;
+            window.__vanishActiveGraph = graph;
           }
 
           if (graph.ctx.state === 'suspended') {
             graph.ctx.resume().catch(() => {});
           }
 
-          const now = graph.ctx.currentTime;
           const active = Boolean(eq.enabled);
-          const targetPreamp = active ? Math.pow(10, (eq.preamp || 0) / 20) : 1.0;
-          graph.preamp.gain.setTargetAtTime(targetPreamp, now, 0.02);
+          const wantLimiter = active && Boolean(eq.limiter);
 
+          // Routing: when the EQ is OFF the signal skips all 11 biquads + compressor entirely
+          // (source -> analyser -> out). Before, audio was always filtered through 11 nodes at 0 dB.
+          const route = active ? (wantLimiter ? 'eq+lim' : 'eq') : 'bypass';
+          if (route !== graph.route) {
+            try {
+              graph.source.disconnect();
+              graph.lastFilter.disconnect();
+              graph.compressor.disconnect();
+              const tail = wantLimiter ? graph.compressor : graph.analyser;
+              if (wantLimiter) graph.compressor.connect(graph.analyser);
+              if (active) {
+                graph.source.connect(graph.preamp);
+                graph.lastFilter.connect(tail);
+              } else {
+                graph.source.connect(graph.analyser);
+              }
+              graph.route = route;
+            } catch {}
+          }
+
+          const now = graph.ctx.currentTime;
+          const bands = Array.isArray(eq.bands) ? eq.bands.map((b) => Number(b) || 0) : [];
           const bassDb = active ? (eq.bassBoost || 0) * 0.12 : 0;
+
+          // Auto headroom: positive band boosts drive the signal past 0 dBFS and clip.
+          // Pull the preamp down by the largest boost (half of it when the limiter catches peaks).
+          const maxBoost = active ? Math.max(0, bassDb, ...bands) : 0;
+          const headroomDb = -maxBoost * (wantLimiter ? 0.5 : 1);
+          const targetPreamp = active ? Math.pow(10, ((eq.preamp || 0) + headroomDb) / 20) : 1.0;
+          graph.preamp.gain.setTargetAtTime(targetPreamp, now, 0.02);
           graph.bassShelf.gain.setTargetAtTime(bassDb, now, 0.02);
 
           for (let i = 0; i < graph.filters.length; i++) {
-            const gainDb = active ? (eq.bands[i] || 0) : 0;
+            const gainDb = active ? (bands[i] || 0) : 0;
             graph.filters[i].gain.setTargetAtTime(gainDb, now, 0.02);
-          }
-
-          // Toggle DynamicsCompressor soft limiter cleanly
-          const wantLimiter = active && Boolean(eq.limiter);
-          if (wantLimiter !== graph.limiterConnected) {
-            try {
-              graph.lastFilter.disconnect();
-              graph.compressor.disconnect();
-              if (wantLimiter) {
-                graph.lastFilter.connect(graph.compressor);
-                graph.compressor.connect(graph.analyser);
-              } else {
-                graph.lastFilter.connect(graph.analyser);
-              }
-              graph.limiterConnected = wantLimiter;
-            } catch {}
           }
 
           return { attached: true, state: graph.ctx.state, bands: graph.filters.length };
@@ -604,14 +762,18 @@ export class YtmChromiumEngine {
 
   private async execSafe<T = any>(code: string, timeoutMs = 2500): Promise<T | null> {
     if (!this.engineWin || this.engineWin.isDestroyed()) return null;
+    let timer: NodeJS.Timeout | null = null;
     try {
       const execPromise = this.engineWin.webContents.executeJavaScript(code) as Promise<T>;
-      const timeoutPromise = new Promise<null>((resolve) =>
-        setTimeout(() => resolve(null), timeoutMs)
-      );
+      const timeoutPromise = new Promise<null>((resolve) => {
+        timer = setTimeout(() => resolve(null), timeoutMs);
+      });
       return await Promise.race([execPromise, timeoutPromise]);
     } catch {
       return null;
+    } finally {
+      // Always release the race timer (previously one 2.5s timer leaked per telemetry tick)
+      if (timer) clearTimeout(timer);
     }
   }
 
@@ -675,6 +837,9 @@ export class YtmChromiumEngine {
     const target = Math.max(0, Number(sec) || 0);
     this.lastSeekAt = Date.now();
     this.lastSeekTarget = target;
+    // Re-arm end-of-track detection: without this, "repeat one" (seekTo(0) after ended)
+    // never fired onEnded a second time because endKey stayed identical -> playback froze.
+    this.lastEndedKey = "";
     if (this.pendingTrack) this.pendingTrack.startSec = target;
     if (!this.engineWin || this.engineWin.isDestroyed()) return;
     const url = this.engineWin.webContents.getURL();
@@ -809,6 +974,19 @@ export class YtmChromiumEngine {
     }
   }
 
+  private async pollPage(): Promise<any> {
+    const args = `${this.desiredPlaying}, ${this.desiredMuted}, ${this.desiredVolume}`;
+    const snap = await this.execSafe(
+      `typeof window.__vanishPoll === 'function' ? window.__vanishPoll(${args}) : '__install__'`
+    );
+    if (snap !== "__install__") return snap;
+    // First tick after a navigation: install the probe, then call it
+    await this.execSafe(POLL_FN_SOURCE);
+    return this.execSafe(
+      `typeof window.__vanishPoll === 'function' ? window.__vanishPoll(${args}) : null`
+    );
+  }
+
   private startTelemetryLoop() {
     if (this.pollTimer) clearTimeout(this.pollTimer);
 
@@ -818,123 +996,7 @@ export class YtmChromiumEngine {
         const url = this.engineWin.webContents.getURL();
         if (url.includes("music.youtube.com/watch")) {
           try {
-            const snap = await this.execSafe(`
-              (() => {
-                const p = document.querySelector('#movie_player');
-                const v = document.querySelector('video.html5-main-video') || document.querySelector('video');
-                const checkAd = () => Boolean(
-                  (p && (p.classList.contains('ad-showing') || p.classList.contains('ad-interrupting'))) ||
-                  document.querySelector('.ytp-ad-player-overlay, .ytp-ad-module .ytp-ad-text')
-                );
-
-                // Keep YouTube Music's inactivity timer alive & auto-dismiss "Are you still listening?" dialogs
-                if (${this.desiredPlaying}) {
-                  window._lact = Date.now();
-                  const youThereBtn = document.querySelector(
-                    'ytmusic-you-there-renderer button, ytmusic-you-there-renderer #button, yt-confirm-dialog-renderer #confirm-button button, tp-yt-paper-dialog yt-button-renderer#confirm-button button'
-                  );
-                  if (youThereBtn && youThereBtn.offsetParent !== null) {
-                    try { youThereBtn.click(); } catch {}
-                  }
-                }
-
-                let adSkipped = false;
-                if (p && v) {
-                  if (checkAd()) {
-                    adSkipped = true;
-                    window.__VANISH_WAS_AD__ = true;
-                    v.muted = true;
-                    if (Number.isFinite(v.duration) && v.duration > 0) v.currentTime = v.duration;
-                    const skip = document.querySelector('.ytp-ad-skip-button, .ytp-ad-skip-button-modern, .ytp-skip-ad-button');
-                    if (skip) skip.click();
-                  } else if (window.__VANISH_WAS_AD__) {
-                    // Restore user volume/mute immediately after an ad finishes!
-                    window.__VANISH_WAS_AD__ = false;
-                    v.muted = ${this.desiredMuted};
-                    v.volume = ${this.desiredVolume} / 100;
-                    if (p.unMute && !${this.desiredMuted}) p.unMute();
-                    if (p.setVolume) p.setVolume(${this.desiredVolume});
-                  }
-                }
-                const adsHit = window.__VANISH_ADS_HIT__ || 0;
-                window.__VANISH_ADS_HIT__ = 0;
-                if (!v) return null;
-
-                // Attach instant DOM ended & player state listeners (ad-safe!) so YTM web autoplay never hijacks the next song
-                if (!v.__vanishEndedHooked) {
-                  v.__vanishEndedHooked = true;
-                  v.addEventListener('ended', () => {
-                    if (checkAd()) return;
-                    const vd = p && typeof p.getVideoData === 'function' ? p.getVideoData() : null;
-                    const vid = (vd && vd.video_id) || '';
-                    if (window.__VANISH_EXPECTED_VID__ && vid && vid !== window.__VANISH_EXPECTED_VID__) return;
-                    window.__VANISH_ENDED_VID__ = vid || window.__VANISH_EXPECTED_VID__ || 'ended';
-                    try { v.pause(); if (p && p.pauseVideo) p.pauseVideo(); } catch {}
-                  });
-                }
-                if (p && !p.__vanishStateHooked && typeof p.addEventListener === 'function') {
-                  p.__vanishStateHooked = true;
-                  try {
-                    p.addEventListener('onStateChange', (st) => {
-                      if (st === 0 && !checkAd()) {
-                        const vd = typeof p.getVideoData === 'function' ? p.getVideoData() : null;
-                        const vid = (vd && vd.video_id) || '';
-                        if (window.__VANISH_EXPECTED_VID__ && vid && vid !== window.__VANISH_EXPECTED_VID__) return;
-                        window.__VANISH_ENDED_VID__ = vid || window.__VANISH_EXPECTED_VID__ || 'ended';
-                        try { if (p.pauseVideo) p.pauseVideo(); } catch {}
-                      }
-                    });
-                  } catch {}
-                }
-
-                const currentTime = Number.isFinite(v.currentTime) ? v.currentTime : 0;
-                const duration = Number.isFinite(v.duration) ? v.duration : 0;
-                const pState = p && typeof p.getPlayerState === 'function' ? p.getPlayerState() : -1;
-                const isPlaying = !adSkipped && !v.paused && !v.ended && v.readyState >= 2;
-                const isBuffering = !adSkipped && !v.paused && v.readyState < 3;
-                const endedEvent = Boolean(window.__VANISH_ENDED_VID__);
-                const ended = !adSkipped && (endedEvent || (duration > 3 && (v.ended || pState === 0)));
-                const vData = p && typeof p.getVideoData === 'function' ? p.getVideoData() : null;
-                const actualVideoId = (vData && vData.video_id) || new URLSearchParams(window.location.search).get('v') || '';
-
-                // Keep Web Audio EQ graph running if audio device switch suspended AudioContext
-                let liveSpectrum = null;
-                const g = v.__vanishEqGraph;
-                if (g && g.analyser) {
-                  if (isPlaying && g.ctx.state === 'suspended') {
-                    g.ctx.resume().catch(() => {});
-                  }
-                  if (isPlaying) {
-                    g.analyser.getByteFrequencyData(g.bins);
-                    const ranges = [[1, 3], [3, 7], [7, 14], [14, 26], [26, 46]];
-                    const bands = ranges.map(([lo, hi]) => {
-                      let sum = 0;
-                      for (let i = lo; i < Math.min(hi, g.bins.length); i++) sum += g.bins[i];
-                      const avg = sum / Math.max(1, Math.min(hi, g.bins.length) - lo);
-                      return Math.max(0.14, Math.min(0.98, Number((avg / 215).toFixed(3))));
-                    });
-                    if (bands.some((b) => b > 0.17)) liveSpectrum = bands;
-                  }
-                }
-
-                return {
-                  currentTime,
-                  duration,
-                  isPlaying,
-                  isBuffering,
-                  paused: Boolean(v.paused),
-                  pState,
-                  volume: Math.round(v.volume * 100),
-                  muted: v.muted,
-                  ended,
-                  adSkipped,
-                  adsHit,
-                  videoId: actualVideoId,
-                  hasEq: Boolean(g),
-                  liveSpectrum
-                };
-              })();
-            `);
+            const snap = await this.pollPage();
 
             if (snap) {
               if (!snap.hasEq && snap.isPlaying) {
@@ -1072,7 +1134,8 @@ export class YtmChromiumEngine {
       }
     }
 
-    this.authWin = new BrowserWindow({
+    this.authHandled = false;
+    const win = new BrowserWindow({
       width: route === "ytm-first" ? 960 : 540,
       height: 720,
       title: "Vanish Sound — Google Sign-In",
@@ -1087,7 +1150,8 @@ export class YtmChromiumEngine {
       },
     });
 
-    this.authWin.webContents.setUserAgent(this.cleanChromeUA);
+    this.authWin = win;
+    win.webContents.setUserAgent(this.cleanChromeUA);
 
     // Route "ytm-first" opens music.youtube.com first so Google receives authentic YouTube session cookies & referrer
     const loginUrl =
@@ -1103,32 +1167,38 @@ export class YtmChromiumEngine {
       }
     };
 
-    this.authWin.webContents.on("did-navigate", (_ev, url) => {
+    win.webContents.on("did-navigate", (_ev, url) => {
       void checkLoggedIn(url);
     });
-    this.authWin.webContents.on("did-navigate-in-page", (_ev, url) => {
+    win.webContents.on("did-navigate-in-page", (_ev, url) => {
       void checkLoggedIn(url);
     });
 
     const poll = setInterval(async () => {
-      if (!this.authWin || this.authWin.isDestroyed()) {
+      if (win.isDestroyed()) {
         clearInterval(poll);
         return;
       }
-      const url = this.authWin.webContents.getURL();
+      const url = win.webContents.getURL();
       if (url.startsWith("https://music.youtube.com") && (await this.hasAuthCookies())) {
         clearInterval(poll);
         this.closeAuthAndReload();
       }
     }, 1000);
 
-    this.authWin.on("closed", () => {
+    win.on("closed", () => {
       clearInterval(poll);
+      // Only clear the reference if it still points at THIS window: re-opening the login
+      // window used to let the old window's late "closed" event null out the new one.
+      if (this.authWin !== win) return; // superseded window or already handled by closeAuthAndReload
       this.authWin = null;
-      this.onAuthCompleted();
+      if (!this.authHandled) {
+        this.authHandled = true;
+        this.onAuthCompleted();
+      }
     });
 
-    void this.authWin.loadURL(loginUrl, { userAgent: this.cleanChromeUA });
+    void win.loadURL(loginUrl, { userAgent: this.cleanChromeUA });
   }
 
   public reloadAfterAuth() {
@@ -1142,6 +1212,9 @@ export class YtmChromiumEngine {
   }
 
   private closeAuthAndReload() {
+    // did-navigate, did-navigate-in-page and the 1s poll can all detect login at once
+    if (this.authHandled) return;
+    this.authHandled = true;
     if (this.authWin && !this.authWin.isDestroyed()) {
       this.authWin.close();
       this.authWin = null;

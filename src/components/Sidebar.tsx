@@ -11,6 +11,7 @@ import {
   ShieldCheck,
 } from "lucide-react";
 import { useAppStore } from "../store/useAppStore";
+import { useShallow } from "zustand/react/shallow";
 import { useT } from "../i18n/translations";
 import { Artwork } from "./Artwork";
 import type { NavTab } from "../types/music";
@@ -24,7 +25,17 @@ export const Sidebar: React.FC = () => {
     playback,
     openLocalPlaylist,
     syncYtmPlaylists,
-  } = useAppStore();
+  } = useAppStore(
+    useShallow((s) => ({
+      activeTab: s.activeTab,
+      setTab: s.setTab,
+      settings: s.settings,
+      library: s.library,
+      playback: s.playback,
+      openLocalPlaylist: s.openLocalPlaylist,
+      syncYtmPlaylists: s.syncYtmPlaylists,
+    }))
+  );
   const t = useT(settings.language);
 
   const navItems: { id: NavTab; label: string; icon: React.ReactNode }[] = [

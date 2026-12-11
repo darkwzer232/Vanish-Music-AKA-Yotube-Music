@@ -20,6 +20,7 @@ import {
   SlidersHorizontal,
 } from "lucide-react";
 import { useAppStore } from "../store/useAppStore";
+import { useShallow } from "zustand/react/shallow";
 import { useProgressStore } from "../store/useProgressStore";
 import { useT } from "../i18n/translations";
 import { formatTime } from "../lib/format";
@@ -49,38 +50,56 @@ export const PlayerBar: React.FC = () => {
     toggleFavorite,
     setPlaybackRate,
     setSleepTimer,
-  } = useAppStore();
+  } = useAppStore(
+    useShallow((s) => ({
+      playback: s.playback,
+      settings: s.settings,
+      activeTab: s.activeTab,
+      queueOpen: s.queueOpen,
+      eqOpen: s.eqOpen,
+      sleepTimerEndMs: s.sleepTimerEndMs,
+      sleepAtTrackEnd: s.sleepAtTrackEnd,
+      setTab: s.setTab,
+      setQueueOpen: s.setQueueOpen,
+      setEqOpen: s.setEqOpen,
+      togglePlay: s.togglePlay,
+      nextTrack: s.nextTrack,
+      prevTrack: s.prevTrack,
+      seekTo: s.seekTo,
+      setVolume: s.setVolume,
+      toggleMute: s.toggleMute,
+      toggleShuffle: s.toggleShuffle,
+      cycleRepeat: s.cycleRepeat,
+      toggleFavorite: s.toggleFavorite,
+      setPlaybackRate: s.setPlaybackRate,
+      setSleepTimer: s.setSleepTimer,
+    }))
+  );
   const t = useT(settings.language);
-  const progress = useProgressStore();
+  // Only the two flags the transport button needs: the 450 ms time/spectrum ticks no longer
+  // re-render the whole bar (all icons, menus, volume) — that lives in <SeekLine/> now.
+  const { isPlaying: isPlayingNow, isBuffering: isBufferingNow } = useProgressStore(
+    useShallow((s) => ({ isPlaying: s.isPlaying, isBuffering: s.isBuffering }))
+  );
   const [showSleep, setShowSleep] = useState(false);
-  const [smoothTime, setSmoothTime] = useState(progress.currentTime);
-  const isScrubbingRef = useRef(false);
-  const seekLockUntilRef = useRef(0);
+  const volWrapRef = useRef<HTMLDivElement | null>(null);
+  const volumeRef = useRef(playback.volume);
+  volumeRef.current = playback.volume;
 
-  // Sync from engine & smoothly interpolate 10fps between 450ms engine ticks (never fights active drag/seek!)
+  // React registers onWheel as a passive listener, so e.preventDefault() was ignored there
+  // (page scrolled while changing volume + console warning). Use a native non-passive one.
   useEffect(() => {
-    if (isScrubbingRef.current || Date.now() < seekLockUntilRef.current) return;
-    setSmoothTime(progress.currentTime);
-  }, [progress.currentTime]);
-
-  useEffect(() => {
-    if (!progress.isPlaying || progress.isBuffering) return;
-    const rate = playback.playbackRate || 1;
-    const id = window.setInterval(() => {
-      if (isScrubbingRef.current) return;
-      setSmoothTime((prev) => {
-        const cap = progress.duration || playback.track?.durationSec || 0;
-        const next = prev + 0.1 * rate;
-        return cap > 0 ? Math.min(cap, next) : next;
-      });
-    }, 100);
-    return () => clearInterval(id);
-  }, [progress.isPlaying, progress.isBuffering, progress.duration, playback.playbackRate, playback.track?.durationSec]);
+    const el = volWrapRef.current;
+    if (!el) return;
+    const onWheel = (e: WheelEvent) => {
+      e.preventDefault();
+      void setVolume(volumeRef.current + (e.deltaY < 0 ? 5 : -5));
+    };
+    el.addEventListener("wheel", onWheel, { passive: false });
+    return () => el.removeEventListener("wheel", onWheel);
+  }, [setVolume]);
 
   const track = playback.track;
-  const duration = progress.duration || track?.durationSec || 0;
-  const isPlayingNow = progress.isPlaying;
-  const isBufferingNow = progress.isBuffering;
   const rates = [0.75, 1.0, 1.25, 1.5];
 
   const cycleRate = () => {
@@ -177,26 +196,12 @@ export const PlayerBar: React.FC = () => {
           </button>
         </div>
 
-        <div className="seek-line">
-          <span className="time-txt">{formatTime(smoothTime)}</span>
-          <ScrubBar
-            value={Math.min(smoothTime, Math.max(1, duration))}
-            max={Math.max(1, duration)}
-            onDragStateChange={(d) => {
-              isScrubbingRef.current = d;
-            }}
-            onChange={(sec) => {
-              setSmoothTime(sec);
-            }}
-            onCommit={(sec) => {
-              setSmoothTime(sec);
-              seekLockUntilRef.current = Date.now() + 1200;
-              void seekTo(sec);
-            }}
-            showTimeTooltip
-          />
-          <span className="time-txt right">{formatTime(duration)}</span>
-        </div>
+        <SeekLine
+          seekTo={seekTo}
+          playbackRate={playback.playbackRate}
+          fallbackDuration={track?.durationSec || 0}
+          trackId={track?.id ?? null}
+        />
       </div>
 
       {/* Right: Lyrics, Queue, Speed, Sleep, Volume */}
@@ -276,14 +281,14 @@ export const PlayerBar: React.FC = () => {
           </AnimatePresence>
         </div>
 
-        <div
-          className="vol-wrap"
-          onWheel={(e) => {
-            e.preventDefault();
-            void setVolume(playback.volume + (e.deltaY < 0 ? 5 : -5));
-          }}
-        >
-          <button className="icon-btn" onClick={() => void toggleMute()} title="Mute">
+        <div className="vol-wrap" ref={volWrapRef}>
+          <button
+            className="icon-btn"
+            onClick={() => void toggleMute()}
+            title="Mute (M)"
+            aria-label={playback.muted ? "Unmute" : "Mute"}
+            aria-pressed={playback.muted}
+          >
             {playback.muted || playback.volume === 0 ? (
               <VolumeX size={16} />
             ) : playback.volume < 50 ? (
@@ -295,6 +300,9 @@ export const PlayerBar: React.FC = () => {
           <ScrubBar
             value={playback.muted ? 0 : playback.volume}
             max={100}
+            step={5}
+            ariaLabel="Volume"
+            formatValue={(v) => `${Math.round(v)}%`}
             onChange={(v) => void setVolume(v)}
           />
         </div>
@@ -302,3 +310,83 @@ export const PlayerBar: React.FC = () => {
     </footer>
   );
 };
+
+interface SeekLineProps {
+  seekTo: (sec: number) => Promise<void>;
+  playbackRate: number;
+  fallbackDuration: number;
+  trackId: string | null;
+}
+
+/**
+ * Isolated progress line: owns the 10 fps interpolated clock, so only this small
+ * subtree re-renders between engine ticks.
+ */
+const SeekLine: React.FC<SeekLineProps> = React.memo(
+  ({ seekTo, playbackRate, fallbackDuration, trackId }) => {
+    const { currentTime, duration: tickDuration, isPlaying, isBuffering } = useProgressStore(
+      useShallow((s) => ({
+        currentTime: s.currentTime,
+        duration: s.duration,
+        isPlaying: s.isPlaying,
+        isBuffering: s.isBuffering,
+      }))
+    );
+    const [smoothTime, setSmoothTime] = useState(currentTime);
+    const isScrubbingRef = useRef(false);
+    const seekLockUntilRef = useRef(0);
+    const duration = tickDuration || fallbackDuration || 0;
+
+    // New track: drop any pending seek lock so the clock snaps to the new position immediately
+    useEffect(() => {
+      seekLockUntilRef.current = 0;
+    }, [trackId]);
+
+    // Sync from engine (never fights an active drag or a just-committed seek)
+    useEffect(() => {
+      if (isScrubbingRef.current || Date.now() < seekLockUntilRef.current) return;
+      setSmoothTime(currentTime);
+    }, [currentTime]);
+
+    // Smoothly interpolate between 450 ms engine ticks
+    useEffect(() => {
+      if (!isPlaying || isBuffering) return;
+      const rate = playbackRate || 1;
+      const id = window.setInterval(() => {
+        if (isScrubbingRef.current) return;
+        setSmoothTime((prev) => {
+          const next = prev + 0.1 * rate;
+          return duration > 0 ? Math.min(duration, next) : next;
+        });
+      }, 100);
+      return () => clearInterval(id);
+    }, [isPlaying, isBuffering, duration, playbackRate]);
+
+    return (
+      <div className="seek-line">
+        <span className="time-txt">{formatTime(smoothTime)}</span>
+        <ScrubBar
+          value={Math.min(smoothTime, Math.max(1, duration))}
+          max={Math.max(1, duration)}
+          step={5}
+          ariaLabel="Seek"
+          formatValue={formatTime}
+          onDragStateChange={(d) => {
+            isScrubbingRef.current = d;
+          }}
+          onChange={(sec) => {
+            setSmoothTime(sec);
+          }}
+          onCommit={(sec) => {
+            setSmoothTime(sec);
+            seekLockUntilRef.current = Date.now() + 1200;
+            void seekTo(sec);
+          }}
+          showTimeTooltip
+        />
+        <span className="time-txt right">{formatTime(duration)}</span>
+      </div>
+    );
+  }
+);
+SeekLine.displayName = "SeekLine";

@@ -14,6 +14,7 @@ import {
   Compass,
 } from "lucide-react";
 import { useAppStore } from "../store/useAppStore";
+import { useShallow } from "zustand/react/shallow";
 import { api } from "../lib/bridge";
 
 interface DetectedBrowser {
@@ -30,8 +31,15 @@ interface ExternalAuthProgress {
 }
 
 export const GoogleAuthModal: React.FC = () => {
-  const { authModalOpen, setAuthModalOpen, settings, openGoogleLogin, importGoogleCookies } =
-    useAppStore();
+  const { authModalOpen, setAuthModalOpen, settings, openGoogleLogin, importGoogleCookies } = useAppStore(
+    useShallow((s) => ({
+      authModalOpen: s.authModalOpen,
+      setAuthModalOpen: s.setAuthModalOpen,
+      settings: s.settings,
+      openGoogleLogin: s.openGoogleLogin,
+      importGoogleCookies: s.importGoogleCookies,
+    }))
+  );
   const isEn = settings.language === "en";
   const [tab, setTab] = useState<"auto" | "embedded" | "import">("auto");
   const [browsers, setBrowsers] = useState<DetectedBrowser[]>([]);

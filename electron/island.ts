@@ -149,9 +149,11 @@ export class DynamicIslandWindow {
   }
 
   public send(channel: string, payload: unknown) {
-    if (this.win && !this.win.isDestroyed()) {
-      this.win.webContents.send(channel, payload);
-    }
+    if (!this.win || this.win.isDestroyed()) return;
+    // A hidden island doesn't need 2 progress ticks/sec (React re-render + IPC serialization each).
+    // Full "playback-state" events still flow, and the first tick after showing resyncs the track.
+    if (channel === "playback-tick" && !this.win.isVisible()) return;
+    this.win.webContents.send(channel, payload);
   }
 
   public destroy() {

@@ -1,6 +1,7 @@
 import React, { useEffect, useRef } from "react";
 import { X, Music2 } from "lucide-react";
 import { useAppStore } from "../../store/useAppStore";
+import { useShallow } from "zustand/react/shallow";
 import { useT } from "../../i18n/translations";
 
 export const LyricsView: React.FC = () => {
@@ -12,7 +13,17 @@ export const LyricsView: React.FC = () => {
     activeLyricIndex,
     seekTo,
     goBack,
-  } = useAppStore();
+  } = useAppStore(
+    useShallow((s) => ({
+      playback: s.playback,
+      settings: s.settings,
+      lyrics: s.lyrics,
+      lyricsLoading: s.lyricsLoading,
+      activeLyricIndex: s.activeLyricIndex,
+      seekTo: s.seekTo,
+      goBack: s.goBack,
+    }))
+  );
   const t = useT(settings.language);
   const activeRef = useRef<HTMLButtonElement | null>(null);
 

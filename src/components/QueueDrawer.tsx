@@ -2,6 +2,7 @@ import React, { useState } from "react";
 import { AnimatePresence, motion } from "motion/react";
 import { X, GripVertical, Trash2, Play, ListMusic } from "lucide-react";
 import { useAppStore } from "../store/useAppStore";
+import { useShallow } from "zustand/react/shallow";
 import { useT } from "../i18n/translations";
 import { Artwork } from "./Artwork";
 
@@ -16,7 +17,19 @@ export const QueueDrawer: React.FC = () => {
     removeFromQueue,
     reorderQueue,
     clearQueue,
-  } = useAppStore();
+  } = useAppStore(
+    useShallow((s) => ({
+      queue: s.queue,
+      queueIndex: s.queueIndex,
+      queueOpen: s.queueOpen,
+      settings: s.settings,
+      setQueueOpen: s.setQueueOpen,
+      playTrack: s.playTrack,
+      removeFromQueue: s.removeFromQueue,
+      reorderQueue: s.reorderQueue,
+      clearQueue: s.clearQueue,
+    }))
+  );
   const t = useT(settings.language);
   const [dragIdx, setDragIdx] = useState<number | null>(null);
   const [overIdx, setOverIdx] = useState<number | null>(null);

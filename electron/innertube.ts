@@ -93,6 +93,8 @@ export class InnertubeService {
         context: this.context(lang),
         ...payload,
       }),
+      // Without a timeout a stalled connection left Home/Search spinners running forever
+      signal: AbortSignal.timeout(15000),
     });
 
     if (!res.ok) {

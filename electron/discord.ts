@@ -212,7 +212,8 @@ export class DiscordRpcManager {
         }
       });
 
-      sock.once("error", () => {
+      // .on (not .once): a second "error" on a live socket with no listener crashes the main process
+      sock.on("error", () => {
         sock.destroy();
         finish({ ok: false });
       });
