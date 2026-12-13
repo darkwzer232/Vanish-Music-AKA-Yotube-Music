@@ -26,6 +26,7 @@ import { useT } from "../i18n/translations";
 import { formatTime } from "../lib/format";
 import { Artwork } from "./Artwork";
 import { ScrubBar } from "./ScrubBar";
+import { isMobile } from "../lib/platform";
 
 export const PlayerBar: React.FC = () => {
   const {
@@ -107,8 +108,11 @@ export const PlayerBar: React.FC = () => {
     void setPlaybackRate(rates[(idx + 1) % rates.length]);
   };
 
+  // Phones: the mini player grows into the full controls on the Now Playing and Lyrics screens.
+  const expanded = isMobile && (activeTab === "now-playing" || activeTab === "lyrics");
+
   return (
-    <footer className="player-bar">
+    <footer className={`player-bar${expanded ? " expanded" : ""}`}>
       {/* Left: Track Info */}
       <div className="player-left">
         {track ? (

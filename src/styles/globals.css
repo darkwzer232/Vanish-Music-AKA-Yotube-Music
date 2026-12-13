@@ -2453,4 +2453,73 @@ button {
     max-width: min(320px, 78vw);
     margin: 0 auto;
   }
+
+  /* Phones, Now Playing / Lyrics: full controls (shuffle, repeat, lyrics, EQ, queue, speed,
+     sleep) under the seek line. Volume stays on the phone's buttons. */
+  .player-bar.expanded {
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-areas:
+      "left"
+      "seek"
+      "transport"
+      "tools";
+    row-gap: 8px;
+    padding: 10px 14px 8px;
+  }
+  .player-bar.expanded .player-center .transport {
+    justify-content: space-between;
+    gap: 0;
+    padding: 0 6px;
+  }
+  .player-bar.expanded .player-center .transport > .icon-btn:first-child,
+  .player-bar.expanded .player-center .transport > .icon-btn:last-child {
+    display: inline-flex !important;
+  }
+  .player-bar.expanded .play-btn {
+    width: 54px;
+    height: 54px;
+  }
+  .player-bar.expanded .seek-line .time-txt {
+    display: inline !important;
+  }
+  .player-bar.expanded .player-right {
+    grid-area: tools;
+    display: flex !important;
+    justify-content: space-between;
+    padding: 0 6px;
+  }
+  .player-bar.expanded .player-right .vol-wrap {
+    display: none;
+  }
+  .player-bar.expanded .player-left > .icon-btn {
+    display: inline-flex;
+  }
+
+  /* Segmented tabs (Library, Settings…): one line, scroll sideways instead of wrapping. */
+  .seg-tabs {
+    display: flex;
+    max-width: 100%;
+    overflow-x: auto;
+    scrollbar-width: none;
+  }
+  .seg-tab {
+    flex: 0 0 auto;
+    white-space: nowrap;
+    padding: 0 11px;
+  }
+
+  /* Queue and equalizer: bottom sheets across the screen. */
+  .queue-drawer,
+  .eq-panel {
+    left: 8px;
+    right: 8px;
+    width: auto;
+    max-width: none;
+    bottom: calc(150px + env(safe-area-inset-bottom, 0px));
+    max-height: 62vh;
+    overflow-y: auto;
+  }
+  .eq-panel {
+    overflow-x: auto;
+  }
 }
