@@ -1,3 +1,4 @@
+import { isMobile } from "../lib/platform";
 import { create } from "zustand";
 import {
   api,
@@ -561,7 +562,8 @@ export const useAppStore = create<AppStoreState>((set, get) => ({
 
   setQueueOpen: (open) => set((s) => ({ queueOpen: open, eqOpen: open ? false : s.eqOpen })),
   setEqOpen: (open) => set((s) => ({ eqOpen: open, queueOpen: open ? false : s.queueOpen })),
-  setAuthModalOpen: (open) => set({ authModalOpen: open }),
+  // Phones: Google blocks sign-in inside apps, so there is no sign-in window to open.
+  setAuthModalOpen: (open) => set({ authModalOpen: open && !isMobile }),
 
   updateEqualizer: async (nextEq) => {
     // UI updates instantly; the IPC (Web Audio update + settings write + broadcast to every

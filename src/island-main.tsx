@@ -1,3 +1,4 @@
+import "./tauriInit";
 import React from "react";
 import ReactDOM from "react-dom/client";
 import { DynamicIslandApp } from "./island/DynamicIslandApp";

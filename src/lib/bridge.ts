@@ -7,9 +7,17 @@ import type {
   LyricsResponse,
   PlaybackState,
   SearchResponse,
+  SyncStatus,
   Track,
   UpdateInfo,
 } from "../types/music";
+import type {
+  ImportAccountStatus,
+  ImportedCollection,
+  ImportJobResult,
+  ImportResult,
+  ImportSaveRequest,
+} from "../types/import";
 
 declare global {
   interface Window {
@@ -47,6 +55,11 @@ declare global {
       }) => Promise<LyricsResponse>;
       getDiscordStatus: () => Promise<{ connected: boolean; username: string | null; error: string | null }>;
       reconnectDiscord: () => Promise<{ connected: boolean; username: string | null; error: string | null }>;
+      /** Device sync; only the Tauri app has it. */
+      getSyncStatus?: () => Promise<SyncStatus>;
+      syncSignIn?: () => Promise<SyncStatus>;
+      syncSignOut?: () => Promise<SyncStatus>;
+      syncNow?: () => Promise<SyncStatus>;
       openGoogleLogin: (route?: "ytm-first" | "direct") => Promise<void>;
       getDetectedBrowsers: () => Promise<Array<{ id: string; name: string; exePath: string }>>;
       getExternalAuthProgress: () => Promise<{
@@ -71,8 +84,21 @@ declare global {
       importGoogleCookies: (raw: string) => Promise<boolean>;
       checkUpdates: () => Promise<UpdateInfo>;
       openExternal: (url: string) => Promise<void>;
+      importAccountStatus: () => Promise<ImportResult<ImportAccountStatus>>;
+      importSpotifyRedirectUri: () => Promise<string>;
+      importConnect: (service: string, clientId?: string) => Promise<ImportResult<ImportAccountStatus>>;
+      importDisconnect: (service: string) => Promise<ImportResult<ImportAccountStatus>>;
+      importLoadLink: (url: string) => Promise<ImportResult<ImportedCollection[]>>;
+      importLoadAccount: (service: string) => Promise<ImportResult<ImportedCollection[]>>;
+      importLoadText: (text: string, name?: string) => Promise<ImportResult<ImportedCollection[]>>;
+      importPickFiles: () => Promise<ImportResult<ImportedCollection[]>>;
+      importMatch: (jobId: string, collections: ImportedCollection[]) => Promise<ImportResult<ImportJobResult>>;
+      importCancel: (jobId: string) => Promise<boolean>;
+      importSave: (req: ImportSaveRequest) => Promise<ImportResult<{ added: number; createdPlaylists: string[]; library: LibraryData }>>;
       toggleIsland: () => Promise<boolean>;
       setIslandIgnoreMouse: (ignore: boolean) => void;
+      setIslandRect: (rect: { x: number; y: number; width: number; height: number }) => void;
+      setIslandHold: (hold: boolean) => void;
       islandAction: (action: string) => Promise<void>;
       minimizeWindow: () => void;
       toggleMaximizeWindow: () => void;
@@ -255,6 +281,7 @@ export const DEFAULT_SETTINGS: AppSettings = {
   autoCheckUpdates: true,
   githubRepo: "darkwzer232/Vanish-Music-AKA-Yotube-Music",
   autoplayRadio: true,
+  normalizeVolume: true,
   playbackRate: 1.0,
   island: {
     enabled: true,
@@ -633,6 +660,14 @@ export const api = {
     return window.vanish.reconnectDiscord();
   },
 
+  /** null: this build has no device sync (Electron, browser preview). */
+  async getSyncStatus(): Promise<SyncStatus | null> {
+    return window.vanish?.getSyncStatus ? window.vanish.getSyncStatus() : null;
+  },
+  syncSignIn: () => window.vanish!.syncSignIn!(),
+  syncSignOut: () => window.vanish!.syncSignOut!(),
+  syncNow: () => window.vanish!.syncNow!(),
+
   async logoutGoogle(): Promise<PlaybackState> {
     if (!window.vanish) return structuredClone(DEFAULT_PLAYBACK);
     return window.vanish.logoutGoogle();
@@ -671,6 +706,14 @@ export const api = {
 
   setIslandIgnoreMouse(ignore: boolean): void {
     window.vanish?.setIslandIgnoreMouse(ignore);
+  },
+
+  setIslandRect(rect: { x: number; y: number; width: number; height: number }): void {
+    window.vanish?.setIslandRect(rect);
+  },
+
+  setIslandHold(hold: boolean): void {
+    window.vanish?.setIslandHold(hold);
   },
 
   async islandAction(action: string): Promise<void> {

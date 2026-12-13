@@ -30,6 +30,7 @@ const ShelfCarousel: React.FC<{ title: string; subtitle?: string | null; childre
   subtitle,
   children,
 }) => {
+  const t = useT(useAppStore((s) => s.settings.language));
   const scrollerRef = useRef<HTMLDivElement | null>(null);
   const [edges, setEdges] = useState({ start: true, end: true });
 
@@ -73,7 +74,8 @@ const ShelfCarousel: React.FC<{ title: string; subtitle?: string | null; childre
               className="icon-btn"
               onClick={() => page(-1)}
               disabled={edges.start}
-              aria-label="Scroll left"
+              aria-label={t.tipScrollLeft}
+              title={t.tipScrollLeft}
             >
               <ChevronLeft size={17} />
             </button>
@@ -81,7 +83,8 @@ const ShelfCarousel: React.FC<{ title: string; subtitle?: string | null; childre
               className="icon-btn"
               onClick={() => page(1)}
               disabled={edges.end}
-              aria-label="Scroll right"
+              aria-label={t.tipScrollRight}
+              title={t.tipScrollRight}
             >
               <ChevronRight size={17} />
             </button>

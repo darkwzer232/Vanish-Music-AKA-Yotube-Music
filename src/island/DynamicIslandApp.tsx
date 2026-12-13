@@ -42,6 +42,37 @@ export const DynamicIslandApp: React.FC = () => {
   const pinnedRef = useRef<boolean>(false);
   const scrubbingRef = useRef<boolean>(false);
   const seekLockUntilRef = useRef<number>(0);
+  const pillRef = useRef<HTMLDivElement | null>(null);
+  const enterRef = useRef<() => void>(() => {});
+  const leaveRef = useRef<() => void>(() => {});
+
+  // Tell the main process where the pill is: it decides click-through by polling the cursor,
+  // which keeps working even when Windows drops Electron's mouse-forwarding hook.
+  useEffect(() => {
+    const el = pillRef.current;
+    if (!el) return;
+    let raf = 0;
+    const report = () => {
+      raf = 0;
+      const r = el.getBoundingClientRect();
+      api.setIslandRect({ x: r.left, y: r.top, width: r.width, height: r.height });
+    };
+    const schedule = () => {
+      if (!raf) raf = requestAnimationFrame(report);
+    };
+    const ro = new ResizeObserver(schedule);
+    ro.observe(el);
+    report();
+    const offPointer = api.listenEvent<boolean>("island-pointer", (inside) => {
+      if (inside) enterRef.current();
+      else leaveRef.current();
+    });
+    return () => {
+      ro.disconnect();
+      if (raf) cancelAnimationFrame(raf);
+      offPointer();
+    };
+  }, []);
 
   const t = useT(settings.language);
   const expanded = hovered || pinned;
@@ -179,6 +210,9 @@ export const DynamicIslandApp: React.FC = () => {
     }, 220);
   };
 
+  enterRef.current = handleEnter;
+  leaveRef.current = handleLeave;
+
   const handleWheel = (e: React.WheelEvent) => {
     e.preventDefault();
     const delta = e.deltaY < 0 ? 5 : -5;
@@ -215,6 +249,7 @@ export const DynamicIslandApp: React.FC = () => {
       }
     >
       <motion.div
+        ref={pillRef}
         className="island-pill"
         animate={targetSize}
         transition={{ type: "spring", stiffness: 420, damping: 34, mass: 0.8 }}
@@ -385,6 +420,7 @@ export const DynamicIslandApp: React.FC = () => {
                   max={Math.max(1, duration)}
                   onDragStateChange={(d) => {
                     scrubbingRef.current = d;
+                    api.setIslandHold(d);
                   }}
                   onChange={(sec) => {
                     setPlayback((p) => ({ ...p, currentTime: sec }));
@@ -416,6 +452,8 @@ export const DynamicIslandApp: React.FC = () => {
                   <motion.button
                     whileTap={{ scale: 0.88 }}
                     className="island-btn"
+                    title={t.tipPrev}
+                    aria-label={t.tipPrev}
                     onClick={() => void api.islandAction("prev")}
                   >
                     <SkipBack size={16} />
@@ -423,6 +461,8 @@ export const DynamicIslandApp: React.FC = () => {
                   <motion.button
                     whileTap={{ scale: 0.9 }}
                     className="island-play"
+                    title={playback.isPlaying ? t.tipPause : t.tipPlay}
+                    aria-label={playback.isPlaying ? t.tipPause : t.tipPlay}
                     onClick={() => {
                       setPlayback((p) => ({ ...p, isPlaying: !p.isPlaying }));
                       void api.islandAction("play_pause");
@@ -437,6 +477,8 @@ export const DynamicIslandApp: React.FC = () => {
                   <motion.button
                     whileTap={{ scale: 0.88 }}
                     className="island-btn"
+                    title={t.tipNext}
+                    aria-label={t.tipNext}
                     onClick={() => void api.islandAction("next")}
                   >
                     <SkipForward size={16} />
