@@ -16,6 +16,7 @@ import { emit, emitTo, listen, type UnlistenFn } from "@tauri-apps/api/event";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { openUrl } from "@tauri-apps/plugin-opener";
 import type { AppSettings, CustomPlaylist, LibraryData, PlaybackState, Track } from "../types/music";
+import type { ImportedCollection, ImportSaveRequest } from "../types/import";
 
 type VanishApi = NonNullable<Window["vanish"]>;
 
@@ -157,6 +158,83 @@ function on(channel: string, listener: (payload: any) => void): () => void {
 }
 
 // ───────────── the API ─────────────
+
+// ───────────── import helpers ─────────────
+
+/** Rust errors come back as rejected invokes; the import screen expects { ok:false, error }. */
+async function result<T>(p: Promise<T>): Promise<{ ok: true; data: T } | { ok: false; error: string }> {
+  try {
+    return { ok: true, data: await p };
+  } catch (err) {
+    return { ok: false, error: err instanceof Error ? err.message : String(err) };
+  }
+}
+
+const MAX_IMPORT_FILE = 20 * 1024 * 1024;
+
+/** Files chosen in the webview's own picker, parsed by Rust. An empty list when cancelled. */
+function pickImportFiles(): Promise<ImportedCollection[]> {
+  return new Promise((resolve, reject) => {
+    const input = document.createElement("input");
+    input.type = "file";
+    input.multiple = true;
+    input.accept = ".json,.csv,.txt,.m3u,.m3u8,.tsv";
+    input.addEventListener("cancel", () => resolve([]));
+    input.addEventListener("change", async () => {
+      try {
+        const out: ImportedCollection[] = [];
+        for (const file of Array.from(input.files || [])) {
+          if (file.size > MAX_IMPORT_FILE) throw new Error(`${file.name}: файл больше 20 МБ`);
+          const cols = await invoke<ImportedCollection[]>("import_load_text", { text: await file.text(), name: file.name }).catch(() => []);
+          out.push(...cols);
+        }
+        if (input.files?.length && !out.length) throw new Error("В выбранных файлах не нашлось песен");
+        resolve(out);
+      } catch (err) {
+        reject(err);
+      }
+    });
+    input.click();
+  });
+}
+
+function uniquePlaylistName(lib: LibraryData, base: string): string {
+  const name = (base || "Импорт").trim().slice(0, 100);
+  const taken = new Set(lib.playlists.map((p) => p.name));
+  if (!taken.has(name)) return name;
+  for (let i = 2; i < 1000; i++) if (!taken.has(`${name} (${i})`)) return `${name} (${i})`;
+  return `${name} ${Date.now()}`;
+}
+
+/** Port of the "import-save" handler of electron/importIpc.ts. */
+async function saveImport(req: ImportSaveRequest) {
+  let added = 0;
+  const createdPlaylists: string[] = [];
+  const library = await changeLibrary((lib) => {
+    for (const item of req.items || []) {
+      const tracks = (item.tracks || []).filter((t) => t && typeof t.id === "string" && t.id);
+      if (!tracks.length) continue;
+      if (item.kind === "likes" && req.likesToFavorites) {
+        const have = new Set(lib.favorites.map((t) => t.id));
+        // Keep the source order at the top of Favorites
+        const fresh = tracks.filter((t) => !have.has(t.id));
+        lib.favorites.unshift(...fresh);
+        added += fresh.length;
+      } else {
+        const pl = newPlaylist(uniquePlaylistName(lib, item.name), "Импортировано в Vanish Sound");
+        for (const t of tracks) {
+          if (pl.tracks.some((x) => x.id === t.id)) continue;
+          if (!pl.cover && t.thumbnail) pl.cover = t.thumbnail;
+          pl.tracks.push(t);
+        }
+        lib.playlists.unshift(pl);
+        added += pl.tracks.length;
+        createdPlaylists.push(pl.id);
+      }
+    }
+  });
+  return { added, createdPlaylists, library };
+}
 
 /** Hotkeys, tray language and "close to tray" (src-tauri/src/desktop.rs; Windows only). */
 function applyDesktop(s: AppSettings): Promise<void> {
@@ -314,18 +392,21 @@ function createApi(): VanishApi {
       if (/^https?:\/\//i.test(url)) await openUrl(url);
     },
 
-    // Phase 2: import
-    importAccountStatus: async () => ({ ok: true, data: { spotify: false, yandex: false, soundcloud: false } }),
-    importSpotifyRedirectUri: async () => "",
-    importConnect: async () => ({ ok: false, error: "Импорт появится в следующей версии Tauri-сборки" }),
-    importDisconnect: async () => ({ ok: true, data: { spotify: false, yandex: false, soundcloud: false } }),
-    importLoadLink: async () => ({ ok: false, error: "Импорт появится в следующей версии Tauri-сборки" }),
-    importLoadAccount: async () => ({ ok: false, error: "Импорт появится в следующей версии Tauri-сборки" }),
-    importLoadText: async () => ({ ok: false, error: "Импорт появится в следующей версии Tauri-сборки" }),
-    importPickFiles: async () => ({ ok: false, error: "Импорт появится в следующей версии Tauri-сборки" }),
-    importMatch: async () => ({ ok: false, error: "Импорт появится в следующей версии Tauri-сборки" }),
-    importCancel: async () => true,
-    importSave: async () => ({ ok: false, error: "Импорт появится в следующей версии Tauri-сборки" }),
+    // Import (src-tauri/src/import); the library itself is saved here, where it lives
+    importAccountStatus: () => result(invoke("import_account_status")),
+    importSpotifyRedirectUri: () => invoke<string>("import_spotify_redirect_uri"),
+    importConnect: (service, clientId) => result(invoke("import_connect", { service, clientId: clientId ?? null })),
+    importDisconnect: (service) => result(invoke("import_disconnect", { service })),
+    importLoadLink: (url) => result(invoke("import_load_link", { url: String(url || "") })),
+    importLoadAccount: (service) => result(invoke("import_load_account", { service })),
+    importLoadText: (text, name) => result(invoke("import_load_text", { text: String(text || ""), name: name ?? null })),
+    importPickFiles: () => result(pickImportFiles()),
+    async importMatch(jobId, collections) {
+      const { language } = await readSettings();
+      return result(invoke("import_match", { jobId, collections, language }));
+    },
+    importCancel: (jobId) => invoke<boolean>("import_cancel", { jobId }),
+    importSave: (req) => result(saveImport(req)),
 
     // Dynamic Island window (src-tauri/src/island.rs)
     async toggleIsland() {

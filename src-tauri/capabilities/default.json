@@ -38,6 +38,15 @@
     "allow-island-set-hold",
     "allow-island-set-ignore",
     "allow-island-action",
-    "allow-desktop-apply"
+    "allow-desktop-apply",
+    "allow-import-account-status",
+    "allow-import-spotify-redirect-uri",
+    "allow-import-connect",
+    "allow-import-disconnect",
+    "allow-import-load-link",
+    "allow-import-load-account",
+    "allow-import-load-text",
+    "allow-import-match",
+    "allow-import-cancel"
   ]
 }

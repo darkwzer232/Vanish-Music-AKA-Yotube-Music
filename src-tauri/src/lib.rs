@@ -3,6 +3,7 @@
 
 #[cfg(desktop)]
 mod desktop;
+mod import;
 mod innertube;
 mod island;
 mod lyrics;
@@ -22,6 +23,7 @@ pub fn run() {
             app.manage(ytm::Player::default());
             app.manage(lyrics::Lyrics::default());
             app.manage(island::Island::default());
+            app.manage(import::Import::default());
             #[cfg(desktop)]
             {
                 app.handle().plugin(tauri_plugin_global_shortcut::Builder::new().build())?;
@@ -75,8 +77,18 @@ pub fn run() {
             island::island_set_hold,
             island::island_set_ignore,
             island::island_action,
+
             #[cfg(desktop)]
             desktop::desktop_apply,
+            import::import_account_status,
+            import::import_spotify_redirect_uri,
+            import::import_connect,
+            import::import_disconnect,
+            import::import_load_link,
+            import::import_load_account,
+            import::import_load_text,
+            import::import_match,
+            import::import_cancel,
         ])
         .run(tauri::generate_context!())
         .expect("error while running Vanish Sound");

@@ -30,6 +30,16 @@ const COMMANDS: &[&str] = &[
     "island_set_ignore",
     "island_action",
     "desktop_apply",
+    "import_account_status",
+    "import_spotify_redirect_uri",
+    "import_connect",
+    "import_disconnect",
+    "import_load_link",
+    "import_load_account",
+    "import_load_text",
+    "import_match",
+    "import_cancel",
+
 ];
 
 fn main() {

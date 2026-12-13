@@ -123,6 +123,11 @@ pub async fn yt_search(app: AppHandle, language: String, query: String) -> Resul
     Ok(parse::parse_search(&query, &api.post("search", json!({ "query": q })).await?))
 }
 
+/// Song results of a search, for import matching (what Electron's import passed as `search`).
+pub async fn search_tracks(app: &AppHandle, language: &str, query: &str) -> Result<Vec<Track>, String> {
+    Ok(yt_search(app.clone(), language.to_string(), query.to_string()).await?.tracks)
+}
+
 #[tauri::command]
 pub async fn yt_collection(app: AppHandle, language: String, browse_id: String, kind: String) -> Result<CollectionDetail, String> {
     let api = Api::new(&app, &language);
