@@ -17,7 +17,8 @@
     "dev": "concurrently -k \"pnpm dev:vite\" \"wait-on http://127.0.0.1:1420 && pnpm build:electron && electron . --dev\"",
     "start": "pnpm build && electron .",
     "dist:win": "pnpm build && electron-builder --win --x64",
-    "dist:dir": "pnpm build && electron-builder --win --x64 --dir"
+    "dist:dir": "pnpm build && electron-builder --win --x64 --dir",
+    "test": "vitest run"
   },
   "dependencies": {
     "lucide-react": "^0.511.0",
@@ -36,6 +37,7 @@
     "electron-builder": "^26.0.12",
     "typescript": "^5.8.3",
     "vite": "^6.3.5",
+    "vitest": "^3.2.7",
     "wait-on": "^8.0.3"
   },
   "build": {
@@ -51,6 +53,7 @@
       "build/icon.ico",
       "build/icon.png",
       "build/icon-32.png",
+      "build/thumb-*.png",
       "package.json"
     ],
     "win": {
