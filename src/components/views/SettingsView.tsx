@@ -530,7 +530,7 @@ export const SettingsView: React.FC = () => {
           <span className="setting-label">
             {updateInfo?.hasUpdate
               ? `${t.updateAvailable}: v${updateInfo.latestVersion}`
-              : `${t.upToDate} (v1.1.0)`}
+              : updateInfo ? `${t.upToDate} (v${updateInfo.currentVersion})` : t.upToDate}
           </span>
           <button className="btn-ghost" onClick={() => void checkUpdates()}>
             <RefreshCw size={14} /> {t.checkUpdatesBtn}

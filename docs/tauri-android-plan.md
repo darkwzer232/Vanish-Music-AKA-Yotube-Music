@@ -72,7 +72,8 @@ Flow:
    Dynamic Island (done: `src-tauri/src/island.rs`), hotkeys and tray (done: `src-tauri/src/desktop.rs`;
    media keys come through the player page's media session), import (done for files, text, Spotify and
    Yandex links and accounts: `src-tauri/src/import`; SoundCloud and Spotify without a Client ID still to
-   do), updates, Discord. Replace Electron in releases.
+   do), update check (done: `src-tauri/src/updates.rs`), Discord status (done:
+   `src-tauri/src/discord.rs`). Replace Electron in releases.
 3. **Sync**: Supabase project, sign-in screen, library sync, playback hand-off.
 4. **Android**: `tauri android init`, foreground PlayerService + MediaSession, mobile layout,
    APK in the release workflow.

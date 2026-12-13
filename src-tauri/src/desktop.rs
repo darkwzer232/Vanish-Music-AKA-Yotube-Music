@@ -33,6 +33,10 @@ pub struct DesktopOptions {
     minimize_to_tray: bool,
     #[serde(default)]
     language: String,
+    #[serde(default)]
+    discord_rpc: bool,
+    #[serde(default)]
+    discord_client_id: String,
 }
 
 fn yes() -> bool {
@@ -180,10 +184,11 @@ pub fn hide_on_close(app: &AppHandle) -> bool {
     s.minimize_to_tray && !s.quitting
 }
 
-/// Hotkeys, tray language and "close to tray" from settings; called at start and on save.
+/// Hotkeys, tray language, "close to tray" and Discord status from settings; called at start and on save.
 #[tauri::command]
 pub fn desktop_apply(app: AppHandle, desktop: State<'_, Desktop>, options: DesktopOptions) {
     register_hotkeys(&app, &options.hotkeys);
+    crate::discord::configure(&app, options.discord_rpc, &options.discord_client_id);
     let en = options.language == "en";
     let mut s = desktop.lock();
     s.minimize_to_tray = options.minimize_to_tray;

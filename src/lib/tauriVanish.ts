@@ -236,9 +236,18 @@ async function saveImport(req: ImportSaveRequest) {
   return { added, createdPlaylists, library };
 }
 
-/** Hotkeys, tray language and "close to tray" (src-tauri/src/desktop.rs; Windows only). */
+/** Hotkeys, tray, "close to tray" and Discord status (src-tauri/src/desktop.rs; Windows only). */
+const NO_DISCORD = { connected: false, username: null, error: null };
+type DiscordStatus = typeof NO_DISCORD | { connected: boolean; username: string | null; error: string | null };
+
 function applyDesktop(s: AppSettings): Promise<void> {
-  const options = { hotkeys: s.hotkeys, minimizeToTray: s.minimizeToTray, language: s.language };
+  const options = {
+    hotkeys: s.hotkeys,
+    minimizeToTray: s.minimizeToTray,
+    language: s.language,
+    discordRpc: Boolean(s.discordRpc),
+    discordClientId: s.discordClientId || "",
+  };
   return invoke<void>("desktop_apply", { options }).catch(() => {});
 }
 
@@ -371,8 +380,12 @@ function createApi(): VanishApi {
     clearHistory: () => changeLibrary((lib) => void (lib.history = [])),
 
     fetchLyrics: (payload) => invoke("lyrics_fetch", { payload }),
-    getDiscordStatus: async () => ({ connected: false, username: null, error: null }),
-    reconnectDiscord: async () => ({ connected: false, username: null, error: null }),
+    // Discord status (src-tauri/src/discord.rs, Windows only)
+    getDiscordStatus: () => invoke<DiscordStatus>("discord_status").catch(() => NO_DISCORD),
+    async reconnectDiscord() {
+      await applyDesktop(await readSettings());
+      return invoke<DiscordStatus>("discord_reconnect").catch(() => NO_DISCORD);
+    },
 
     // Google sign-in happens in the player window itself (its cookies are the player's)
     openGoogleLogin: () => playerCall("player_open_login"),
@@ -383,11 +396,7 @@ function createApi(): VanishApi {
     logoutGoogle: async () => { await initPlayer(); return invoke<PlaybackState>("player_logout"); },
     importGoogleCookies: async () => false,
 
-    checkUpdates: async () => {
-      const { getVersion } = await import("@tauri-apps/api/app");
-      const v = await getVersion();
-      return { currentVersion: v, latestVersion: v, hasUpdate: false, releaseUrl: "", releaseNotes: "", publishedAt: null };
-    },
+    checkUpdates: async () => invoke("check_updates", { repo: (await readSettings()).githubRepo || "" }),
     openExternal: async (url) => {
       if (/^https?:\/\//i.test(url)) await openUrl(url);
     },

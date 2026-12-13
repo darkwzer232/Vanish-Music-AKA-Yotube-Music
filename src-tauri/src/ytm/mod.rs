@@ -130,6 +130,15 @@ fn on_music_page(w: &WebviewWindow) -> Option<Url> {
 fn emit_state(app: &AppHandle, pb: &Playback) {
     let _ = app.emit_to("main", "playback-state", pb);
     let _ = app.emit_to(crate::island::LABEL, "playback-state", pb);
+    tell_discord(app, pb);
+}
+
+/// Discord status follows the player (it throttles itself, like Electron's did).
+fn tell_discord(app: &AppHandle, pb: &Playback) {
+    #[cfg(desktop)]
+    crate::discord::on_playback(app, pb.track.as_ref(), pb.is_playing, pb.current_time, pb.duration);
+    #[cfg(not(desktop))]
+    let _ = (app, pb);
 }
 
 fn emit_tick(app: &AppHandle, pb: &Playback) {
@@ -146,6 +155,7 @@ fn emit_tick(app: &AppHandle, pb: &Playback) {
     if crate::island::is_visible(app) {
         let _ = app.emit_to(crate::island::LABEL, "playback-tick", &tick);
     }
+    tell_discord(app, pb);
 }
 
 fn create_window(app: &AppHandle, warmup: Option<&str>) -> tauri::Result<()> {

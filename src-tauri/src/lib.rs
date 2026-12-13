@@ -3,11 +3,14 @@
 
 #[cfg(desktop)]
 mod desktop;
+#[cfg(desktop)]
+mod discord;
 mod import;
 mod innertube;
 mod island;
 mod lyrics;
 mod store;
+mod updates;
 mod ytm;
 
 use store::Store;
@@ -28,6 +31,7 @@ pub fn run() {
             {
                 app.handle().plugin(tauri_plugin_global_shortcut::Builder::new().build())?;
                 app.manage(desktop::Desktop::default());
+                app.manage(discord::Discord::start(app.handle()));
                 desktop::setup_tray(app.handle())?;
             }
             Ok(())
@@ -80,6 +84,11 @@ pub fn run() {
 
             #[cfg(desktop)]
             desktop::desktop_apply,
+            #[cfg(desktop)]
+            discord::discord_status,
+            #[cfg(desktop)]
+            discord::discord_reconnect,
+            updates::check_updates,
             import::import_account_status,
             import::import_spotify_redirect_uri,
             import::import_connect,
