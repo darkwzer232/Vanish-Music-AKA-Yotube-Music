@@ -140,7 +140,7 @@ export const NowPlayingView: React.FC = () => {
             <button
               className="icon-btn"
               onClick={() => setTab("lyrics")}
-              title="Fullscreen Lyrics"
+              title={t.tipFullscreenLyrics}
             >
               <Maximize2 size={15} />
             </button>

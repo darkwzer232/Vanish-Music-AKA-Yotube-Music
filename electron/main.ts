@@ -372,6 +372,12 @@ function wireIpc() {
   ipcMain.on("island-ignore-mouse", (_ev, ignore: boolean) => {
     island.setIgnoreMouse(Boolean(ignore));
   });
+  ipcMain.on("island-rect", (_ev, rect) => {
+    island.setPillRect(rect && typeof rect === "object" ? rect : null);
+  });
+  ipcMain.on("island-hold", (_ev, hold: boolean) => {
+    island.setHold(Boolean(hold));
+  });
 
   // Settings & Library
   ipcMain.handle("get-settings", () => settings);

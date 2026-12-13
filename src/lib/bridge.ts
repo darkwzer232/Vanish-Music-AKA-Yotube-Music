@@ -91,6 +91,8 @@ declare global {
       importSave: (req: ImportSaveRequest) => Promise<ImportResult<{ added: number; createdPlaylists: string[]; library: LibraryData }>>;
       toggleIsland: () => Promise<boolean>;
       setIslandIgnoreMouse: (ignore: boolean) => void;
+      setIslandRect: (rect: { x: number; y: number; width: number; height: number }) => void;
+      setIslandHold: (hold: boolean) => void;
       islandAction: (action: string) => Promise<void>;
       minimizeWindow: () => void;
       toggleMaximizeWindow: () => void;
@@ -690,6 +692,14 @@ export const api = {
 
   setIslandIgnoreMouse(ignore: boolean): void {
     window.vanish?.setIslandIgnoreMouse(ignore);
+  },
+
+  setIslandRect(rect: { x: number; y: number; width: number; height: number }): void {
+    window.vanish?.setIslandRect(rect);
+  },
+
+  setIslandHold(hold: boolean): void {
+    window.vanish?.setIslandHold(hold);
   },
 
   async islandAction(action: string): Promise<void> {

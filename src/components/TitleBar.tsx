@@ -81,7 +81,8 @@ export const TitleBar: React.FC = () => {
           onClick={goBack}
           disabled={tabHistory.length === 0}
           style={{ opacity: tabHistory.length ? 1 : 0.3 }}
-          title="Back"
+          title={t.tipBack}
+          aria-label={t.tipBack}
         >
           <ChevronLeft size={17} />
         </button>
@@ -208,21 +209,24 @@ export const TitleBar: React.FC = () => {
           <button
             className="win-btn"
             onClick={() => api.windowControls.minimize()}
-            title="Minimize"
+            title={t.tipMinimize}
+            aria-label={t.tipMinimize}
           >
             <Minus size={14} />
           </button>
           <button
             className="win-btn"
             onClick={() => api.windowControls.toggleMaximize()}
-            title="Maximize"
+            title={t.tipMaximize}
+            aria-label={t.tipMaximize}
           >
             <Square size={11} />
           </button>
           <button
             className="win-btn close"
             onClick={() => api.windowControls.close()}
-            title="Close"
+            title={t.tipClose}
+            aria-label={t.tipClose}
           >
             <X size={14} />
           </button>

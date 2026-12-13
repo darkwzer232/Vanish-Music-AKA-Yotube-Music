@@ -72,6 +72,9 @@ const api = {
   // Dynamic Island
   toggleIsland: () => ipcRenderer.invoke("toggle-island"),
   setIslandIgnoreMouse: (ignore: boolean) => ipcRenderer.send("island-ignore-mouse", ignore),
+  setIslandRect: (rect: { x: number; y: number; width: number; height: number }) =>
+    ipcRenderer.send("island-rect", rect),
+  setIslandHold: (hold: boolean) => ipcRenderer.send("island-hold", hold),
   islandAction: (action: string) => ipcRenderer.invoke("island-action", action),
 
   // Window Chrome
