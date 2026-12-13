@@ -4,9 +4,9 @@
  * The UI talks to one API (`window.vanish`), whatever runs it: the Electron preload, this file,
  * or the browser-preview mock in bridge.ts. This file maps it onto Tauri commands and events.
  *
- * Phase 1 (docs/tauri-android-plan.md): settings, library, window controls and links are real.
- * Playback, search and the rest answer with empty, safe values until their phase ports them,
- * so the UI runs without errors in the meantime.
+ * Real so far (docs/tauri-android-plan.md): settings, library, window controls, links, and the
+ * player (src-tauri/src/ytm). Search and the rest answer with empty, safe values until their
+ * phase ports them, so the UI runs without errors in the meantime.
  *
  * Do not import values from ./bridge here: bridge.ts decides "Electron-like or preview" when it
  * loads, and must load after window.vanish is set. Types only.
@@ -88,6 +88,47 @@ function newPlaylist(name: string, description: string): CustomPlaylist {
   return { id: `pl_${id}`, name, description, cover: null, tracks: [], isYtmSynced: false, browseId: null, createdAt: now() };
 }
 
+// ───────────── player (Rust engine + hidden YouTube Music window) ─────────────
+
+let settingsCache: AppSettings | null = null;
+
+async function readSettings(): Promise<AppSettings> {
+  if (!settingsCache) {
+    const { DEFAULT_SETTINGS } = await import("./bridge");
+    const stored = await invoke<Partial<AppSettings> | null>("store_get", { name: "settings" });
+    settingsCache = { ...structuredClone(DEFAULT_SETTINGS), ...(stored || {}) };
+  }
+  return settingsCache;
+}
+
+let playerReady: Promise<PlaybackState> | null = null;
+
+/** First use starts the player with the last session's track, paused. */
+function initPlayer(): Promise<PlaybackState> {
+  if (!playerReady) {
+    playerReady = (async () => {
+      const [lib, s] = await Promise.all([loadLibrary(), readSettings()]);
+      const last = lib.lastSession;
+      return invoke<PlaybackState>("player_init", {
+        track: last.track ?? null,
+        positionSec: last.positionSec || 0,
+        volume: last.volume || 75,
+        rate: s.playbackRate || 1,
+        normalize: Boolean(s.normalizeVolume),
+        equalizer: s.equalizer,
+        language: s.language,
+      });
+    })();
+    playerReady.catch(() => (playerReady = null));
+  }
+  return playerReady;
+}
+
+async function playerCall(cmd: string, args?: Record<string, unknown>): Promise<void> {
+  await initPlayer();
+  await invoke(cmd, args);
+}
+
 // ───────────── events ─────────────
 
 function on(channel: string, listener: (payload: any) => void): () => void {
@@ -114,17 +155,22 @@ const notYet = async () => {};
 export function createTauriVanish(): VanishApi {
   const win = getCurrentWindow();
   return {
-    async getSettings() {
-      const { DEFAULT_SETTINGS } = await import("./bridge");
-      const stored = await invoke<Partial<AppSettings> | null>("store_get", { name: "settings" });
-      return { ...structuredClone(DEFAULT_SETTINGS), ...(stored || {}) };
-    },
+    getSettings: async () => structuredClone(await readSettings()),
     async saveSettings(settings) {
       await invoke("store_set", { name: "settings", value: settings });
+      settingsCache = structuredClone(settings);
+      await invoke("player_set_options", { normalize: Boolean(settings.normalizeVolume), language: settings.language });
       return settings;
     },
     getLibrary: async () => structuredClone(await loadLibrary()),
-    getPlaybackState: async () => structuredClone(IDLE_PLAYBACK),
+    getPlaybackState: async () => {
+      try {
+        await initPlayer();
+        return await invoke<PlaybackState>("player_state");
+      } catch {
+        return structuredClone(IDLE_PLAYBACK);
+      }
+    },
 
     // Phase 2: YouTube Music from Rust
     fetchHomeFeed: async () => [],
@@ -133,26 +179,62 @@ export function createTauriVanish(): VanishApi {
     fetchRadioMix: async () => [],
     syncYtmPlaylists: async () => (await loadLibrary()).playlists,
 
-    // Phase 1b: player WebView engine
-    playTrack: notYet,
-    togglePlay: notYet,
-    seekTo: notYet,
-    setVolume: notYet,
-    setMuted: notYet,
-    setPlaybackRate: notYet,
-    setEqualizer: async (eq) => eq,
-    syncUiMetadata: notYet,
+    async playTrack(track, startSec = 0, autoplay = true) {
+      const lib = await changeLibrary((l) => {
+        l.history = l.history.filter((e) => e.track.id !== track.id);
+        l.history.unshift({ track, playedAt: now() });
+        if (l.history.length > MAX_HISTORY) l.history.length = MAX_HISTORY;
+        l.lastSession = { ...l.lastSession, track, positionSec: startSec };
+      });
+      const isFavorite = lib.favorites.some((f) => f.id === track.id);
+      await playerCall("player_play_track", { track, startSec, autoplay, isFavorite });
+    },
+    togglePlay: (wantPlaying) => playerCall("player_toggle", { wantPlaying: wantPlaying ?? null }),
+    seekTo: (seconds) => playerCall("player_seek", { seconds }),
+    async setVolume(volume) {
+      await playerCall("player_set_volume", { volume });
+      void changeLibrary((l) => void (l.lastSession = { ...l.lastSession, volume: Math.round(volume) }));
+    },
+    setMuted: (muted) => playerCall("player_set_muted", { muted }),
+    async setPlaybackRate(rate) {
+      await playerCall("player_set_rate", { rate });
+      const s = await readSettings();
+      await invoke("store_set", { name: "settings", value: { ...s, playbackRate: rate } });
+      settingsCache = { ...s, playbackRate: rate };
+    },
+    async setEqualizer(eq) {
+      await playerCall("player_set_eq", { equalizer: eq });
+      const s = await readSettings();
+      settingsCache = { ...s, equalizer: eq };
+      await invoke("store_set", { name: "settings", value: settingsCache });
+      return eq;
+    },
+    syncUiMetadata: (meta) => playerCall("player_sync_meta", { meta }),
 
-    saveSession: (queue: Track[], queueIndex: number) =>
-      changeLibrary((lib) => {
-        lib.lastSession = { ...lib.lastSession, queue, queueIndex, track: queue[queueIndex] ?? lib.lastSession.track };
-      }).then(() => undefined),
-    toggleFavorite: (track) =>
-      changeLibrary((lib) => {
-        const i = lib.favorites.findIndex((t) => t.id === track.id);
-        if (i >= 0) lib.favorites.splice(i, 1);
-        else lib.favorites.unshift(track);
-      }),
+    async saveSession(queue: Track[], queueIndex: number) {
+      const pb = await invoke<PlaybackState>("player_state").catch(() => null);
+      await changeLibrary((lib) => {
+        lib.lastSession = {
+          track: pb?.track ?? queue[queueIndex] ?? lib.lastSession.track,
+          positionSec: pb?.currentTime ?? lib.lastSession.positionSec,
+          volume: pb?.volume ?? lib.lastSession.volume,
+          queue,
+          queueIndex,
+        };
+      });
+    },
+    async toggleFavorite(track) {
+      const lib = await changeLibrary((l) => {
+        const i = l.favorites.findIndex((t) => t.id === track.id);
+        if (i >= 0) l.favorites.splice(i, 1);
+        else l.favorites.unshift(track);
+      });
+      const pb = await invoke<PlaybackState>("player_state").catch(() => null);
+      if (pb?.track?.id === track.id) {
+        void invoke("player_sync_meta", { meta: { isFavorite: lib.favorites.some((f) => f.id === track.id) } });
+      }
+      return lib;
+    },
     createPlaylist: (name, description) => changeLibrary((lib) => void lib.playlists.unshift(newPlaylist(name, description))),
     addToPlaylist: (playlistId, track) =>
       changeLibrary((lib) => {
@@ -176,13 +258,13 @@ export function createTauriVanish(): VanishApi {
     getDiscordStatus: async () => ({ connected: false, username: null, error: null }),
     reconnectDiscord: async () => ({ connected: false, username: null, error: null }),
 
-    // Phase 1b: Google sign-in for the player WebView
-    openGoogleLogin: notYet,
+    // Google sign-in happens in the player window itself (its cookies are the player's)
+    openGoogleLogin: () => playerCall("player_open_login"),
     getDetectedBrowsers: async () => [],
     getExternalAuthProgress: async () => ({ active: false, browserName: null, status: "idle", message: null }),
     startExternalGoogleLogin: async () => ({ active: false, browserName: null, status: "idle", message: null }),
     cancelExternalGoogleLogin: async () => ({ active: false, browserName: null, status: "idle", message: null }),
-    logoutGoogle: async () => structuredClone(IDLE_PLAYBACK),
+    logoutGoogle: async () => { await initPlayer(); return invoke<PlaybackState>("player_logout"); },
     importGoogleCookies: async () => false,
 
     checkUpdates: async () => {

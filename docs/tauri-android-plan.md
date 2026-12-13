@@ -62,6 +62,11 @@ Flow:
 
 1. **Foundation (Windows)**: Tauri app runs the existing UI; bridge abstraction; Rust commands for
    settings/library; hidden YouTube Music WebView engine with play/pause/seek/volume/telemetry.
+   Done: `src-tauri/src/ytm` (agent.js runs in the page, control.rs is the tested state machine,
+   mod.rs owns the window and the commands). The page has no command access: Rust reads it with
+   `eval_with_callback`, and app commands need a permission granted to the main window only.
+   Google sign-in opens in the player window itself; untested with a real account yet.
+   Debug builds: `VANISH_YTM_CDP_PORT=9333` exposes the player page over DevTools protocol.
 2. **Feature parity (Windows)**: search/home/collections via innertube from Rust, lyrics, EQ,
    Dynamic Island, media keys, tray, import, updates. Replace Electron in releases.
 3. **Sync**: Supabase project, sign-in screen, library sync, playback hand-off.

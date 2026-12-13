@@ -1,3 +1,26 @@
+// App commands need a permission (capabilities/default.json grants them to the main window),
+// so no other window, such as the YouTube Music player page, can call them.
+const COMMANDS: &[&str] = &[
+    "store_get",
+    "store_set",
+    "player_init",
+    "player_state",
+    "player_play_track",
+    "player_toggle",
+    "player_seek",
+    "player_set_volume",
+    "player_set_muted",
+    "player_set_rate",
+    "player_set_eq",
+    "player_set_options",
+    "player_sync_meta",
+    "player_open_login",
+    "player_logout",
+];
+
 fn main() {
-  tauri_build::build()
+    tauri_build::try_build(
+        tauri_build::Attributes::new().app_manifest(tauri_build::AppManifest::new().commands(COMMANDS)),
+    )
+    .expect("failed to run tauri-build");
 }

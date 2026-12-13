@@ -9,6 +9,21 @@
     "core:window:allow-toggle-maximize",
     "core:window:allow-close",
     "core:window:allow-start-dragging",
-    "opener:allow-open-url"
+    "opener:allow-open-url",
+    "allow-store-get",
+    "allow-store-set",
+    "allow-player-init",
+    "allow-player-state",
+    "allow-player-play-track",
+    "allow-player-toggle",
+    "allow-player-seek",
+    "allow-player-set-volume",
+    "allow-player-set-muted",
+    "allow-player-set-rate",
+    "allow-player-set-eq",
+    "allow-player-set-options",
+    "allow-player-sync-meta",
+    "allow-player-open-login",
+    "allow-player-logout"
   ]
 }

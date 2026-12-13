@@ -2,9 +2,10 @@
 //! See docs/tauri-android-plan.md for the architecture and phases.
 
 mod store;
+mod ytm;
 
 use store::Store;
-use tauri::Manager;
+use tauri::{Manager, WindowEvent};
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
@@ -13,9 +14,32 @@ pub fn run() {
         .setup(|app| {
             let dir = app.path().app_data_dir()?;
             app.manage(Store::new(dir)?);
+            app.manage(ytm::Player::default());
             Ok(())
         })
-        .invoke_handler(tauri::generate_handler![store::store_get, store::store_set])
+        // The hidden player window keeps running: quit with the main window.
+        .on_window_event(|window, event| {
+            if window.label() == "main" && matches!(event, WindowEvent::Destroyed) {
+                window.app_handle().exit(0);
+            }
+        })
+        .invoke_handler(tauri::generate_handler![
+            store::store_get,
+            store::store_set,
+            ytm::player_init,
+            ytm::player_state,
+            ytm::player_play_track,
+            ytm::player_toggle,
+            ytm::player_seek,
+            ytm::player_set_volume,
+            ytm::player_set_muted,
+            ytm::player_set_rate,
+            ytm::player_set_eq,
+            ytm::player_set_options,
+            ytm::player_sync_meta,
+            ytm::player_open_login,
+            ytm::player_logout,
+        ])
         .run(tauri::generate_context!())
         .expect("error while running Vanish Sound");
 }
