@@ -87,6 +87,26 @@ export function pathfinderPlaylists(json: Json): { uri: string; name: string }[]
   return out;
 }
 
+const LIKED_URI = /^spotify:(user:[^:]+:)?collection(:tracks)?$/;
+
+/**
+ * Number of liked songs, from the "Liked Songs" entry of the library listing.
+ * null when the listing does not say (then we have to look for the liked-songs query itself).
+ */
+export function pathfinderLikedCount(json: Json): number | null {
+  let count: number | null = null;
+  walk(json, (o) => {
+    if (count != null || typeof o.uri !== "string" || !LIKED_URI.test(o.uri)) return;
+    walk(o, (inner) => {
+      for (const [k, v] of Object.entries(inner)) {
+        if (count == null && /count$/i.test(k) && typeof v === "number") count = v;
+      }
+    });
+    return false;
+  });
+  return count;
+}
+
 export interface PathfinderBody {
   operationName: string;
   variables: Record<string, Json>;

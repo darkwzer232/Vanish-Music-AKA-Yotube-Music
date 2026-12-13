@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
   parsePathfinderBody,
+  pathfinderLikedCount,
   pathfinderPlaylists,
   pathfinderTotal,
   pathfinderTracks,
@@ -83,6 +84,16 @@ describe("Spotify pathfinder readers", () => {
       },
     };
     expect(pathfinderPlaylists(lib)).toEqual([{ uri: "spotify:playlist:a", name: "Mix" }]);
+  });
+
+  it("reads the liked-songs count from the library listing", () => {
+    const lib = (count: unknown) => ({
+      data: { me: { libraryV3: { items: [{ item: { data: { __typename: "PseudoPlaylist", uri: "spotify:collection:tracks", name: "Liked Songs", count } } }] } } },
+    });
+    expect(pathfinderLikedCount(lib(0))).toBe(0);
+    expect(pathfinderLikedCount(lib(42))).toBe(42);
+    expect(pathfinderLikedCount(lib("x"))).toBeNull();
+    expect(pathfinderLikedCount({ data: {} })).toBeNull();
   });
 
   it("parses request bodies and rejects other JSON", () => {

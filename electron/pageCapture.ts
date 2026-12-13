@@ -86,6 +86,11 @@ export class PageCapture {
     void this.win.loadURL(url).catch(() => {});
   }
 
+  evaluate<T>(code: string): Promise<T> {
+    if (this.win.isDestroyed()) return Promise.reject(new Error("closed"));
+    return this.win.webContents.executeJavaScript(code) as Promise<T>;
+  }
+
   currentUrl(): string {
     return this.win.isDestroyed() ? "" : this.win.webContents.getURL();
   }

@@ -17,6 +17,7 @@ import { loginInSystemBrowser, NoSystemBrowserError } from "./systemBrowserLogin
 import { PageCapture, replayHeaders, type CapturedRequest } from "./pageCapture";
 import {
   parsePathfinderBody,
+  pathfinderLikedCount,
   pathfinderPlaylists,
   pathfinderTotal,
   pathfinderTracks,
@@ -374,18 +375,74 @@ export async function connectSpotifyBrowser(): Promise<void> {
 // everything through "pathfinder" GraphQL queries. We watch the player make them once, then
 // replay the same query with other offsets / playlist URIs.
 
-const PATHFINDER = /^https:\/\/api-partner\.spotify\.com\/pathfinder\//;
+const PATHFINDER = /^https:\/\/[a-z0-9.-]*spotify\.com\/pathfinder\//;
+// Everything the web player loads from Spotify, minus telemetry (for the debug log)
+const SPOTIFY_XHR = /^https:\/\/[a-z0-9.-]*spotify\.com\/(?!.*(gabo-receiver|\/events|\.js|\.css|\.woff))/;
 const PATHFINDER_HEADERS = ["authorization", "client-token", "app-platform", "spotify-app-version", "content-type", "accept", "accept-language"];
 
 interface PathfinderTemplate {
   url: string;
+  method: "GET" | "POST";
   headers: Record<string, string>;
   body: PathfinderBody;
 }
 
+/** The query of a pathfinder request: POST JSON body (v2) or GET query string (v1). */
+function queryOf(r: CapturedRequest): PathfinderBody | null {
+  if (!PATHFINDER.test(r.url)) return null;
+  const fromBody = parsePathfinderBody(r.postData);
+  if (fromBody) return fromBody;
+  try {
+    const p = new URL(r.url).searchParams;
+    const op = p.get("operationName");
+    if (!op) return null;
+    return { operationName: op, variables: JSON.parse(p.get("variables") || "{}"), extensions: JSON.parse(p.get("extensions") || "null") };
+  } catch {
+    return null;
+  }
+}
+
 function asTemplate(r: CapturedRequest): PathfinderTemplate | null {
-  const body = parsePathfinderBody(r.postData);
-  return body ? { url: r.url, headers: replayHeaders(r.headers, PATHFINDER_HEADERS), body } : null;
+  const body = queryOf(r);
+  if (!body) return null;
+  return { url: r.url, method: r.method === "GET" ? "GET" : "POST", headers: replayHeaders(r.headers, PATHFINDER_HEADERS), body };
+}
+
+function pathfinderRun(tpl: PathfinderTemplate, body: PathfinderBody): Promise<any> {
+  if (tpl.method === "POST") return getJson(tpl.url, tpl.headers, { method: "POST", body: JSON.stringify(body) });
+  const url = new URL(tpl.url);
+  url.searchParams.set("operationName", body.operationName);
+  url.searchParams.set("variables", JSON.stringify(body.variables));
+  if (body.extensions) url.searchParams.set("extensions", JSON.stringify(body.extensions));
+  return getJson(url.toString(), tpl.headers);
+}
+
+/** What the web player did, without tokens or cookies, for diagnosing a failed import. */
+function writeSpotifyDebug(cap: PageCapture, note: string) {
+  try {
+    const lines = [`${new Date().toISOString()} ${note}`, `page: ${cap.currentUrl()}`];
+    for (const r of cap.requests) {
+      const q = queryOf(r);
+      const json = responseJson(r);
+      const u = new URL(r.url);
+      lines.push(
+        [
+          r.method,
+          r.status ?? "-",
+          u.host + u.pathname,
+          q ? `op=${q.operationName} vars=[${Object.keys(q.variables).join(",")}]${q.variables.uri ? ` uri=${q.variables.uri}` : ""}` : "",
+          r.response != null ? `bytes=${r.response.length}` : "no-body",
+          json ? `tracks=${pathfinderTracks(json).length} playlists=${pathfinderPlaylists(json).length} liked=${pathfinderLikedCount(json)}` : "",
+          json?.errors ? `errors=${JSON.stringify(json.errors).slice(0, 200)}` : "",
+        ]
+          .filter(Boolean)
+          .join(" ")
+      );
+    }
+    fs.writeFileSync(path.join(app.getPath("userData"), "import-debug.log"), lines.join("\n"));
+  } catch {
+    // diagnostics only
+  }
 }
 
 function responseJson(r: CapturedRequest): any {
@@ -401,7 +458,7 @@ async function pathfinderAllTracks(tpl: PathfinderTemplate, vars: Record<string,
   const out: ImportedTrack[] = [];
   for (let offset = 0; offset < 10_000; offset += pageSize) {
     const body = { ...tpl.body, variables: { ...tpl.body.variables, ...vars, offset, limit: pageSize } };
-    const json = await getJson(tpl.url, tpl.headers, { method: "POST", body: JSON.stringify(body) });
+    const json = await pathfinderRun(tpl, body);
     const tracks = pathfinderTracks(json);
     out.push(...tracks);
     const total = pathfinderTotal(json);
@@ -415,39 +472,48 @@ async function loadSpotifyViaWebPlayer(onStage: (text: string) => void): Promise
   if (!(await ses.cookies.get({ name: "sp_dc" })).length) throw new ImportError("Сначала войдите в Spotify");
 
   onStage("Spotify: открываю веб-плеер…");
-  const cap = await PageCapture.open(SPOTIFY_PARTITION, (u) => PATHFINDER.test(u));
+  const cap = await PageCapture.open(SPOTIFY_PARTITION, (u) => SPOTIFY_XHR.test(u));
   try {
     cap.goto("https://open.spotify.com/collection/tracks");
-    const isQuery = (r: CapturedRequest) => r.response != null && parsePathfinderBody(r.postData) != null;
+    const isQuery = (r: CapturedRequest) => r.response != null && queryOf(r) != null;
+    const isPlaylistQuery = (r: CapturedRequest) => String(queryOf(r)?.variables.uri || "").startsWith("spotify:playlist:");
 
-    // Liked songs: the paged query (offset/limit) whose answer is a list of tracks, not a playlist
-    const likedReq = await cap.waitFor(
-      (reqs) =>
-        reqs.find((r) => {
-          if (!isQuery(r)) return false;
-          const v = parsePathfinderBody(r.postData)!.variables;
-          return "offset" in v && !String(v.uri || "").startsWith("spotify:playlist:") && pathfinderTracks(responseJson(r)).length > 0;
-        }),
-      30_000
-    );
-    if (!likedReq) {
-      if (cap.currentUrl().includes("accounts.spotify.com") || cap.currentUrl().includes("/login")) {
-        throw new ImportError("Spotify просит войти заново — нажмите «Выйти» и войдите ещё раз");
-      }
-      throw new ImportError("Не удалось открыть «Любимые треки» в веб-плеере Spotify");
+    // The library listing (sidebar) comes first; it also says how many liked songs there are
+    const libraryReq = await cap.waitFor((reqs) => reqs.find((r) => isQuery(r) && queryOf(r)!.operationName.startsWith("library")), 30_000);
+    if (!libraryReq) {
+      writeSpotifyDebug(cap, "library query not found");
+      const url = cap.currentUrl();
+      const loggedOut =
+        url.includes("accounts.spotify.com") ||
+        url.includes("/login") ||
+        (await cap.evaluate<boolean>(`!!document.querySelector('[data-testid="login-button"]')`).catch(() => false));
+      if (loggedOut) throw new ImportError("Spotify просит войти заново — нажмите «Выйти» и войдите ещё раз");
+      throw new ImportError("Веб-плеер Spotify не загрузил библиотеку (подробности в import-debug.log)");
     }
-    // The library sidebar loads in parallel: the query that lists playlists
-    const libraryReq = await cap.waitFor(
-      (reqs) => reqs.find((r) => isQuery(r) && pathfinderPlaylists(responseJson(r)).length > 0),
-      12_000
-    );
+    const likedCount = pathfinderLikedCount(responseJson(libraryReq));
 
-    onStage("Spotify: любимые треки…");
-    const likedTpl = asTemplate(likedReq)!;
-    const liked = await pathfinderAllTracks(likedTpl, {}, 50);
-    const out: ImportedCollection[] = [
-      { id: "spotify:likes", service: "spotify", kind: "likes", name: "Spotify — Любимые треки", tracks: liked },
-    ];
+    // Liked songs: a query that answers with tracks and is not about one playlist.
+    // The player skips it when there are no liked songs.
+    const likedReq =
+      likedCount === 0
+        ? null
+        : await cap.waitFor(
+            (reqs) => reqs.find((r) => isQuery(r) && !isPlaylistQuery(r) && pathfinderTracks(responseJson(r)).length > 0),
+            20_000
+          );
+
+    const out: ImportedCollection[] = [];
+    if (likedReq) {
+      onStage("Spotify: любимые треки…");
+      const likedTpl = asTemplate(likedReq)!;
+      const liked =
+        "offset" in likedTpl.body.variables
+          ? await pathfinderAllTracks(likedTpl, {}, 50)
+          : pathfinderTracks(responseJson(likedReq));
+      if (liked.length) out.push({ id: "spotify:likes", service: "spotify", kind: "likes", name: "Spotify — Любимые треки", tracks: liked });
+    } else if (likedCount !== 0) {
+      writeSpotifyDebug(cap, `liked songs query not found (liked count: ${likedCount ?? "unknown"})`);
+    }
 
     // All playlists in the library (the sidebar query, paged)
     let playlists: { uri: string; name: string }[] = [];
@@ -457,7 +523,7 @@ async function loadSpotifyViaWebPlayer(onStage: (text: string) => void): Promise
       const hasPaging = "offset" in tpl.body.variables;
       for (let offset = 0; offset < 2000; offset += 50) {
         const body = hasPaging ? { ...tpl.body, variables: { ...tpl.body.variables, offset, limit: 50 } } : tpl.body;
-        const json = await getJson(tpl.url, tpl.headers, { method: "POST", body: JSON.stringify(body) });
+        const json = await pathfinderRun(tpl, body);
         const page = pathfinderPlaylists(json).filter((p) => !seen.has(p.uri));
         page.forEach((p) => seen.add(p.uri));
         playlists.push(...page);
@@ -466,21 +532,22 @@ async function loadSpotifyViaWebPlayer(onStage: (text: string) => void): Promise
       }
     }
     playlists = playlists.slice(0, 300);
-    if (!playlists.length) return out;
+    if (!playlists.length) {
+      if (!out.length) throw new ImportError("В вашей библиотеке Spotify нет любимых треков и плейлистов");
+      return out;
+    }
 
-    // Learn the playlist query from opening one playlist, then reuse it for all of them
-    cap.goto(`https://open.spotify.com/playlist/${playlists[0].uri.split(":").pop()}`);
-    const playlistReq = await cap.waitFor(
-      (reqs) =>
-        reqs.find(
-          (r) =>
-            isQuery(r) &&
-            parsePathfinderBody(r.postData)!.variables.uri === playlists[0].uri &&
-            "offset" in parsePathfinderBody(r.postData)!.variables &&
-            pathfinderTracks(responseJson(r)).length > 0
-        ),
-      25_000
-    );
+    // The playlist-content query: often already seen while the page loaded; otherwise open one
+    const pagedPlaylistQuery = (r: CapturedRequest) =>
+      isQuery(r) && isPlaylistQuery(r) && "offset" in queryOf(r)!.variables && pathfinderTracks(responseJson(r)).length > 0;
+    let playlistReq =
+      cap.requests.find((r) => pagedPlaylistQuery(r) && /contents/i.test(queryOf(r)!.operationName)) ||
+      cap.requests.find(pagedPlaylistQuery) ||
+      null;
+    if (!playlistReq) {
+      cap.goto(`https://open.spotify.com/playlist/${playlists[0].uri.split(":").pop()}`);
+      playlistReq = await cap.waitFor((reqs) => reqs.find(pagedPlaylistQuery), 25_000);
+    }
     if (!playlistReq) {
       // Fall back to the public embed (first 100 tracks) for each playlist
       for (const pl of playlists) {
