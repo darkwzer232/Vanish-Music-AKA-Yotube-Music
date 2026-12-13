@@ -1,16 +1,18 @@
-name: Build & Release Windows App
+name: Build & Release (Tauri: Windows + Android)
 
+# The Electron version on main keeps its own release.yml. A tag pushed on this branch runs this
+# file (GitHub reads the workflow from the tagged commit).
 on:
   push:
     tags:
-      - "v*"
+      - "v2.*"
   workflow_dispatch:
 
 permissions:
   contents: write
 
 jobs:
-  build-windows:
+  windows:
     runs-on: windows-latest
     steps:
       # actions/checkout cannot fetch from SHA-256 repositories (this one is), so clone with plain git
@@ -27,25 +29,80 @@ jobs:
           node-version: 22
           cache: pnpm
 
+      - uses: dtolnay/rust-toolchain@stable
+
       - name: Install dependencies
         run: pnpm install --frozen-lockfile
 
-      - name: Build Windows installer and portable exe
-        run: pnpm dist:win
+      - name: Build Windows installer
+        run: pnpm tauri build
 
-      - name: Upload Windows build artifacts
-        uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v4
         with:
-          name: vanish-sound-windows-x64
-          path: |
-            release/*.exe
+          name: windows
+          path: src-tauri/target/release/bundle/nsis/*.exe
+
+  android:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        shell: bash
+        run: git clone --depth 1 --branch "${{ github.ref_name }}" "https://github.com/${{ github.repository }}.git" .
+
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 12
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: pnpm
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 17
+
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-linux-android,armv7-linux-androideabi,i686-linux-android,x86_64-linux-android
+
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+
+      # Debug-signed build: the same configuration that was tested on a phone. A release-signed
+      # build needs a keystore kept as a repository secret.
+      - name: Build APK
+        run: |
+          export NDK_HOME="$ANDROID_NDK_LATEST_HOME"
+          pnpm tauri android build --debug --apk
+          version=$(node -p "require('./package.json').version")
+          cp src-tauri/gen/android/app/build/outputs/apk/universal/debug/app-universal-debug.apk "Vanish-Sound-${version}-android.apk"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: android
+          path: Vanish-Sound-*-android.apk
+
+  release:
+    needs: [windows, android]
+    if: startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        shell: bash
+        run: git clone --depth 1 --branch "${{ github.ref_name }}" "https://github.com/${{ github.repository }}.git" .
+
+      - uses: actions/download-artifact@v4
+        with:
+          path: dist-release
+          merge-multiple: true
 
       - name: Publish GitHub Release
-        if: startsWith(github.ref, 'refs/tags/v')
         uses: softprops/action-gh-release@v2
         with:
           body_path: RELEASE_NOTES.md
-          generate_release_notes: true
-          name: "Vanish Sound ${{ github.ref_name }}"
-          files: |
-            release/*.exe
+          name: "Vanish Sound ${{ github.ref_name }} (Windows + Android)"
+          # Keep the Electron release as "Latest": its auto-updater reads /releases/latest.
+          make_latest: "false"
+          files: dist-release/*
