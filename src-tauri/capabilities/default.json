@@ -24,6 +24,12 @@
     "allow-player-set-options",
     "allow-player-sync-meta",
     "allow-player-open-login",
-    "allow-player-logout"
+    "allow-player-logout",
+    "allow-yt-home",
+    "allow-yt-search",
+    "allow-yt-collection",
+    "allow-yt-radio",
+    "allow-yt-synced-playlists",
+    "allow-yt-account"
   ]
 }

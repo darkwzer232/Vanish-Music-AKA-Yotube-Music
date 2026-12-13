@@ -5,7 +5,7 @@
  * or the browser-preview mock in bridge.ts. This file maps it onto Tauri commands and events.
  *
  * Real so far (docs/tauri-android-plan.md): settings, library, window controls, links, and the
- * player (src-tauri/src/ytm). Search and the rest answer with empty, safe values until their
+ * player (src-tauri/src/ytm), YouTube Music catalogue (src-tauri/src/innertube). The rest answers with empty, safe values until their
  * phase ports them, so the UI runs without errors in the meantime.
  *
  * Do not import values from ./bridge here: bridge.ts decides "Electron-like or preview" when it
@@ -172,12 +172,27 @@ export function createTauriVanish(): VanishApi {
       }
     },
 
-    // Phase 2: YouTube Music from Rust
-    fetchHomeFeed: async () => [],
-    searchMusic: async (query) => ({ query, tracks: [], artists: [], albums: [], playlists: [] }),
-    fetchCollection: async (browseId, kind) => ({ id: browseId, kind, title: "", subtitle: "", thumbnail: "", tracks: [], related: [] }),
-    fetchRadioMix: async () => [],
-    syncYtmPlaylists: async () => (await loadLibrary()).playlists,
+    // YouTube Music catalogue (src-tauri/src/innertube)
+    fetchHomeFeed: async (params) => invoke("yt_home", { language: (await readSettings()).language, params: params ?? null }),
+    async searchMusic(query) {
+      const q = query.trim();
+      if (q) {
+        void changeLibrary((l) => {
+          l.searchHistory = [q, ...l.searchHistory.filter((x) => x.toLowerCase() !== q.toLowerCase())].slice(0, MAX_SEARCH_HISTORY);
+        });
+      }
+      return invoke("yt_search", { language: (await readSettings()).language, query });
+    },
+    fetchCollection: async (browseId, kind) =>
+      invoke("yt_collection", { language: (await readSettings()).language, browseId, kind }),
+    fetchRadioMix: async (videoId) => invoke("yt_radio", { language: (await readSettings()).language, videoId }),
+    async syncYtmPlaylists() {
+      const synced = await invoke<CustomPlaylist[]>("yt_synced_playlists", { language: (await readSettings()).language });
+      const lib = await changeLibrary((l) => {
+        l.playlists = [...l.playlists.filter((p) => !p.isYtmSynced), ...synced];
+      });
+      return lib.playlists;
+    },
 
     async playTrack(track, startSec = 0, autoplay = true) {
       const lib = await changeLibrary((l) => {

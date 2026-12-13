@@ -298,6 +298,36 @@ fn on_snapshot(app: &AppHandle, raw: &str) {
 
 // ───────────── sign-in ─────────────
 
+/// music.youtube.com cookies of the player profile, for signed-in catalogue requests.
+/// Call off the main thread (cookie reads block it on Windows).
+pub fn music_cookies(app: &AppHandle) -> Vec<(String, String)> {
+    let Some(w) = window(app) else { return Vec::new() };
+    w.cookies_for_url(Url::parse(HOME).expect("static url"))
+        .map(|list| list.iter().map(|c| (c.name().to_owned(), c.value().to_owned())).collect())
+        .unwrap_or_default()
+}
+
+/// Account name and avatar, once read from YouTube Music: show them in the UI.
+pub fn set_account(app: &AppHandle, name: Option<String>, avatar: Option<String>) {
+    let player = app.state::<Player>();
+    let mut s = player.lock();
+    if s.pb.account_name == name && s.pb.account_avatar == avatar {
+        return;
+    }
+    s.pb.account_name = name.clone();
+    s.pb.account_avatar = avatar.clone();
+    let _ = app.emit_to("main", "auth-changed", json!({ "loggedIn": s.pb.logged_in, "accountName": name, "accountAvatar": avatar }));
+    emit_state(app, &s.pb);
+}
+
+fn refresh_account(app: &AppHandle) {
+    let app = app.clone();
+    let language = if app.state::<Player>().lock().english { "en" } else { "ru" }.to_owned();
+    tauri::async_runtime::spawn(async move {
+        let _ = crate::innertube::yt_account(app, language).await;
+    });
+}
+
 fn has_auth_cookies(app: &AppHandle) -> bool {
     let Some(w) = window(app) else { return false };
     let url = Url::parse(HOME).expect("static url");
@@ -324,6 +354,10 @@ fn finish_login(app: &AppHandle) {
     if changed || was_logging_in {
         let _ = app.emit_to("main", "auth-changed", json!({ "loggedIn": logged_in, "accountName": null }));
         emit_state(app, &s.pb);
+    }
+    drop(s);
+    if logged_in {
+        refresh_account(app);
     }
 }
 
@@ -368,6 +402,9 @@ pub async fn player_init(
     create_window(&app, warmup.as_deref()).map_err(|e| e.to_string())?;
     start_poll_loop(app.clone());
     let logged_in = has_auth_cookies(&app);
+    if logged_in {
+        refresh_account(&app);
+    }
     let mut s = player.lock();
     s.pb.logged_in = logged_in;
     Ok(s.pb.clone())

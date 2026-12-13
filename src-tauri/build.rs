@@ -16,6 +16,12 @@ const COMMANDS: &[&str] = &[
     "player_sync_meta",
     "player_open_login",
     "player_logout",
+    "yt_home",
+    "yt_search",
+    "yt_collection",
+    "yt_radio",
+    "yt_synced_playlists",
+    "yt_account",
 ];
 
 fn main() {

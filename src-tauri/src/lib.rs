@@ -1,6 +1,7 @@
 //! Vanish Sound on Tauri 2: Rust core shared by Windows and Android.
 //! See docs/tauri-android-plan.md for the architecture and phases.
 
+mod innertube;
 mod store;
 mod ytm;
 
@@ -39,6 +40,12 @@ pub fn run() {
             ytm::player_sync_meta,
             ytm::player_open_login,
             ytm::player_logout,
+            innertube::yt_home,
+            innertube::yt_search,
+            innertube::yt_collection,
+            innertube::yt_radio,
+            innertube::yt_synced_playlists,
+            innertube::yt_account,
         ])
         .run(tauri::generate_context!())
         .expect("error while running Vanish Sound");
