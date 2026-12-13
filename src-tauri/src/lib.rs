@@ -5,6 +5,7 @@
 mod desktop;
 #[cfg(desktop)]
 mod discord;
+mod handoff;
 mod import;
 mod innertube;
 mod island;
@@ -96,6 +97,8 @@ pub fn run() {
             discord::discord_reconnect,
             updates::check_updates,
             sync::sync_status,
+            handoff::handoff_send,
+            handoff::handoff_receive,
             sync::sync_sign_in,
             sync::sync_sign_out,
             sync::sync_now,

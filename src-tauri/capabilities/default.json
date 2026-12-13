@@ -47,6 +47,8 @@
     "allow-sync-sign-out",
     "allow-sync-now",
     "allow-sync-ready",
+    "allow-handoff-send",
+    "allow-handoff-receive",
     "allow-import-account-status",
     "allow-import-spotify-redirect-uri",
     "allow-import-connect",

@@ -108,6 +108,26 @@ mod imp {
                 .unwrap_or_default()
         }
 
+        /// Every cookie with its attributes, for the sign-in handoff to the phone.
+        pub fn full_cookies(&self, url: Url) -> Vec<crate::handoff::Cookie> {
+            self.0
+                .cookies_for_url(url)
+                .map(|list| {
+                    list.iter()
+                        .map(|c| crate::handoff::Cookie {
+                            name: c.name().to_owned(),
+                            value: c.value().to_owned(),
+                            domain: c.domain().unwrap_or_default().to_owned(),
+                            path: c.path().unwrap_or("/").to_owned(),
+                            secure: c.secure().unwrap_or(false),
+                            http_only: c.http_only().unwrap_or(false),
+                            expires: c.expires_datetime().map(|t| t.unix_timestamp()).unwrap_or(0),
+                        })
+                        .collect()
+                })
+                .unwrap_or_default()
+        }
+
         /// Show the page as a normal window (Google sign-in) or hide it again.
         pub fn show(&self, visible: bool) -> Result<(), String> {
             if visible {
@@ -302,6 +322,14 @@ mod imp {
                 .filter_map(|kv| kv.trim().split_once('='))
                 .map(|(k, v)| (k.to_owned(), v.to_owned()))
                 .collect()
+        }
+
+        /// Sets cookies on the player page: (page URL, Set-Cookie line). Blocks: off the UI thread.
+        pub fn set_cookies(&self, cookies: Vec<(String, String)>) -> Result<(), String> {
+            let (urls, lines): (Vec<_>, Vec<_>) = cookies.into_iter().unzip();
+            call::<Value>(&self.0, "setCookies", json!({ "urls": urls, "lines": lines }))
+                .map(|_| ())
+                .ok_or_else(|| "cookies not set".to_string())
         }
 
         pub fn show(&self, visible: bool) -> Result<(), String> {

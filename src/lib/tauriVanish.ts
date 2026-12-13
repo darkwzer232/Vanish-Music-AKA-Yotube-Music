@@ -11,6 +11,7 @@
  * Do not import values from ./bridge here: bridge.ts decides "Electron-like or preview" when it
  * loads, and must load after window.vanish is set. Types only.
  */
+import { isMobile } from "./platform";
 import { invoke } from "@tauri-apps/api/core";
 import { emit, emitTo, listen, type UnlistenFn } from "@tauri-apps/api/event";
 import { getCurrentWindow } from "@tauri-apps/api/window";
@@ -292,9 +293,13 @@ function createApi(): VanishApi {
       await invoke("store_set", { name: "settings", value: settings });
       settingsCache = structuredClone(settings);
       await invoke("player_set_options", { normalize: Boolean(settings.normalizeVolume), language: settings.language });
-      await invoke("island_apply", { config: settings.island });
-      await applyDesktop(settings);
-      void emitTo("island", "settings-updated", settings);
+      // Phones have no Dynamic Island, hotkeys or tray: those calls fail there and would
+      // stop the theme and font from being applied.
+      if (!isMobile) {
+        await invoke("island_apply", { config: settings.island });
+        await applyDesktop(settings);
+        void emitTo("island", "settings-updated", settings);
+      }
       return settings;
     },
     getLibrary: async () => structuredClone(await loadLibrary()),

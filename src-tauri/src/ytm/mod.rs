@@ -345,6 +345,64 @@ pub fn music_cookies(app: &AppHandle) -> Vec<(String, String)> {
     w.cookies(Url::parse(HOME).expect("static url"))
 }
 
+/// Windows: the player profile's YouTube cookies, for the sign-in handoff to the phone.
+/// Call off the main thread.
+pub fn export_cookies(app: &AppHandle) -> Vec<crate::handoff::Cookie> {
+    #[cfg(desktop)]
+    if let Some(w) = window(app) {
+        return w.full_cookies(Url::parse(HOME).expect("static url"));
+    }
+    let _ = app;
+    Vec::new()
+}
+
+/// Android: sign in with the computer's cookies (see handoff.rs), then reload the player.
+#[cfg(mobile)]
+pub async fn import_cookies(app: &AppHandle, cookies: Vec<crate::handoff::Cookie>) -> Result<(), String> {
+    create_window(app, None).map_err(|e| e.to_string())?;
+    let w = window(app).ok_or("player window missing")?;
+    let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs() as i64).unwrap_or(0);
+    let lines: Vec<(String, String)> = cookies.iter().map(|c| cookie_line(c, now)).collect();
+    tauri::async_runtime::spawn_blocking(move || w.set_cookies(lines)).await.map_err(|e| e.to_string())??;
+    // finish_login sees the new cookies, reloads the page with them and reads the account.
+    app.state::<Player>().lock().logging_in = true;
+    let handle = app.clone();
+    tauri::async_runtime::spawn_blocking(move || finish_login(&handle)).await.map_err(|e| e.to_string())?;
+    if app.state::<Player>().lock().pb.logged_in {
+        Ok(())
+    } else {
+        Err("Google не принял перенесённый вход".into())
+    }
+}
+
+#[cfg(desktop)]
+pub async fn import_cookies(_app: &AppHandle, _cookies: Vec<crate::handoff::Cookie>) -> Result<(), String> {
+    Err("Только для телефона".into())
+}
+
+/// (page URL, Set-Cookie line) for Android's cookie store.
+#[cfg_attr(desktop, allow(dead_code))]
+fn cookie_line(c: &crate::handoff::Cookie, now: i64) -> (String, String) {
+    let host = c.domain.trim_start_matches('.');
+    let host = if host.is_empty() { "music.youtube.com" } else { host };
+    let mut line = format!("{}={}", c.name, c.value);
+    if !c.name.starts_with("__Host-") && !c.domain.is_empty() {
+        line.push_str(&format!("; Domain={host}"));
+    }
+    let path = if c.name.starts_with("__Host-") || c.path.is_empty() { "/" } else { c.path.as_str() };
+    line.push_str(&format!("; Path={path}"));
+    if c.secure || c.name.starts_with("__Secure-") || c.name.starts_with("__Host-") {
+        line.push_str("; Secure");
+    }
+    if c.http_only {
+        line.push_str("; HttpOnly");
+    }
+    if c.expires > now {
+        line.push_str(&format!("; Max-Age={}", c.expires - now));
+    }
+    (format!("https://{host}/"), line)
+}
+
 /// Account name and avatar, once read from YouTube Music: show them in the UI.
 pub fn set_account(app: &AppHandle, name: Option<String>, avatar: Option<String>) {
     let player = app.state::<Player>();

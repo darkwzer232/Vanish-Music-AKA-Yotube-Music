@@ -18,6 +18,7 @@ import { useT } from "../../i18n/translations";
 import { api } from "../../lib/bridge";
 import { SyncSettings } from "./SyncSettings";
 import { isMobile } from "../../lib/platform";
+import { LoginHandoff } from "./LoginHandoff";
 import type { AppSettings, ThemeId } from "../../types/music";
 
 const THEMES: { id: ThemeId; name: string; preview: string }[] = [
@@ -126,11 +127,12 @@ export const SettingsView: React.FC = () => {
           <UserCheck size={16} style={{ color: "var(--accent)" }} />
           {isEn ? "Google Account" : "Аккаунт Google"}
         </div>
-        <div className="setting-desc" style={{ lineHeight: 1.5 }}>
-          {isEn
-            ? "Google does not allow signing in inside apps on phones. Music plays without an account. Your likes and playlists come from the computer through sync below."
-            : "Google не даёт входить в аккаунт внутри приложений на телефоне. Музыка играет и без аккаунта. Лайки и плейлисты приходят с компьютера через синхронизацию ниже."}
-        </div>
+        {playback.loggedIn && (
+          <div className="setting-label" style={{ marginBottom: 6 }}>
+            {playback.accountName || t.connectedGoogle}
+          </div>
+        )}
+        <LoginHandoff isEn={isEn} loggedIn={playback.loggedIn} />
       </section>
       ) : (
       <section className="settings-group">
@@ -230,6 +232,7 @@ export const SettingsView: React.FC = () => {
             </div>
           )}
         </div>
+        <LoginHandoff isEn={isEn} loggedIn={playback.loggedIn} />
       </section>
       )}
 

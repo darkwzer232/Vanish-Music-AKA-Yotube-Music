@@ -25,6 +25,8 @@ reqwest = { version = "0.12", default-features = false, features = ["json", "rus
 regex = "1"
 unicode-normalization = "0.1"
 sha2 = "0.10"
+pbkdf2 = "0.12"
+aes-gcm = "0.10"
 base64 = "0.22"
 getrandom = "0.3"
 tokio = { version = "1", features = ["sync", "time", "net", "io-util", "macros"] }
@@ -44,3 +46,10 @@ strip = true
 
 [target.'cfg(not(any(target_os = "android", target_os = "ios")))'.dependencies]
 tauri-plugin-global-shortcut = "2"
+
+# Key derivation for the sign-in handoff: slow without optimization even in debug builds.
+[profile.dev.package.pbkdf2]
+opt-level = 3
+
+[profile.dev.package.sha2]
+opt-level = 3

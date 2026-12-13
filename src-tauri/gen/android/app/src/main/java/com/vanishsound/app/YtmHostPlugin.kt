@@ -50,6 +50,12 @@ class MediaArgs {
 }
 
 @InvokeArg
+class CookieArgs {
+  lateinit var urls: Array<String>
+  lateinit var lines: Array<String>
+}
+
+@InvokeArg
 class ShowArgs {
   var visible: Boolean = false
 }
@@ -216,6 +222,17 @@ class YtmHostPlugin(private val activity: Activity) : Plugin(activity) {
   fun cookies(invoke: Invoke) {
     val args = invoke.parseArgs(UrlArgs::class.java)
     invoke.resolve(JSObject().apply { put("cookies", CookieManager.getInstance().getCookie(args.url) ?: "") })
+  }
+
+  /** The sign-in handed over from the computer (src/handoff.rs). */
+  @Command
+  fun setCookies(invoke: Invoke) {
+    val args = invoke.parseArgs(CookieArgs::class.java)
+    val cm = CookieManager.getInstance()
+    cm.setAcceptCookie(true)
+    for (i in args.urls.indices) cm.setCookie(args.urls[i], args.lines[i])
+    cm.flush()
+    invoke.resolve()
   }
 
   /** Full screen over the app (Google sign-in) or back behind it. */

@@ -81,6 +81,7 @@ enum Msg {
     Now(oneshot::Sender<Status>),
     SignedIn(auth::Tokens, oneshot::Sender<Status>),
     SignOut(oneshot::Sender<Status>),
+    Token(oneshot::Sender<Result<String, String>>),
 }
 
 pub struct Sync {
@@ -141,6 +142,14 @@ pub async fn sync_sign_out(s: tauri::State<'_, Sync>) -> Result<Status, String> 
     let (tx, rx) = oneshot::channel();
     s.tx.send(Msg::SignOut(tx)).map_err(|e| e.to_string())?;
     rx.await.map_err(|e| e.to_string())
+}
+
+/// A fresh access token of the signed-in sync user (the sign-in handoff writes with it).
+pub async fn access_token(app: &AppHandle) -> Result<String, String> {
+    let s = app.try_state::<Sync>().ok_or("sync not started")?;
+    let (tx, rx) = oneshot::channel();
+    s.tx.send(Msg::Token(tx)).map_err(|e| e.to_string())?;
+    rx.await.map_err(|e| e.to_string())?
 }
 
 #[tauri::command]
@@ -330,6 +339,19 @@ impl Actor {
                 self.refresh_status();
                 self.tick().await;
                 let _ = reply.send(self.status.clone());
+            }
+            Msg::Token(reply) => {
+                let res = match config(&self.app) {
+                    None => Err("Синхронизация не настроена".to_string()),
+                    Some(_) if self.saved.is_none() => {
+                        Err("Сначала войдите в синхронизацию через GitHub (Настройки)".to_string())
+                    }
+                    Some(cfg) => self.token(&cfg).await.map_err(|e| match e {
+                        Fail::Unauthorized => "Supabase отклонил вход — войдите снова".to_string(),
+                        Fail::Other(e) => e,
+                    }),
+                };
+                let _ = reply.send(res);
             }
             Msg::SignOut(reply) => {
                 if let (Some(cfg), Some((token, _))) = (config(&self.app), self.access.as_ref()) {

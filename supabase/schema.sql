@@ -87,3 +87,53 @@ create policy "own rows: delete" on public.sync_documents
 -- Data API access: signed-in users only, never anonymous visitors.
 revoke all on public.sync_documents from anon;
 grant select, insert, update, delete on public.sync_documents to authenticated;
+
+-- ───────────── sign-in handoff (computer → phone) ─────────────
+-- Google refuses sign-in inside apps on phones, so the signed-in computer hands its YouTube
+-- Music session over (src-tauri/src/handoff.rs). A row holds only ciphertext, encrypted with
+-- a key derived from a one-time code shown on the computer; the row id is a hash of the
+-- code. Rows live 10 minutes and are deleted when claimed.
+
+create table if not exists public.login_handoff (
+  id text primary key check (id ~ '^[0-9a-f]{64}$'),
+  user_id uuid not null default auth.uid() references auth.users (id) on delete cascade,
+  payload text not null check (length(payload) < 65536),
+  expires_at timestamptz not null default now() + interval '10 minutes'
+);
+
+alter table public.login_handoff enable row level security;
+
+drop policy if exists "own rows: insert" on public.login_handoff;
+create policy "own rows: insert" on public.login_handoff
+  for insert to authenticated
+  with check ((select auth.uid()) = user_id and expires_at <= now() + interval '10 minutes');
+
+drop policy if exists "own rows: delete" on public.login_handoff;
+create policy "own rows: delete" on public.login_handoff
+  for delete to authenticated
+  using ((select auth.uid()) = user_id);
+
+revoke all on public.login_handoff from anon, authenticated;
+grant insert, delete on public.login_handoff to authenticated;
+
+-- The phone is not signed in: it claims a row by its exact id only (no listing), and the row
+-- is gone afterwards. Security definer, so it is a fixed, narrow entry point.
+create or replace function public.claim_login_handoff(handoff_id text)
+returns text
+language plpgsql
+security definer
+set search_path = ''
+as $$
+declare
+  p text;
+begin
+  delete from public.login_handoff where expires_at < now();
+  delete from public.login_handoff
+    where id = handoff_id and expires_at >= now()
+    returning payload into p;
+  return p;
+end;
+$$;
+
+revoke execute on function public.claim_login_handoff(text) from public;
+grant execute on function public.claim_login_handoff(text) to anon, authenticated;
