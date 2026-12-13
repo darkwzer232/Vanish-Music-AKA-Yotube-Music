@@ -6,6 +6,7 @@ import { useProgressStore } from "./store/useProgressStore";
 import { TitleBar } from "./components/TitleBar";
 import { Sidebar } from "./components/Sidebar";
 import { PlayerBar } from "./components/PlayerBar";
+import { MobileNav } from "./components/MobileNav";
 import { QueueDrawer } from "./components/QueueDrawer";
 import { EqualizerPanel } from "./components/EqualizerPanel";
 import { GoogleAuthModal } from "./components/GoogleAuthModal";
@@ -112,6 +113,7 @@ export const App: React.FC = () => {
       </main>
 
       <PlayerBar />
+      <MobileNav />
       <QueueDrawer />
       <EqualizerPanel />
       <GoogleAuthModal />

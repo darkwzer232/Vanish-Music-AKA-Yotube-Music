@@ -2287,3 +2287,170 @@ button {
 .import-advanced[open] summary {
   margin-bottom: 8px;
 }
+
+/* ---------------- Phones (Android): one column, bottom tab bar ---------------- */
+
+.mobile-nav {
+  display: none;
+}
+
+@media (max-width: 760px) {
+  .app-shell {
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-rows: auto minmax(0, 1fr) auto auto;
+    grid-template-areas:
+      "titlebar"
+      "content"
+      "player"
+      "nav";
+    padding-top: env(safe-area-inset-top, 0px);
+    padding-bottom: env(safe-area-inset-bottom, 0px);
+  }
+
+  .sidebar,
+  .win-controls,
+  .kbd-hint,
+  .titlebar-right .chrome-pill:not(:last-child),
+  .player-right,
+  .player-center .transport > .icon-btn:first-child,
+  .player-center .transport > .icon-btn:last-child,
+  .seek-line .time-txt {
+    display: none !important;
+  }
+
+  .titlebar {
+    height: 56px;
+    padding: 0 10px;
+    gap: 8px;
+    -webkit-app-region: no-drag;
+  }
+  .titlebar-left {
+    flex: 1;
+    min-width: 0;
+  }
+  .search-box {
+    max-width: none;
+    height: 40px;
+  }
+  .titlebar-right .chrome-pill span:not(.status-dot) {
+    display: none;
+  }
+
+  .content-stage {
+    padding: 16px 14px 24px;
+  }
+
+  /* Mini player: cover + title, transport on the right, thin seek line underneath. */
+  .player-bar {
+    grid-template-columns: minmax(0, 1fr) auto;
+    grid-template-areas:
+      "left transport"
+      "seek seek";
+    row-gap: 2px;
+    padding: 8px 12px 4px;
+    height: auto;
+  }
+  .player-left {
+    grid-area: left;
+  }
+  .player-left > .icon-btn {
+    display: none;
+  }
+  .player-left > div,
+  .player-left .item-info {
+    min-width: 0;
+  }
+  .player-left .item-title,
+  .player-left .item-sub {
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  .content-stage button {
+    max-width: 100%;
+  }
+  .content-stage button > span {
+    white-space: normal;
+    text-align: left;
+  }
+  .player-cover {
+    width: 42px;
+    height: 42px;
+  }
+  .player-center {
+    display: contents;
+  }
+  .player-center .transport {
+    grid-area: transport;
+    gap: 4px;
+  }
+  .player-center .seek-line {
+    grid-area: seek;
+  }
+  .play-btn {
+    width: 42px;
+    height: 42px;
+  }
+
+  .mobile-nav {
+    grid-area: nav;
+    position: relative;
+    z-index: 30;
+    display: grid;
+    grid-template-columns: repeat(5, 1fr);
+    background: var(--bg-chrome);
+    border-top: 1px solid var(--hairline);
+  }
+  .mobile-nav-item {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: 3px;
+    min-height: 58px;
+    padding: 6px 2px;
+    font-size: 10.5px;
+    color: var(--text-muted);
+    overflow: hidden;
+  }
+  .mobile-nav-item span {
+    max-width: 100%;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  .mobile-nav-item.active {
+    color: var(--accent);
+  }
+
+  .compact-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .square-grid:not(.shelf-carousel) {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .track-row {
+    grid-template-columns: 22px 42px minmax(0, 1fr) 40px 36px;
+  }
+  .track-row > :nth-child(4) {
+    display: none;
+  }
+  .theme-grid {
+    grid-template-columns: repeat(2, 1fr);
+  }
+  .setting-row {
+    flex-wrap: wrap;
+  }
+
+  .np-layout {
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-rows: auto minmax(0, 1fr);
+    gap: 16px;
+    padding: 16px 16px 8px;
+    overflow-y: auto;
+  }
+  .np-art-stage {
+    max-width: min(320px, 78vw);
+    margin: 0 auto;
+  }
+}

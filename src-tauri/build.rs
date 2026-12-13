@@ -51,6 +51,12 @@ const COMMANDS: &[&str] = &[
 ];
 
 fn main() {
+    // Android 15+ phones (Pixel 9/10…) use 16 KB memory pages: align the native library for
+    // them, or Android warns on every start. Here, not in .cargo/config: the Tauri CLI sets
+    // RUSTFLAGS for Android builds, which replaces config rustflags.
+    if std::env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("android") {
+        println!("cargo:rustc-link-arg=-Wl,-z,max-page-size=16384");
+    }
     tauri_build::try_build(
         tauri_build::Attributes::new().app_manifest(tauri_build::AppManifest::new().commands(COMMANDS)),
     )
