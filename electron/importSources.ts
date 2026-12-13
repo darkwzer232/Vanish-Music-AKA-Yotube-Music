@@ -13,8 +13,17 @@ import fs from "node:fs";
 import http from "node:http";
 import path from "node:path";
 import type { ImportedCollection, ImportedTrack } from "./importTypes";
-import { parseIsoDuration } from "./importParsers";
 import { loginInSystemBrowser, NoSystemBrowserError } from "./systemBrowserLogin";
+import { PageCapture, replayHeaders, type CapturedRequest } from "./pageCapture";
+import {
+  parsePathfinderBody,
+  pathfinderPlaylists,
+  pathfinderTotal,
+  pathfinderTracks,
+  soundcloudClientId,
+  soundcloudTrack,
+  type PathfinderBody,
+} from "./importWebParsers";
 
 const UA = `Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/${
   process.versions.chrome || "134.0.0.0"
@@ -77,7 +86,6 @@ export async function disconnectAccount(service: "spotify" | "yandex" | "soundcl
   const t = readTokens();
   if (service === "spotify") {
     delete t.spotify;
-    spotifyWebToken = null;
     await session.fromPartition(SPOTIFY_PARTITION).clearStorageData();
   }
   if (service === "yandex") {
@@ -90,8 +98,25 @@ export async function disconnectAccount(service: "spotify" | "yandex" | "soundcl
 
 // ───────────────────────── helpers ─────────────────────────
 
-async function getJson(url: string, headers: Record<string, string> = {}): Promise<any> {
-  const res = await fetch(url, { headers: { "User-Agent": UA, ...headers }, signal: AbortSignal.timeout(FETCH_TIMEOUT) });
+async function getJson(url: string, headers: Record<string, string> = {}, init: { method?: string; body?: string } = {}): Promise<any> {
+  let res: Response;
+  for (let attempt = 0; ; attempt++) {
+    res = await fetch(url, {
+      method: init.method || "GET",
+      body: init.body,
+      headers: { "User-Agent": UA, ...headers },
+      signal: AbortSignal.timeout(FETCH_TIMEOUT),
+    });
+    // Rate limited: wait as asked (short waits only), then retry a few times
+    if (res.status === 429 && attempt < 4) {
+      const wait = Math.min(Number(res.headers.get("retry-after")) || 2 ** attempt, 20);
+      await res.body?.cancel().catch(() => {});
+      await new Promise((r) => setTimeout(r, wait * 1000 + 250));
+      continue;
+    }
+    break;
+  }
+  if (res.status === 429) throw new ImportError("Сервис временно ограничил запросы — попробуйте через пару минут");
   const text = await res.text();
   let data: any = null;
   try {
@@ -141,12 +166,7 @@ export async function loadFromLink(rawUrl: string): Promise<ImportedCollection[]
   }
   if (/^music\.yandex\.(ru|com|by|kz|uz)$/.test(host)) return [await yandexLink(url)];
   if (host === "soundcloud.com" || host === "m.soundcloud.com" || host === "on.soundcloud.com") {
-    const parts = url.pathname.split("/").filter(Boolean);
-    // A bare profile link (soundcloud.com/name) means "this person's likes"
-    if (host !== "on.soundcloud.com" && parts.length === 1) {
-      return [await soundcloudPage(`https://soundcloud.com/${parts[0]}/likes`, true)];
-    }
-    return [await soundcloudPage(url.toString(), parts[parts.length - 1] === "likes")];
+    return [await soundcloudLink(url)];
   }
   throw new ImportError("Поддерживаются ссылки Spotify, Яндекс Музыки и SoundCloud");
 }
@@ -157,7 +177,7 @@ type SpotifyKind = "playlist" | "album" | "track";
 
 async function spotifyLink(kind: SpotifyKind, id: string): Promise<ImportedCollection> {
   // With a connected account, owned playlists and albums come complete from the Web API
-  const token = await spotifyAnyToken().catch(() => null);
+  const token = await spotifyAccessToken().catch(() => null);
   if (token && kind === "album") {
     const album = await spotifyApi(token, `/albums/${id}`);
     const tracks = await spotifyPaged(token, `/albums/${id}/tracks?limit=50`, (it: any) =>
@@ -333,8 +353,6 @@ async function spotifyPlaylistItems(token: string, id: string) {
 
 // ── Spotify sign-in through the user's real browser (no developer Client ID needed) ──
 
-let spotifyWebToken: { token: string; expiresAt: number } | null = null;
-
 /** Sign in on accounts.spotify.com in Chrome/Edge; Google/Apple/Facebook sign-in work there. */
 export async function connectSpotifyBrowser(): Promise<void> {
   try {
@@ -350,57 +368,150 @@ export async function connectSpotifyBrowser(): Promise<void> {
     }
     throw new ImportError(err instanceof Error ? err.message : String(err));
   }
-  spotifyWebToken = null;
 }
 
-/**
- * Open the Spotify web player (signed in with the copied cookies) in a hidden window and take
- * the access token it uses for its own API calls. Valid ~1 hour, cached in memory only.
- */
-async function spotifyTokenFromWebPlayer(): Promise<string | null> {
-  if (spotifyWebToken && Date.now() < spotifyWebToken.expiresAt) return spotifyWebToken.token;
-  const ses = session.fromPartition(SPOTIFY_PARTITION);
-  if (!(await ses.cookies.get({ name: "sp_dc" })).length) return null;
+// The web player does not use api.spotify.com (that API throttles its token hard); it loads
+// everything through "pathfinder" GraphQL queries. We watch the player make them once, then
+// replay the same query with other offsets / playlist URIs.
 
-  const win = new BrowserWindow({
-    show: false,
-    width: 1200,
-    height: 800,
-    webPreferences: { partition: SPOTIFY_PARTITION, contextIsolation: true, nodeIntegration: false, sandbox: true },
-  });
-  win.webContents.setAudioMuted(true);
+const PATHFINDER = /^https:\/\/api-partner\.spotify\.com\/pathfinder\//;
+const PATHFINDER_HEADERS = ["authorization", "client-token", "app-platform", "spotify-app-version", "content-type", "accept", "accept-language"];
+
+interface PathfinderTemplate {
+  url: string;
+  headers: Record<string, string>;
+  body: PathfinderBody;
+}
+
+function asTemplate(r: CapturedRequest): PathfinderTemplate | null {
+  const body = parsePathfinderBody(r.postData);
+  return body ? { url: r.url, headers: replayHeaders(r.headers, PATHFINDER_HEADERS), body } : null;
+}
+
+function responseJson(r: CapturedRequest): any {
   try {
-    const token = await new Promise<string | null>((resolve) => {
-      const timer = setTimeout(() => resolve(null), 25_000);
-      ses.webRequest.onBeforeSendHeaders({ urls: ["https://*.spotify.com/*"] }, (details, cb) => {
-        const auth = details.requestHeaders["authorization"] || details.requestHeaders["Authorization"];
-        if (typeof auth === "string" && auth.startsWith("Bearer ") && auth.length > 60) {
-          clearTimeout(timer);
-          resolve(auth.slice(7));
-        }
-        cb({ requestHeaders: details.requestHeaders });
-      });
-      void win.loadURL("https://open.spotify.com/collection/tracks", { userAgent: UA }).catch(() => {});
-    });
-    if (!token) return null;
-    spotifyWebToken = { token, expiresAt: Date.now() + 45 * 60_000 };
-    return token;
-  } finally {
-    ses.webRequest.onBeforeSendHeaders(null);
-    if (!win.isDestroyed()) win.destroy();
+    return r.response ? JSON.parse(r.response) : null;
+  } catch {
+    return null;
   }
 }
 
-/** Developer-app token if the user set one up, otherwise the signed-in web player's token. */
-async function spotifyAnyToken(): Promise<string | null> {
-  const own = await spotifyAccessToken().catch(() => null);
-  if (own) return own;
-  return spotifyTokenFromWebPlayer();
+/** Run a captured query again for every page (offset/limit) and collect the tracks. */
+async function pathfinderAllTracks(tpl: PathfinderTemplate, vars: Record<string, unknown>, pageSize: number) {
+  const out: ImportedTrack[] = [];
+  for (let offset = 0; offset < 10_000; offset += pageSize) {
+    const body = { ...tpl.body, variables: { ...tpl.body.variables, ...vars, offset, limit: pageSize } };
+    const json = await getJson(tpl.url, tpl.headers, { method: "POST", body: JSON.stringify(body) });
+    const tracks = pathfinderTracks(json);
+    out.push(...tracks);
+    const total = pathfinderTotal(json);
+    if (!tracks.length || (total != null ? offset + pageSize >= total : tracks.length < pageSize)) break;
+  }
+  return out;
+}
+
+async function loadSpotifyViaWebPlayer(onStage: (text: string) => void): Promise<ImportedCollection[]> {
+  const ses = session.fromPartition(SPOTIFY_PARTITION);
+  if (!(await ses.cookies.get({ name: "sp_dc" })).length) throw new ImportError("Сначала войдите в Spotify");
+
+  onStage("Spotify: открываю веб-плеер…");
+  const cap = await PageCapture.open(SPOTIFY_PARTITION, (u) => PATHFINDER.test(u));
+  try {
+    cap.goto("https://open.spotify.com/collection/tracks");
+    const isQuery = (r: CapturedRequest) => r.response != null && parsePathfinderBody(r.postData) != null;
+
+    // Liked songs: the paged query (offset/limit) whose answer is a list of tracks, not a playlist
+    const likedReq = await cap.waitFor(
+      (reqs) =>
+        reqs.find((r) => {
+          if (!isQuery(r)) return false;
+          const v = parsePathfinderBody(r.postData)!.variables;
+          return "offset" in v && !String(v.uri || "").startsWith("spotify:playlist:") && pathfinderTracks(responseJson(r)).length > 0;
+        }),
+      30_000
+    );
+    if (!likedReq) {
+      if (cap.currentUrl().includes("accounts.spotify.com") || cap.currentUrl().includes("/login")) {
+        throw new ImportError("Spotify просит войти заново — нажмите «Выйти» и войдите ещё раз");
+      }
+      throw new ImportError("Не удалось открыть «Любимые треки» в веб-плеере Spotify");
+    }
+    // The library sidebar loads in parallel: the query that lists playlists
+    const libraryReq = await cap.waitFor(
+      (reqs) => reqs.find((r) => isQuery(r) && pathfinderPlaylists(responseJson(r)).length > 0),
+      12_000
+    );
+
+    onStage("Spotify: любимые треки…");
+    const likedTpl = asTemplate(likedReq)!;
+    const liked = await pathfinderAllTracks(likedTpl, {}, 50);
+    const out: ImportedCollection[] = [
+      { id: "spotify:likes", service: "spotify", kind: "likes", name: "Spotify — Любимые треки", tracks: liked },
+    ];
+
+    // All playlists in the library (the sidebar query, paged)
+    let playlists: { uri: string; name: string }[] = [];
+    if (libraryReq) {
+      const tpl = asTemplate(libraryReq)!;
+      const seen = new Set<string>();
+      const hasPaging = "offset" in tpl.body.variables;
+      for (let offset = 0; offset < 2000; offset += 50) {
+        const body = hasPaging ? { ...tpl.body, variables: { ...tpl.body.variables, offset, limit: 50 } } : tpl.body;
+        const json = await getJson(tpl.url, tpl.headers, { method: "POST", body: JSON.stringify(body) });
+        const page = pathfinderPlaylists(json).filter((p) => !seen.has(p.uri));
+        page.forEach((p) => seen.add(p.uri));
+        playlists.push(...page);
+        const total = pathfinderTotal(json);
+        if (!hasPaging || !page.length || (total != null && offset + 50 >= total)) break;
+      }
+    }
+    playlists = playlists.slice(0, 300);
+    if (!playlists.length) return out;
+
+    // Learn the playlist query from opening one playlist, then reuse it for all of them
+    cap.goto(`https://open.spotify.com/playlist/${playlists[0].uri.split(":").pop()}`);
+    const playlistReq = await cap.waitFor(
+      (reqs) =>
+        reqs.find(
+          (r) =>
+            isQuery(r) &&
+            parsePathfinderBody(r.postData)!.variables.uri === playlists[0].uri &&
+            "offset" in parsePathfinderBody(r.postData)!.variables &&
+            pathfinderTracks(responseJson(r)).length > 0
+        ),
+      25_000
+    );
+    if (!playlistReq) {
+      // Fall back to the public embed (first 100 tracks) for each playlist
+      for (const pl of playlists) {
+        onStage(`Spotify: ${pl.name}…`);
+        const col = await spotifyEmbed("playlist", pl.uri.split(":").pop()!).catch(() => null);
+        if (col?.tracks.length) out.push({ ...col, name: pl.name });
+      }
+      return out;
+    }
+    const plTpl = asTemplate(playlistReq)!;
+    for (const pl of playlists) {
+      onStage(`Spotify: ${pl.name}…`);
+      try {
+        const tracks = await pathfinderAllTracks(plTpl, { uri: pl.uri }, 100);
+        if (tracks.length) {
+          out.push({ id: `spotify:playlist:${pl.uri.split(":").pop()}`, service: "spotify", kind: "playlist", name: pl.name, tracks });
+        }
+      } catch {
+        // skip playlists Spotify refuses
+      }
+    }
+    return out;
+  } finally {
+    cap.close();
+  }
 }
 
 export async function loadSpotifyAccount(onStage: (text: string) => void): Promise<ImportedCollection[]> {
-  const token = await spotifyAnyToken();
-  if (!token) throw new ImportError("Spotify не пустил: войдите в аккаунт заново");
+  // Signed in through the browser (no developer app): read the library the way the web player does
+  const token = await spotifyAccessToken().catch(() => null);
+  if (!token) return loadSpotifyViaWebPlayer(onStage);
   const me = await spotifyApi(token, "/me");
   onStage("Spotify: любимые треки…");
   const liked = await spotifyPaged(token, "/me/tracks?limit=50", (it) => spotifyItemTrack(it));
@@ -631,88 +742,129 @@ function connectSoundcloudInApp(parent?: BrowserWindow | null): Promise<void> {
 export async function loadSoundcloudAccount(onStage: (text: string) => void): Promise<ImportedCollection[]> {
   const st = await accountStatus();
   if (!st.soundcloud) throw new ImportError("Сначала войдите в SoundCloud");
-  onStage("SoundCloud: лайки (прокручиваю список)…");
-  const likes = await soundcloudPage("https://soundcloud.com/you/likes", true);
-  return [{ ...likes, id: "soundcloud:likes", kind: "likes", name: "SoundCloud — Лайки" }];
+  onStage("SoundCloud: открываю ваши лайки…");
+  const ctx = await soundcloudContext("https://soundcloud.com/you/likes", true);
+  let likesUrl = ctx.likesUrl;
+  if (!likesUrl && ctx.auth) {
+    const me = await soundcloudApi("https://api-v2.soundcloud.com/me", ctx);
+    if (me?.id) likesUrl = `https://api-v2.soundcloud.com/users/${me.id}/likes`;
+  }
+  if (!likesUrl) throw new ImportError("SoundCloud не пустил к лайкам — нажмите «Выйти» и войдите ещё раз");
+  onStage("SoundCloud: лайки…");
+  const tracks = await soundcloudLikes(likesUrl, ctx);
+  return [{ id: "soundcloud:likes", service: "soundcloud", kind: "likes", name: "SoundCloud — Лайки", tracks }];
 }
 
-/**
- * Render a SoundCloud page in a hidden window (like a normal browser would) and read the
- * visible track list, scrolling until no more items load.
- */
-async function soundcloudPage(url: string, likesPage: boolean): Promise<ImportedCollection> {
-  const win = new BrowserWindow({
-    show: false,
-    width: 1280,
-    height: 900,
-    webPreferences: {
-      partition: SOUNDCLOUD_PARTITION,
-      contextIsolation: true,
-      nodeIntegration: false,
-      sandbox: true,
-      backgroundThrottling: false,
-      offscreen: false,
-    },
-  });
-  win.webContents.setAudioMuted(true);
+// ── SoundCloud api-v2 ──
+// The site loads everything from api-v2 with a public client_id baked into its scripts. We open
+// the page in a hidden window, note the client_id (and, when signed in, the OAuth header) from
+// its own requests, then page through the same endpoints.
+
+const SC_API = /^https:\/\/api-v2\.soundcloud\.com\//;
+const SC_LIKES = /^https:\/\/api-v2\.soundcloud\.com\/users\/\d+\/(track_)?likes(\?|$)/;
+
+interface ScContext {
+  clientId: string;
+  auth: string | null;
+  likesUrl: string | null;
+}
+
+async function soundcloudContext(pageUrl: string, wantLikes: boolean): Promise<ScContext> {
+  const cap = await PageCapture.open(SOUNDCLOUD_PARTITION, (u) => SC_API.test(u));
   try {
-    await win.loadURL(url, { userAgent: UA });
-    const data = await win.webContents.executeJavaScript(`
-      (async () => {
-        const wait = (ms) => new Promise((r) => setTimeout(r, ms));
-        const count = () => document.querySelectorAll('.trackList__item, .soundList__item').length;
-        // wait for the list to appear (SPA)
-        for (let i = 0; i < 40 && count() === 0; i++) await wait(250);
-        let last = -1, stable = 0;
-        const started = Date.now();
-        while (stable < 4 && Date.now() - started < 120000 && count() < 5000) {
-          window.scrollTo(0, document.body.scrollHeight);
-          await wait(700);
-          const n = count();
-          if (n === last) stable++; else { stable = 0; last = n; }
-        }
-        const pageTitle = (document.querySelector('.soundTitle__title') || {}).textContent || document.title;
-        const owner = ((document.querySelector('.soundTitle__username') || {}).textContent || '').trim();
-        const setItems = [...document.querySelectorAll('.trackList__item')].map((li) => {
-          const a = li.querySelector('.trackItem__trackTitle');
-          const u = li.querySelector('.trackItem__username');
-          return { title: a ? a.textContent.trim() : '', artist: u ? u.textContent.trim() : owner, href: a ? a.getAttribute('href') : '' };
-        });
-        const listItems = [...document.querySelectorAll('.soundList__item')].map((li) => {
-          const a = li.querySelector('a.soundTitle__title');
-          const u = li.querySelector('.soundTitle__username');
-          const d = li.querySelector('meta[itemprop="duration"]');
-          return {
-            title: a ? a.textContent.trim() : '',
-            artist: u ? u.textContent.trim() : '',
-            href: a ? a.getAttribute('href') : '',
-            duration: d ? d.getAttribute('content') : null,
-          };
-        }).filter((x) => x.href && !x.href.includes('/sets/'));
-        let single = [];
-        if (!setItems.length && !listItems.length) {
-          const t = document.querySelector('.soundTitle__title');
-          if (t) single = [{ title: t.textContent.trim(), artist: owner, href: location.pathname }];
-        }
-        return { pageTitle: String(pageTitle).trim(), items: setItems.length ? setItems : listItems.length ? listItems : single };
-      })();
-    `);
-    const tracks = ((data?.items || []) as any[])
-      .map((x) => track(x.title, x.artist, null, x.duration ? parseIsoDuration(x.duration) : null))
-      .filter(nonNull);
-    if (!tracks.length) {
-      throw new ImportError(
-        likesPage ? "Не удалось прочитать лайки SoundCloud — войдите в аккаунт заново" : "На странице SoundCloud не найдено треков"
-      );
+    cap.goto(pageUrl);
+    const likes = wantLikes ? await cap.waitFor((reqs) => reqs.find((r) => SC_LIKES.test(r.url)), 25_000) : null;
+    const any = likes || (await cap.waitFor((reqs) => reqs.find((r) => soundcloudClientId(r.url)), 20_000));
+    const clientId = any ? soundcloudClientId(any.url) : null;
+    if (!clientId) throw new ImportError("SoundCloud не ответил — проверьте интернет и попробуйте ещё раз");
+    let auth: string | null = null;
+    for (const r of cap.requests) {
+      const h = Object.entries(r.headers).find(([k]) => k.toLowerCase() === "authorization");
+      if (h && h[1].startsWith("OAuth ")) auth = h[1];
     }
-    return {
-      id: `soundcloud:${url}`,
-      service: "soundcloud",
-      kind: likesPage ? "likes" : "playlist",
-      name: data?.pageTitle?.replace(/\s*\|\s*SoundCloud.*$/i, "") || "SoundCloud",
-      tracks,
-    };
+    return { clientId, auth, likesUrl: likes?.url ?? null };
   } finally {
-    if (!win.isDestroyed()) win.destroy();
+    cap.close();
   }
+}
+
+function soundcloudApi(rawUrl: string, ctx: ScContext): Promise<any> {
+  const url = new URL(rawUrl);
+  url.searchParams.set("client_id", ctx.clientId);
+  return getJson(url.toString(), ctx.auth ? { Authorization: ctx.auth } : {});
+}
+
+async function soundcloudLikes(firstUrl: string, ctx: ScContext): Promise<ImportedTrack[]> {
+  const first = new URL(firstUrl);
+  first.searchParams.set("limit", "200");
+  first.searchParams.set("linked_partitioning", "1");
+  first.searchParams.delete("offset");
+  const out: ImportedTrack[] = [];
+  let next: string | null = first.toString();
+  for (let page = 0; next && page < 100 && out.length < 10_000; page++) {
+    const data: any = await soundcloudApi(next, ctx);
+    for (const it of data?.collection || []) {
+      const t = it?.track ? soundcloudTrack(it.track) : null; // liked playlists are skipped
+      if (t) out.push(t);
+    }
+    next = typeof data?.next_href === "string" && data.next_href ? data.next_href : null;
+  }
+  return out;
+}
+
+/** A playlist's tracks; SoundCloud sends only ids for most of them, fetched in batches. */
+async function soundcloudPlaylistTracks(pl: any, ctx: ScContext): Promise<ImportedTrack[]> {
+  const items: any[] = Array.isArray(pl?.tracks) ? pl.tracks : [];
+  const missing = items.filter((t) => typeof t?.title !== "string" && t?.id).map((t) => t.id);
+  const full = new Map<number, any>();
+  for (let i = 0; i < missing.length; i += 50) {
+    const batch = await soundcloudApi(
+      `https://api-v2.soundcloud.com/tracks?ids=${missing.slice(i, i + 50).join(",")}`,
+      ctx
+    ).catch(() => []);
+    for (const t of Array.isArray(batch) ? batch : []) full.set(t.id, t);
+  }
+  return items.map((t) => soundcloudTrack(typeof t?.title === "string" ? t : full.get(t?.id))).filter(nonNull);
+}
+
+/** Set, track, profile or likes link. A bare profile link means that person's likes. */
+async function soundcloudLink(url: URL): Promise<ImportedCollection> {
+  const parts = url.pathname.split("/").filter(Boolean);
+  const isProfile = url.hostname !== "on.soundcloud.com" && parts.length === 1;
+  const isLikes = parts[parts.length - 1] === "likes";
+
+  if (isProfile || isLikes) {
+    const user = parts[0];
+    const ctx = await soundcloudContext(`https://soundcloud.com/${user}/likes`, true);
+    let likesUrl = ctx.likesUrl;
+    if (!likesUrl) {
+      const u = await soundcloudApi(
+        `https://api-v2.soundcloud.com/resolve?url=${encodeURIComponent(`https://soundcloud.com/${user}`)}`,
+        ctx
+      );
+      if (u?.kind !== "user" || !u.id) throw new ImportError("Профиль SoundCloud не найден");
+      likesUrl = `https://api-v2.soundcloud.com/users/${u.id}/likes`;
+    }
+    const tracks = await soundcloudLikes(likesUrl, ctx);
+    if (!tracks.length) throw new ImportError("У этого профиля нет открытых лайков");
+    return { id: `soundcloud:likes:${user}`, service: "soundcloud", kind: "likes", name: `SoundCloud — лайки ${user}`, tracks };
+  }
+
+  const ctx = await soundcloudContext(url.toString(), false);
+  const item = await soundcloudApi(`https://api-v2.soundcloud.com/resolve?url=${encodeURIComponent(url.toString())}`, ctx).catch(
+    (err) => {
+      if (String(err?.message).includes("404")) throw new ImportError("Такой страницы на SoundCloud нет — проверьте ссылку");
+      throw err;
+    }
+  );
+  if (item?.kind === "playlist" || item?.kind === "system-playlist") {
+    const tracks = await soundcloudPlaylistTracks(item, ctx);
+    if (!tracks.length) throw new ImportError("В этом плейлисте SoundCloud нет доступных треков");
+    return { id: `soundcloud:playlist:${item.id}`, service: "soundcloud", kind: "playlist", name: item.title || "SoundCloud", tracks };
+  }
+  if (item?.kind === "track") {
+    const t = soundcloudTrack(item);
+    if (t) return { id: `soundcloud:track:${item.id}`, service: "soundcloud", kind: "playlist", name: item.title, tracks: [t] };
+  }
+  throw new ImportError("Поддерживаются ссылки SoundCloud на сет, трек, профиль или лайки");
 }
