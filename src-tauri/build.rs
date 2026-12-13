@@ -23,6 +23,12 @@ const COMMANDS: &[&str] = &[
     "yt_synced_playlists",
     "yt_account",
     "lyrics_fetch",
+    "island_apply",
+    "island_toggle",
+    "island_set_rect",
+    "island_set_hold",
+    "island_set_ignore",
+    "island_action",
 ];
 
 fn main() {

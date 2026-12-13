@@ -126,23 +126,26 @@ fn on_music_page(w: &WebviewWindow) -> Option<Url> {
     w.url().ok().filter(|u| u.host_str() == Some("music.youtube.com"))
 }
 
+/// Playback state goes to the main window and the Dynamic Island.
 fn emit_state(app: &AppHandle, pb: &Playback) {
     let _ = app.emit_to("main", "playback-state", pb);
+    let _ = app.emit_to(crate::island::LABEL, "playback-state", pb);
 }
 
 fn emit_tick(app: &AppHandle, pb: &Playback) {
-    let _ = app.emit_to(
-        "main",
-        "playback-tick",
-        json!({
+    let tick = json!({
             "track": pb.track,
             "currentTime": pb.current_time,
             "duration": pb.duration,
             "isPlaying": pb.is_playing,
             "isBuffering": pb.is_buffering,
             "spectrum": pb.spectrum,
-        }),
-    );
+    });
+    let _ = app.emit_to("main", "playback-tick", &tick);
+    // A hidden island does not need two ticks a second; its first tick after showing resyncs.
+    if crate::island::is_visible(app) {
+        let _ = app.emit_to(crate::island::LABEL, "playback-tick", &tick);
+    }
 }
 
 fn create_window(app: &AppHandle, warmup: Option<&str>) -> tauri::Result<()> {

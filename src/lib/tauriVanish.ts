@@ -12,7 +12,7 @@
  * loads, and must load after window.vanish is set. Types only.
  */
 import { invoke } from "@tauri-apps/api/core";
-import { listen, type UnlistenFn } from "@tauri-apps/api/event";
+import { emit, emitTo, listen, type UnlistenFn } from "@tauri-apps/api/event";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { openUrl } from "@tauri-apps/plugin-opener";
 import type { AppSettings, CustomPlaylist, LibraryData, PlaybackState, Track } from "../types/music";
@@ -72,8 +72,12 @@ async function loadLibrary(): Promise<LibraryData> {
   return library;
 }
 
+/** The main window owns the library file; other windows (the island) only read their copy. */
+const isMainWindow = () => getCurrentWindow().label === "main";
+
 async function changeLibrary(mutate: (lib: LibraryData) => void): Promise<LibraryData> {
   const lib = await loadLibrary();
+  if (!isMainWindow()) return structuredClone(lib);
   mutate(lib);
   await invoke("store_set", { name: "library", value: lib });
   const copy = structuredClone(lib);
@@ -109,6 +113,7 @@ function initPlayer(): Promise<PlaybackState> {
     playerReady = (async () => {
       const [lib, s] = await Promise.all([loadLibrary(), readSettings()]);
       const last = lib.lastSession;
+      if (isMainWindow()) void invoke("island_apply", { config: s.island }).catch(() => {});
       return invoke<PlaybackState>("player_init", {
         track: last.track ?? null,
         positionSec: last.positionSec || 0,
@@ -150,8 +155,6 @@ function on(channel: string, listener: (payload: any) => void): () => void {
 
 // ───────────── the API ─────────────
 
-const notYet = async () => {};
-
 export function createTauriVanish(): VanishApi {
   const win = getCurrentWindow();
   return {
@@ -160,6 +163,8 @@ export function createTauriVanish(): VanishApi {
       await invoke("store_set", { name: "settings", value: settings });
       settingsCache = structuredClone(settings);
       await invoke("player_set_options", { normalize: Boolean(settings.normalizeVolume), language: settings.language });
+      await invoke("island_apply", { config: settings.island });
+      void emitTo("island", "settings-updated", settings);
       return settings;
     },
     getLibrary: async () => structuredClone(await loadLibrary()),
@@ -222,6 +227,7 @@ export function createTauriVanish(): VanishApi {
       const s = await readSettings();
       settingsCache = { ...s, equalizer: eq };
       await invoke("store_set", { name: "settings", value: settingsCache });
+      void emitTo("island", "settings-updated", settingsCache);
       return eq;
     },
     syncUiMetadata: (meta) => playerCall("player_sync_meta", { meta }),
@@ -304,12 +310,19 @@ export function createTauriVanish(): VanishApi {
     importCancel: async () => true,
     importSave: async () => ({ ok: false, error: "Импорт появится в следующей версии Tauri-сборки" }),
 
-    // Phase 2: Dynamic Island window
-    toggleIsland: async () => false,
-    setIslandIgnoreMouse: () => {},
-    setIslandRect: () => {},
-    setIslandHold: () => {},
-    islandAction: notYet,
+    // Dynamic Island window (src-tauri/src/island.rs)
+    async toggleIsland() {
+      const visible = await invoke<boolean>("island_toggle");
+      const s = await readSettings();
+      settingsCache = { ...s, island: { ...s.island, enabled: visible } };
+      await invoke("store_set", { name: "settings", value: settingsCache });
+      void emit("settings-updated", settingsCache);
+      return visible;
+    },
+    setIslandIgnoreMouse: (ignore) => void invoke("island_set_ignore", { ignore }).catch(() => {}),
+    setIslandRect: (rect) => void invoke("island_set_rect", { rect }).catch(() => {}),
+    setIslandHold: (hold) => void invoke("island_set_hold", { hold }).catch(() => {}),
+    islandAction: (action) => invoke("island_action", { action }),
 
     minimizeWindow: () => void win.minimize(),
     toggleMaximizeWindow: () => void win.toggleMaximize(),

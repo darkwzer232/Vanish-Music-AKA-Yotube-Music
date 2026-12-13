@@ -3,5 +3,6 @@ import { createTauriVanish, installWindowDrag, isTauri } from "./lib/tauriVanish
 
 if (isTauri() && !window.vanish) {
   window.vanish = createTauriVanish();
-  installWindowDrag();
+  // Only the main window is dragged; the Dynamic Island stays where settings put it.
+  if (location.pathname.endsWith("island.html") === false) installWindowDrag();
 }

@@ -2,6 +2,7 @@
 //! See docs/tauri-android-plan.md for the architecture and phases.
 
 mod innertube;
+mod island;
 mod lyrics;
 mod store;
 mod ytm;
@@ -18,6 +19,7 @@ pub fn run() {
             app.manage(Store::new(dir)?);
             app.manage(ytm::Player::default());
             app.manage(lyrics::Lyrics::default());
+            app.manage(island::Island::default());
             Ok(())
         })
         // The hidden player window keeps running: quit with the main window.
@@ -49,6 +51,12 @@ pub fn run() {
             innertube::yt_synced_playlists,
             innertube::yt_account,
             lyrics::lyrics_fetch,
+            island::island_apply,
+            island::island_toggle,
+            island::island_set_rect,
+            island::island_set_hold,
+            island::island_set_ignore,
+            island::island_action,
         ])
         .run(tauri::generate_context!())
         .expect("error while running Vanish Sound");
