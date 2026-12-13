@@ -37,6 +37,7 @@
     "allow-island-set-rect",
     "allow-island-set-hold",
     "allow-island-set-ignore",
-    "allow-island-action"
+    "allow-island-action",
+    "allow-desktop-apply"
   ]
 }

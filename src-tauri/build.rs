@@ -29,6 +29,7 @@ const COMMANDS: &[&str] = &[
     "island_set_hold",
     "island_set_ignore",
     "island_action",
+    "desktop_apply",
 ];
 
 fn main() {

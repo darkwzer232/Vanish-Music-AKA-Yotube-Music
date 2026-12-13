@@ -113,7 +113,10 @@ function initPlayer(): Promise<PlaybackState> {
     playerReady = (async () => {
       const [lib, s] = await Promise.all([loadLibrary(), readSettings()]);
       const last = lib.lastSession;
-      if (isMainWindow()) void invoke("island_apply", { config: s.island }).catch(() => {});
+      if (isMainWindow()) {
+        void invoke("island_apply", { config: s.island }).catch(() => {});
+        void applyDesktop(s);
+      }
       return invoke<PlaybackState>("player_init", {
         track: last.track ?? null,
         positionSec: last.positionSec || 0,
@@ -155,7 +158,20 @@ function on(channel: string, listener: (payload: any) => void): () => void {
 
 // ───────────── the API ─────────────
 
+/** Hotkeys, tray language and "close to tray" (src-tauri/src/desktop.rs; Windows only). */
+function applyDesktop(s: AppSettings): Promise<void> {
+  const options = { hotkeys: s.hotkeys, minimizeToTray: s.minimizeToTray, language: s.language };
+  return invoke<void>("desktop_apply", { options }).catch(() => {});
+}
+
 export function createTauriVanish(): VanishApi {
+  const api = createApi();
+  // The island hotkey and the tray's island item: the main window toggles and saves the setting.
+  if (isMainWindow()) void listen("island-toggle-request", () => void api.toggleIsland());
+  return api;
+}
+
+function createApi(): VanishApi {
   const win = getCurrentWindow();
   return {
     getSettings: async () => structuredClone(await readSettings()),
@@ -164,6 +180,7 @@ export function createTauriVanish(): VanishApi {
       settingsCache = structuredClone(settings);
       await invoke("player_set_options", { normalize: Boolean(settings.normalizeVolume), language: settings.language });
       await invoke("island_apply", { config: settings.island });
+      await applyDesktop(settings);
       void emitTo("island", "settings-updated", settings);
       return settings;
     },

@@ -1,6 +1,8 @@
 //! Vanish Sound on Tauri 2: Rust core shared by Windows and Android.
 //! See docs/tauri-android-plan.md for the architecture and phases.
 
+#[cfg(desktop)]
+mod desktop;
 mod innertube;
 mod island;
 mod lyrics;
@@ -20,12 +22,28 @@ pub fn run() {
             app.manage(ytm::Player::default());
             app.manage(lyrics::Lyrics::default());
             app.manage(island::Island::default());
+            #[cfg(desktop)]
+            {
+                app.handle().plugin(tauri_plugin_global_shortcut::Builder::new().build())?;
+                app.manage(desktop::Desktop::default());
+                desktop::setup_tray(app.handle())?;
+            }
             Ok(())
         })
-        // The hidden player window keeps running: quit with the main window.
         .on_window_event(|window, event| {
-            if window.label() == "main" && matches!(event, WindowEvent::Destroyed) {
-                window.app_handle().exit(0);
+            if window.label() != "main" {
+                return;
+            }
+            match event {
+                // "Minimize to tray": closing the window hides it; the tray menu quits.
+                #[cfg(desktop)]
+                WindowEvent::CloseRequested { api, .. } if desktop::hide_on_close(window.app_handle()) => {
+                    api.prevent_close();
+                    let _ = window.hide();
+                }
+                // The hidden player window keeps running: quit with the main window.
+                WindowEvent::Destroyed => window.app_handle().exit(0),
+                _ => {}
             }
         })
         .invoke_handler(tauri::generate_handler![
@@ -57,6 +75,8 @@ pub fn run() {
             island::island_set_hold,
             island::island_set_ignore,
             island::island_action,
+            #[cfg(desktop)]
+            desktop::desktop_apply,
         ])
         .run(tauri::generate_context!())
         .expect("error while running Vanish Sound");
