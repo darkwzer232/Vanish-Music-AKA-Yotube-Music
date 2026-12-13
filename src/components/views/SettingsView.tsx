@@ -17,6 +17,7 @@ import { useShallow } from "zustand/react/shallow";
 import { useT } from "../../i18n/translations";
 import { api } from "../../lib/bridge";
 import { SyncSettings } from "./SyncSettings";
+import { isMobile } from "../../lib/platform";
 import type { AppSettings, ThemeId } from "../../types/music";
 
 const THEMES: { id: ThemeId; name: string; preview: string }[] = [
@@ -82,6 +83,7 @@ export const SettingsView: React.FC = () => {
   }, [settings]);
 
   useEffect(() => {
+    if (isMobile) return;
     void api.getDiscordStatus().then(setDiscordStatus);
     return api.listenEvent<{ connected: boolean; username: string | null; error: string | null }>(
       "discord-status",
@@ -117,7 +119,20 @@ export const SettingsView: React.FC = () => {
         </button>
       </div>
 
-      {/* Google Account Section */}
+      {/* Google Account Section: Google blocks sign-in inside apps on phones. */}
+      {isMobile ? (
+      <section className="settings-group">
+        <div className="settings-group-title">
+          <UserCheck size={16} style={{ color: "var(--accent)" }} />
+          {isEn ? "Google Account" : "Аккаунт Google"}
+        </div>
+        <div className="setting-desc" style={{ lineHeight: 1.5 }}>
+          {isEn
+            ? "Google does not allow signing in inside apps on phones. Music plays without an account. Your likes and playlists come from the computer through sync below."
+            : "Google не даёт входить в аккаунт внутри приложений на телефоне. Музыка играет и без аккаунта. Лайки и плейлисты приходят с компьютера через синхронизацию ниже."}
+        </div>
+      </section>
+      ) : (
       <section className="settings-group">
         <div className="settings-group-title">
           <UserCheck size={16} style={{ color: "var(--accent)" }} />
@@ -216,6 +231,7 @@ export const SettingsView: React.FC = () => {
           )}
         </div>
       </section>
+      )}
 
       {/* Appearance */}
       <section className="settings-group">
@@ -302,7 +318,8 @@ export const SettingsView: React.FC = () => {
         </div>
       </section>
 
-      {/* Dynamic Island */}
+      {/* Dynamic Island, Discord: Windows only */}
+      {!isMobile && (<>
       <section className="settings-group">
         <div className="settings-group-title">
           <Sparkles size={16} style={{ color: "var(--accent)" }} />
@@ -434,10 +451,12 @@ export const SettingsView: React.FC = () => {
           </div>
         </div>
       </section>
+      </>)}
 
       <SyncSettings draft={draft} setDraft={setDraft} saveSettings={saveSettings} isEn={isEn} />
 
-      {/* Global Hotkeys */}
+      {/* Global Hotkeys: Windows only */}
+      {!isMobile && (
       <section className="settings-group">
         <div className="settings-group-title">
           <Keyboard size={16} style={{ color: "var(--accent)" }} />
@@ -469,6 +488,7 @@ export const SettingsView: React.FC = () => {
           </div>
         ))}
       </section>
+      )}
 
       {/* System */}
       <section className="settings-group" style={{ borderBottom: "none" }}>
@@ -477,6 +497,7 @@ export const SettingsView: React.FC = () => {
           {t.secSystem}
         </div>
 
+        {!isMobile && (
         <div className="setting-row">
           <div className="setting-text">
             <span className="setting-label">{t.trayLabel}</span>
@@ -487,6 +508,7 @@ export const SettingsView: React.FC = () => {
             onChange={(minimizeToTray) => setDraft({ ...draft, minimizeToTray })}
           />
         </div>
+        )}
 
         <div className="setting-row">
           <div className="setting-text">
@@ -518,6 +540,7 @@ export const SettingsView: React.FC = () => {
           />
         </div>
 
+        {!isMobile && (<>
         <div className="setting-row">
           <span className="setting-label">{t.updatesRepoLabel}</span>
           <input
@@ -539,6 +562,7 @@ export const SettingsView: React.FC = () => {
             <RefreshCw size={14} /> {t.checkUpdatesBtn}
           </button>
         </div>
+        </>)}
       </section>
     </div>
   );

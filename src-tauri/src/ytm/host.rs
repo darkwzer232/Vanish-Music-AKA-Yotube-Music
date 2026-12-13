@@ -6,7 +6,8 @@ use tauri::{AppHandle, Url};
 
 /// What `create` needs: first URL, profile folder (Windows), browser flags (Windows),
 /// the agent script run at document start, and the page-loaded callback.
-#[cfg_attr(mobile, allow(dead_code))]
+// Some fields are read on one platform only.
+#[allow(dead_code)]
 pub struct Spec<'a> {
     pub url: Url,
     pub profile: std::path::PathBuf,
@@ -15,6 +16,20 @@ pub struct Spec<'a> {
     pub on_ready: fn(&AppHandle, &Url),
     /// Windows only: the user closed the window (sign-in finished or given up).
     pub on_close: fn(&AppHandle),
+    /// Android only: a button of the media notification ("play", "pause", "next_track",
+    /// "prev_track", "seek:<seconds>").
+    pub on_media: fn(&AppHandle, &str),
+}
+
+/// What the media notification shows (Android; Windows has its own media controls).
+#[cfg_attr(desktop, allow(dead_code))]
+pub struct NowPlaying<'a> {
+    pub title: &'a str,
+    pub artist: &'a str,
+    pub art: &'a str,
+    pub playing: bool,
+    pub position: f64,
+    pub duration: f64,
 }
 
 pub use imp::*;
@@ -65,6 +80,8 @@ mod imp {
         });
         Ok(())
     }
+
+    pub fn now_playing(_app: &AppHandle, _np: super::NowPlaying<'_>) {}
 
     impl Page {
         pub fn eval(&self, js: String) {
@@ -121,15 +138,14 @@ mod imp {
     use tauri::plugin::{Builder, PluginHandle, TauriPlugin};
     use tauri::{AppHandle, Manager, Url, Wry};
 
-    /// Desktop Chrome: the agent script is written for YouTube Music's desktop page.
-    const USER_AGENT: &str =
-        "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36";
 
     struct Host {
         handle: PluginHandle<Wry>,
         /// Last URL seen by the watcher: `url()` must not block (it is read with locks held).
         url: Mutex<Option<Url>>,
         created: Mutex<bool>,
+        /// Last notification sent: (track, playing, duration, position, when).
+        shown: Mutex<Option<(String, bool, u64, f64, std::time::Instant)>>,
     }
 
     /// Registers YtmHostPlugin.kt. Its commands get no capability, so only Rust can call them.
@@ -137,7 +153,7 @@ mod imp {
         Builder::new("ytmhost")
             .setup(|app, api| {
                 let handle = api.register_android_plugin("com.vanishsound.app", "YtmHostPlugin")?;
-                app.manage(Host { handle, url: Mutex::new(None), created: Mutex::new(false) });
+                app.manage(Host { handle, url: Mutex::new(None), created: Mutex::new(false), shown: Mutex::new(None) });
                 Ok(())
             })
             .build()
@@ -173,6 +189,42 @@ mod imp {
     struct PageState {
         url: String,
         loads: u64,
+        #[serde(default)]
+        actions: Vec<String>,
+    }
+
+    /// Updates the media notification when something it shows changed: track, play/pause,
+    /// duration, or a jump in position (Android moves the bar by itself while playing).
+    pub fn now_playing(app: &AppHandle, np: super::NowPlaying<'_>) {
+        let Some(h) = host(app) else { return };
+        if np.title.is_empty() {
+            return;
+        }
+        let now = std::time::Instant::now();
+        let key = format!("{}\u{1}{}", np.title, np.artist);
+        let dur = np.duration.max(0.0).round() as u64;
+        {
+            let mut shown = h.shown.lock().unwrap_or_else(|e| e.into_inner());
+            if let Some((k, playing, d, pos, at)) = shown.as_ref() {
+                let expected = if *playing { pos + at.elapsed().as_secs_f64() } else { *pos };
+                if *k == key && *playing == np.playing && *d == dur && (np.position - expected).abs() < 3.0 {
+                    return;
+                }
+            }
+            *shown = Some((key, np.playing, dur, np.position, now));
+        }
+        fire(
+            app,
+            "media",
+            json!({
+                "title": np.title,
+                "artist": np.artist,
+                "art": np.art,
+                "playing": np.playing,
+                "positionMs": (np.position.max(0.0) * 1000.0) as u64,
+                "durationMs": dur * 1000,
+            }),
+        );
     }
 
     pub fn create(app: &AppHandle, spec: Spec<'_>) -> tauri::Result<()> {
@@ -185,14 +237,17 @@ mod imp {
             *created = true;
         }
         *h.url.lock().unwrap_or_else(|e| e.into_inner()) = Some(spec.url.clone());
-        fire(app, "create", json!({ "url": spec.url.as_str(), "script": spec.script, "userAgent": USER_AGENT }));
+        fire(app, "create", json!({ "url": spec.url.as_str(), "script": spec.script }));
         // Page loads and in-page navigation: poll the plugin (it cannot call Rust by itself).
-        let (app, on_ready) = (app.clone(), spec.on_ready);
+        let (app, on_ready, on_media) = (app.clone(), spec.on_ready, spec.on_media);
         std::thread::spawn(move || {
             let mut seen = 0;
             loop {
                 std::thread::sleep(Duration::from_millis(300));
                 let Some(st) = call::<PageState>(&app, "state", json!({})) else { continue };
+                for a in &st.actions {
+                    on_media(&app, a);
+                }
                 let Ok(url) = Url::parse(&st.url) else { continue };
                 if let Some(h) = host(&app) {
                     *h.url.lock().unwrap_or_else(|e| e.into_inner()) = Some(url.clone());

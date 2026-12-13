@@ -3,6 +3,7 @@ package com.vanishsound.app
 import android.annotation.SuppressLint
 import android.app.Activity
 import android.graphics.Bitmap
+import android.view.View
 import android.view.ViewGroup
 import android.webkit.CookieManager
 import android.webkit.WebChromeClient
@@ -17,6 +18,7 @@ import app.tauri.annotation.Command
 import app.tauri.annotation.InvokeArg
 import app.tauri.annotation.TauriPlugin
 import app.tauri.plugin.Invoke
+import app.tauri.plugin.JSArray
 import app.tauri.plugin.JSObject
 import app.tauri.plugin.Plugin
 
@@ -38,6 +40,16 @@ class JsArgs {
 }
 
 @InvokeArg
+class MediaArgs {
+  var title: String = ""
+  var artist: String = ""
+  var art: String = ""
+  var playing: Boolean = false
+  var positionMs: Long = 0
+  var durationMs: Long = 0
+}
+
+@InvokeArg
 class ShowArgs {
   var visible: Boolean = false
 }
@@ -54,6 +66,31 @@ private val AGENT_ORIGINS = setOf(
   "https://consent.google.com",
 )
 
+/**
+ * Keeps playing when the app is hidden: Chromium pauses media of a WebView whose window it
+ * thinks is hidden, so this view always reports its window as visible.
+ */
+private class AlwaysVisibleWebView(ctx: Activity) : WebView(ctx) {
+  override fun onWindowVisibilityChanged(visibility: Int) {
+    super.onWindowVisibilityChanged(View.VISIBLE)
+  }
+}
+
+/** The page side of the same: YouTube Music pauses itself when the page turns hidden. */
+private const val ALWAYS_VISIBLE = """
+(() => {
+  try {
+    Object.defineProperty(Document.prototype, "hidden", { get: () => false, configurable: true });
+    Object.defineProperty(Document.prototype, "visibilityState", { get: () => "visible", configurable: true });
+    const stop = (e) => e.stopImmediatePropagation();
+    document.addEventListener("visibilitychange", stop, true);
+    window.addEventListener("visibilitychange", stop, true);
+    window.addEventListener("pagehide", stop, true);
+    window.addEventListener("blur", stop, true);
+  } catch (_) {}
+})();
+"""
+
 @TauriPlugin
 class YtmHostPlugin(private val activity: Activity) : Plugin(activity) {
   private var web: WebView? = null
@@ -63,8 +100,9 @@ class YtmHostPlugin(private val activity: Activity) : Plugin(activity) {
   @Volatile private var currentUrl = ""
   @Volatile private var loads = 0
 
-  private val hidden = FrameLayout.LayoutParams(2, 2)
-  private val shown = FrameLayout.LayoutParams(
+  // Full size even when hidden: YouTube Music's player does not load in a tiny viewport.
+  // "Hidden" means under the app's own page, which covers it.
+  private fun full() = FrameLayout.LayoutParams(
     ViewGroup.LayoutParams.MATCH_PARENT,
     ViewGroup.LayoutParams.MATCH_PARENT,
   )
@@ -74,7 +112,7 @@ class YtmHostPlugin(private val activity: Activity) : Plugin(activity) {
   @SuppressLint("SetJavaScriptEnabled")
   private fun ensure(args: CreateArgs): WebView {
     web?.let { return it }
-    val w = WebView(activity)
+    val w = AlwaysVisibleWebView(activity)
     w.settings.apply {
       javaScriptEnabled = true
       domStorageEnabled = true
@@ -83,7 +121,7 @@ class YtmHostPlugin(private val activity: Activity) : Plugin(activity) {
     }
     CookieManager.getInstance().setAcceptCookie(true)
     CookieManager.getInstance().setAcceptThirdPartyCookies(w, true)
-    script = args.script
+    script = ALWAYS_VISIBLE + "\n" + args.script
     if (WebViewFeature.isFeatureSupported(WebViewFeature.DOCUMENT_START_SCRIPT)) {
       WebViewCompat.addDocumentStartJavaScript(w, script, AGENT_ORIGINS)
       startScript = true
@@ -111,8 +149,12 @@ class YtmHostPlugin(private val activity: Activity) : Plugin(activity) {
       }
     }
     w.webChromeClient = WebChromeClient()
+    // The view is never on screen: keep its renderer at full priority anyway (sound, buffering).
+    if (android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.O) {
+      w.setRendererPriorityPolicy(WebView.RENDERER_PRIORITY_IMPORTANT, false)
+    }
     // Behind the app's page: plays sound, never seen, never touched.
-    root().addView(w, 0, hidden)
+    root().addView(w, 0, full())
     web = w
     return w
   }
@@ -156,7 +198,18 @@ class YtmHostPlugin(private val activity: Activity) : Plugin(activity) {
       put("url", currentUrl)
       put("loads", loads)
       put("exists", web != null)
+      val pressed = JSArray()
+      while (true) pressed.put(MediaService.actions.poll() ?: break)
+      put("actions", pressed)
     })
+  }
+
+  /** The media notification; it also keeps the app playing with the screen off. */
+  @Command
+  fun media(invoke: Invoke) {
+    val a = invoke.parseArgs(MediaArgs::class.java)
+    MediaService.update(activity, NowPlaying(a.title, a.artist, a.art, a.playing, a.positionMs, a.durationMs))
+    invoke.resolve()
   }
 
   @Command
@@ -172,7 +225,7 @@ class YtmHostPlugin(private val activity: Activity) : Plugin(activity) {
     activity.runOnUiThread {
       web?.let { w ->
         root().removeView(w)
-        if (args.visible) root().addView(w, shown) else root().addView(w, 0, hidden)
+        if (args.visible) root().addView(w, full()) else root().addView(w, 0, full())
         if (args.visible) w.requestFocus()
       }
       invoke.resolve()

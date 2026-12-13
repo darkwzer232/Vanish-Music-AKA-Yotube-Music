@@ -137,6 +137,20 @@ fn emit_state(app: &AppHandle, pb: &Playback) {
 /// Discord status and device sync follow the player (both throttle themselves).
 fn tell_listeners(app: &AppHandle, pb: &Playback) {
     crate::sync::on_playback(app, pb.track.as_ref(), pb.is_playing, pb.current_time);
+    if let Some(t) = &pb.track {
+        let s = |k: &str| t.get(k).and_then(Value::as_str).unwrap_or_default();
+        host::now_playing(
+            app,
+            host::NowPlaying {
+                title: s("title"),
+                artist: s("artist"),
+                art: s("thumbnail"),
+                playing: pb.is_playing,
+                position: pb.current_time,
+                duration: pb.duration,
+            },
+        );
+    }
     #[cfg(desktop)]
     crate::discord::on_playback(app, pb.track.as_ref(), pb.is_playing, pb.current_time, pb.duration);
     #[cfg(not(desktop))]
@@ -177,7 +191,15 @@ fn create_window(app: &AppHandle, warmup: Option<&str>) -> tauri::Result<()> {
     }
     host::create(
         app,
-        host::Spec { url, profile, browser_args: &args, script: AGENT, on_ready: on_page_ready, on_close: finish_login },
+        host::Spec {
+            url,
+            profile,
+            browser_args: &args,
+            script: AGENT,
+            on_ready: on_page_ready,
+            on_close: finish_login,
+            on_media,
+        },
     )
 }
 
@@ -268,22 +290,49 @@ fn on_snapshot(app: &AppHandle, raw: &str) {
                 s.pb.ad_blocked_count += u64::from(n);
                 state_changed = true;
             }
-            Action::Media(m) => {
-                let act = match m.as_str() {
-                    "play" if !is_playing => Some("play_pause"),
-                    "pause" if is_playing => Some("play_pause"),
-                    "next_track" => Some("next_track"),
-                    "prev_track" => Some("prev_track"),
-                    _ => None,
-                };
-                if let Some(act) = act {
-                    let _ = app.emit_to("main", "hotkey-action", act);
-                }
-            }
+            Action::Media(m) => media_key(app, &m, is_playing),
         }
     }
     if state_changed {
         emit_state(app, &s.pb);
+    }
+}
+
+/// Windows media keys (through the page's media session): the UI owns the queue.
+fn media_key(app: &AppHandle, m: &str, is_playing: bool) {
+    let act = match m {
+        "play" if !is_playing => Some("play_pause"),
+        "pause" if is_playing => Some("play_pause"),
+        "next_track" => Some("next_track"),
+        "prev_track" => Some("prev_track"),
+        _ => None,
+    };
+    if let Some(act) = act {
+        let _ = app.emit_to("main", "hotkey-action", act);
+    }
+}
+
+/// Android notification buttons. Play, pause and seek run here, so they work while the app's
+/// page sleeps in the background; next and previous need the UI's queue.
+fn on_media(app: &AppHandle, m: &str) {
+    let player = app.state::<Player>();
+    if let Some(sec) = m.strip_prefix("seek:").and_then(|v| v.parse::<f64>().ok()) {
+        seek_to(app, &player, sec);
+        return;
+    }
+    match m {
+        "play" | "pause" => {
+            let want = m == "play";
+            let app = app.clone();
+            tauri::async_runtime::spawn(async move {
+                let player = app.state::<Player>();
+                let _ = player_toggle(app.clone(), player, Some(want)).await;
+            });
+        }
+        _ => {
+            let is_playing = player.lock().pb.is_playing;
+            media_key(app, m, is_playing);
+        }
     }
 }
 
@@ -498,6 +547,12 @@ pub async fn player_toggle(app: AppHandle, player: State<'_, Player>, want_playi
 
 #[tauri::command]
 pub async fn player_seek(app: AppHandle, player: State<'_, Player>, seconds: f64) -> Result<(), String> {
+    seek_to(&app, &player, seconds);
+    Ok(())
+}
+
+fn seek_to(app: &AppHandle, player: &Player, seconds: f64) {
+    let app = app.clone();
     let target = if seconds.is_finite() { seconds.max(0.0) } else { 0.0 };
     let mut s = player.lock();
     s.pb.current_time = target;
@@ -507,7 +562,6 @@ pub async fn player_seek(app: AppHandle, player: State<'_, Player>, seconds: f64
     let playing = s.ctl.playing;
     drop(s);
     agent(&app, &format!("seek({target}, {playing})"));
-    Ok(())
 }
 
 #[tauri::command]
@@ -588,6 +642,14 @@ pub fn player_sync_meta(app: AppHandle, player: State<'_, Player>, meta: Value) 
 /// Show the player window on Google's sign-in page. Closing it (or finishing) reloads the player.
 #[tauri::command]
 pub async fn player_open_login(app: AppHandle, player: State<'_, Player>) -> Result<(), String> {
+    // Phones: Google refuses sign-in inside apps, and the shown page would cover the app with
+    // no way back. The player page stays hidden there.
+    #[cfg(mobile)]
+    {
+        let _ = (app, player);
+        return Err("Google sign-in is not available on phones".into());
+    }
+    #[allow(unreachable_code)]
     create_window(&app, None).map_err(|e| e.to_string())?;
     let w = window(&app).ok_or("player window missing")?;
     player.lock().logging_in = true;
