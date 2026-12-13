@@ -30,6 +30,7 @@
     "allow-yt-collection",
     "allow-yt-radio",
     "allow-yt-synced-playlists",
-    "allow-yt-account"
+    "allow-yt-account",
+    "allow-lyrics-fetch"
   ]
 }

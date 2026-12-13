@@ -269,7 +269,7 @@ export function createTauriVanish(): VanishApi {
       }),
     clearHistory: () => changeLibrary((lib) => void (lib.history = [])),
 
-    fetchLyrics: async (payload) => ({ trackId: payload.trackId, synced: [], plain: null, source: "none", instrumental: false }),
+    fetchLyrics: (payload) => invoke("lyrics_fetch", { payload }),
     getDiscordStatus: async () => ({ connected: false, username: null, error: null }),
     reconnectDiscord: async () => ({ connected: false, username: null, error: null }),
 

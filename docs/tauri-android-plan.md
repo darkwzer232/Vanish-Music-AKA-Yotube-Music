@@ -68,7 +68,7 @@ Flow:
    Google sign-in opens in the player window itself; untested with a real account yet.
    Debug builds: `VANISH_YTM_CDP_PORT=9333` exposes the player page over DevTools protocol.
 2. **Feature parity (Windows)**: search/home/collections via innertube from Rust (done:
-   `src-tauri/src/innertube`, tested on captured responses and checked against the Electron parser), lyrics, EQ,
+   `src-tauri/src/innertube`, tested on captured responses and checked against the Electron parser), lyrics (done: `src-tauri/src/lyrics.rs`), EQ,
    Dynamic Island, media keys, tray, import, updates. Replace Electron in releases.
 3. **Sync**: Supabase project, sign-in screen, library sync, playback hand-off.
 4. **Android**: `tauri android init`, foreground PlayerService + MediaSession, mobile layout,

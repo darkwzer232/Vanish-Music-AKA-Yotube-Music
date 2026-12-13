@@ -22,6 +22,7 @@ const COMMANDS: &[&str] = &[
     "yt_radio",
     "yt_synced_playlists",
     "yt_account",
+    "lyrics_fetch",
 ];
 
 fn main() {
