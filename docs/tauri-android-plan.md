@@ -9,7 +9,7 @@ Platforms: Windows and Android. iOS, iPadOS and macOS are out of scope.
 |---|---|---|
 | App shell | Tauri 2 (Rust core, system WebView) | One code base for Windows and Android; the React UI is reused as is |
 | Sound source | YouTube Music's own web player in a WebView, as in the Electron app | YouTube serves full streams only with a PO token, i.e. after passing its bot protection. We do not bypass that. Its own player is allowed to play. |
-| Sync | Supabase (email sign-in, Postgres, Realtime) | Free tier is enough; Realtime pushes "now playing" to other devices instantly |
+| Sync | Supabase (Google sign-in, Postgres) | Free tier is enough; polling every minute, position every 20 s |
 | Distribution | GitHub Releases: Windows installer + Android APK | Same release workflow as today |
 
 The Electron app stays the shipped version until the Tauri app reaches feature parity.
@@ -25,7 +25,7 @@ src-tauri/                Rust core + Tauri app
   src/ytm/                YouTube Music: innertube search/browse (HTTP from Rust),
                           player WebView control (script injection + telemetry)
   src/library.rs          favorites, playlists, history (JSON on disk)
-  src/sync.rs             Supabase client: auth, library sync, playback hand-off
+  src/sync/               Supabase client: auth, three-way merge, playback hand-off
   src/import/             Spotify / Yandex / SoundCloud import (port of electron/import*)
   gen/android/            Android project (tauri android init)
     PlayerService.kt      foreground service that owns the YouTube Music WebView,
@@ -46,18 +46,20 @@ src-tauri/                Rust core + Tauri app
 
 ### Sync model (Supabase)
 
-Tables (row-level security: each user sees only their own rows):
+Done: `src-tauri/src/sync` and `supabase/schema.sql`; setup steps in [sync-setup.md](sync-setup.md).
+Sign-in is Google through Supabase Auth (PKCE in the system browser, redirect to 127.0.0.1:43822).
 
-- `devices(id, user_id, name, platform, last_seen)`
-- `playback_state(user_id PK, device_id, track jsonb, position_sec, is_playing, queue jsonb, queue_index, updated_at)`
-- `library_items(user_id, kind 'favorite'|'playlist'|'history', id, data jsonb, updated_at, deleted)`
+One table, `sync_documents(user_id, kind, data jsonb, device, version, updated_at)`, with RLS so
+each user sees only their own rows. Kinds: `library` (without `lastSession`), `settings` (without
+this device's own keys) and `session` (what is playing).
 
 Flow:
-1. The playing device writes `playback_state` every ~10 s and on every pause / seek / track change.
-2. Other devices subscribe to it via Realtime. When the app opens and another device was playing in
-   the last hours, it offers "Continue from 2:31 — <track>" and starts the same queue at that second.
-3. Library changes are last-write-wins per item (`updated_at`), with soft deletes.
-
+1. Pull every minute and 3 s after the UI saves; library and settings merge three-way against the
+   last version both sides agreed on (`sync/merge.rs`). Writes name that version, so concurrent
+   writes from two devices are retried, never lost.
+2. The playing device writes `session` every 20 s and on pause / track change. At start the app
+   continues another device's session; while open it offers "Continue here" in the sync settings.
+   Polling instead of Realtime: simpler, and a minute is enough for library changes.
 ## Phases
 
 1. **Foundation (Windows)**: Tauri app runs the existing UI; bridge abstraction; Rust commands for
@@ -74,12 +76,12 @@ Flow:
    Yandex links and accounts: `src-tauri/src/import`; SoundCloud and Spotify without a Client ID still to
    do), update check (done: `src-tauri/src/updates.rs`), Discord status (done:
    `src-tauri/src/discord.rs`). Replace Electron in releases.
-3. **Sync**: Supabase project, sign-in screen, library sync, playback hand-off.
+3. **Sync**: done on Windows (see Sync model). Not yet verified against a real project.
 4. **Android**: `tauri android init`, foreground PlayerService + MediaSession, mobile layout,
    APK in the release workflow.
 
 ## Needs from the user
 
-- Phase 3: a Supabase project (URL + anon key; the anon key is public by design, RLS protects data).
+- Phase 3: a Supabase project with Google sign-in set up (docs/sync-setup.md); URL + publishable key.
 - Phase 4: an Android phone with "install unknown apps" allowed, for testing the APK.
 - Phase 4 build tooling: Android SDK + NDK + JDK 17 (installed by the release workflow in CI; locally optional).

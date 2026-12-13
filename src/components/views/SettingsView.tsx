@@ -16,6 +16,7 @@ import { useAppStore } from "../../store/useAppStore";
 import { useShallow } from "zustand/react/shallow";
 import { useT } from "../../i18n/translations";
 import { api } from "../../lib/bridge";
+import { SyncSettings } from "./SyncSettings";
 import type { AppSettings, ThemeId } from "../../types/music";
 
 const THEMES: { id: ThemeId; name: string; preview: string }[] = [
@@ -433,6 +434,8 @@ export const SettingsView: React.FC = () => {
           </div>
         </div>
       </section>
+
+      <SyncSettings draft={draft} setDraft={setDraft} saveSettings={saveSettings} isEn={isEn} />
 
       {/* Global Hotkeys */}
       <section className="settings-group">

@@ -1,0 +1,39 @@
+//! The browser half of an OAuth sign-in: a one-shot page on 127.0.0.1 that receives the redirect.
+
+use tokio::io::{AsyncReadExt, AsyncWriteExt};
+use tokio::net::TcpListener;
+use reqwest::Url;
+
+/// Waits for the browser to open `path` on this listener, answers with a small page whose
+/// text `page` picks from the URL, and returns that URL. Other paths (favicon...) get a 404.
+pub async fn wait_redirect(listener: &TcpListener, path: &str, page: impl Fn(&Url) -> String) -> Result<Url, String> {
+    loop {
+        let (mut sock, _) = listener.accept().await.map_err(|e| e.to_string())?;
+        let mut buf = vec![0u8; 8192];
+        let n = sock.read(&mut buf).await.unwrap_or(0);
+        let head = String::from_utf8_lossy(&buf[..n]);
+        let target = head.lines().next().and_then(|l| l.split_whitespace().nth(1)).unwrap_or("/");
+        let url = match Url::parse(&format!("http://127.0.0.1{target}")) {
+            Ok(u) if u.path() == path => u,
+            _ => {
+                let _ = sock.write_all(b"HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\nConnection: close\r\n\r\n").await;
+                continue;
+            }
+        };
+        let text = page(&url);
+        let body = format!(
+            "<html><head><meta charset=\"utf-8\"></head><body style=\"font-family:sans-serif;background:#09090b;color:#eee;display:grid;place-items:center;height:100vh\"><h2>{text}</h2></body></html>"
+        );
+        let resp = format!(
+            "HTTP/1.1 200 OK\r\nContent-Type: text/html; charset=utf-8\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+            body.len()
+        );
+        let _ = sock.write_all(resp.as_bytes()).await;
+        return Ok(url);
+    }
+}
+
+/// A query parameter of the redirect.
+pub fn param(url: &Url, key: &str) -> Option<String> {
+    url.query_pairs().find(|(k, _)| k == key).map(|(_, v)| v.into_owned())
+}

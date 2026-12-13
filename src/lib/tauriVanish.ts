@@ -15,7 +15,7 @@ import { invoke } from "@tauri-apps/api/core";
 import { emit, emitTo, listen, type UnlistenFn } from "@tauri-apps/api/event";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { openUrl } from "@tauri-apps/plugin-opener";
-import type { AppSettings, CustomPlaylist, LibraryData, PlaybackState, Track } from "../types/music";
+import type { AppSettings, CustomPlaylist, LibraryData, PlaybackState, SyncStatus, Track } from "../types/music";
 import type { ImportedCollection, ImportSaveRequest } from "../types/import";
 
 type VanishApi = NonNullable<Window["vanish"]>;
@@ -112,6 +112,11 @@ let playerReady: Promise<PlaybackState> | null = null;
 function initPlayer(): Promise<PlaybackState> {
   if (!playerReady) {
     playerReady = (async () => {
+      if (isMainWindow()) {
+        // Continue from the newest session across devices: the first sync may replace it.
+        await invoke("sync_ready").catch(() => {});
+        library = null;
+      }
       const [lib, s] = await Promise.all([loadLibrary(), readSettings()]);
       const last = lib.lastSession;
       if (isMainWindow()) {
@@ -254,8 +259,29 @@ function applyDesktop(s: AppSettings): Promise<void> {
 export function createTauriVanish(): VanishApi {
   const api = createApi();
   // The island hotkey and the tray's island item: the main window toggles and saves the setting.
-  if (isMainWindow()) void listen("island-toggle-request", () => void api.toggleIsland());
+  if (isMainWindow()) {
+    void listen("island-toggle-request", () => void api.toggleIsland());
+    void listen<{ kind: string; data: unknown }>("sync-apply", (e) => void applySynced(e.payload.kind, e.payload.data));
+  }
   return api;
+}
+
+/** Another device's changes, merged and already saved by src-tauri/src/sync: show them. */
+async function applySynced(kind: string, data: unknown) {
+  if (kind === "library") {
+    library = { ...structuredClone(EMPTY_LIBRARY), ...(data as Partial<LibraryData>) };
+    const copy = structuredClone(library);
+    libraryListeners.forEach((fn) => fn(copy));
+  } else if (kind === "settings") {
+    const { DEFAULT_SETTINGS } = await import("./bridge");
+    const s: AppSettings = { ...structuredClone(DEFAULT_SETTINGS), ...(data as Partial<AppSettings>) };
+    settingsCache = s;
+    await invoke("player_set_options", { normalize: Boolean(s.normalizeVolume), language: s.language }).catch(() => {});
+    await invoke("player_set_eq", { equalizer: s.equalizer }).catch(() => {});
+    await invoke("player_set_rate", { rate: s.playbackRate || 1 }).catch(() => {});
+    await applyDesktop(s);
+    void emit("settings-updated", s);
+  }
 }
 
 function createApi(): VanishApi {
@@ -395,6 +421,12 @@ function createApi(): VanishApi {
     cancelExternalGoogleLogin: async () => ({ active: false, browserName: null, status: "idle", message: null }),
     logoutGoogle: async () => { await initPlayer(); return invoke<PlaybackState>("player_logout"); },
     importGoogleCookies: async () => false,
+
+    // Device sync through the user's Supabase project (src-tauri/src/sync)
+    getSyncStatus: () => invoke<SyncStatus>("sync_status"),
+    syncSignIn: () => invoke<SyncStatus>("sync_sign_in"),
+    syncSignOut: () => invoke<SyncStatus>("sync_sign_out"),
+    syncNow: () => invoke<SyncStatus>("sync_now"),
 
     checkUpdates: async () => invoke("check_updates", { repo: (await readSettings()).githubRepo || "" }),
     openExternal: async (url) => {

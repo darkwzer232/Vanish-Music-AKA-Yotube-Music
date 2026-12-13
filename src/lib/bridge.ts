@@ -7,6 +7,7 @@ import type {
   LyricsResponse,
   PlaybackState,
   SearchResponse,
+  SyncStatus,
   Track,
   UpdateInfo,
 } from "../types/music";
@@ -54,6 +55,11 @@ declare global {
       }) => Promise<LyricsResponse>;
       getDiscordStatus: () => Promise<{ connected: boolean; username: string | null; error: string | null }>;
       reconnectDiscord: () => Promise<{ connected: boolean; username: string | null; error: string | null }>;
+      /** Device sync; only the Tauri app has it. */
+      getSyncStatus?: () => Promise<SyncStatus>;
+      syncSignIn?: () => Promise<SyncStatus>;
+      syncSignOut?: () => Promise<SyncStatus>;
+      syncNow?: () => Promise<SyncStatus>;
       openGoogleLogin: (route?: "ytm-first" | "direct") => Promise<void>;
       getDetectedBrowsers: () => Promise<Array<{ id: string; name: string; exePath: string }>>;
       getExternalAuthProgress: () => Promise<{
@@ -653,6 +659,14 @@ export const api = {
     if (!window.vanish) return { connected: false, username: null, error: null };
     return window.vanish.reconnectDiscord();
   },
+
+  /** null: this build has no device sync (Electron, browser preview). */
+  async getSyncStatus(): Promise<SyncStatus | null> {
+    return window.vanish?.getSyncStatus ? window.vanish.getSyncStatus() : null;
+  },
+  syncSignIn: () => window.vanish!.syncSignIn!(),
+  syncSignOut: () => window.vanish!.syncSignOut!(),
+  syncNow: () => window.vanish!.syncNow!(),
 
   async logoutGoogle(): Promise<PlaybackState> {
     if (!window.vanish) return structuredClone(DEFAULT_PLAYBACK);

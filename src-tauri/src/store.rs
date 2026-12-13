@@ -32,24 +32,44 @@ impl Store {
     pub fn get(&self, name: &str) -> Result<Option<Value>, String> {
         let path = self.path(name)?;
         let _g = self.lock.lock().map_err(|e| e.to_string())?;
-        match fs::read(&path) {
-            Ok(bytes) => Ok(serde_json::from_slice(&bytes).ok()),
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
-            Err(e) => Err(e.to_string()),
-        }
+        read(&path)
     }
 
     pub fn set(&self, name: &str, value: &Value) -> Result<(), String> {
         let path = self.path(name)?;
-        let bytes = serde_json::to_vec(value).map_err(|e| e.to_string())?;
         let _g = self.lock.lock().map_err(|e| e.to_string())?;
-        let tmp = path.with_extension("json.tmp");
-        let mut f = fs::File::create(&tmp).map_err(|e| e.to_string())?;
-        f.write_all(&bytes).map_err(|e| e.to_string())?;
-        f.sync_all().map_err(|e| e.to_string())?;
-        drop(f);
-        fs::rename(&tmp, &path).map_err(|e| e.to_string())
+        write(&path, value)
     }
+
+    /// Read, change and write one document with no other write in between (sync merges
+    /// remote changes this way). `change` returns None to leave the document as it is.
+    pub fn update(&self, name: &str, change: impl FnOnce(Option<Value>) -> Option<Value>) -> Result<(), String> {
+        let path = self.path(name)?;
+        let _g = self.lock.lock().map_err(|e| e.to_string())?;
+        match change(read(&path)?) {
+            Some(next) => write(&path, &next),
+            None => Ok(()),
+        }
+    }
+}
+
+fn read(path: &std::path::Path) -> Result<Option<Value>, String> {
+    match fs::read(path) {
+        Ok(bytes) => Ok(serde_json::from_slice(&bytes).ok()),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
+        Err(e) => Err(e.to_string()),
+    }
+}
+
+/// Atomic write: temp file, flush, rename.
+pub fn write(path: &std::path::Path, value: &Value) -> Result<(), String> {
+    let bytes = serde_json::to_vec(value).map_err(|e| e.to_string())?;
+    let tmp = path.with_extension("json.tmp");
+    let mut f = fs::File::create(&tmp).map_err(|e| e.to_string())?;
+    f.write_all(&bytes).map_err(|e| e.to_string())?;
+    f.sync_all().map_err(|e| e.to_string())?;
+    drop(f);
+    fs::rename(&tmp, path).map_err(|e| e.to_string())
 }
 
 #[tauri::command]
@@ -58,8 +78,10 @@ pub fn store_get(store: tauri::State<'_, Store>, name: String) -> Result<Option<
 }
 
 #[tauri::command]
-pub fn store_set(store: tauri::State<'_, Store>, name: String, value: Value) -> Result<(), String> {
-    store.set(&name, &value)
+pub fn store_set(app: tauri::AppHandle, store: tauri::State<'_, Store>, name: String, value: Value) -> Result<(), String> {
+    store.set(&name, &value)?;
+    crate::sync::local_changed(&app, &name);
+    Ok(())
 }
 
 #[cfg(test)]

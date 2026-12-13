@@ -8,8 +8,10 @@ mod discord;
 mod import;
 mod innertube;
 mod island;
+mod loopback;
 mod lyrics;
 mod store;
+mod sync;
 mod updates;
 mod ytm;
 
@@ -23,6 +25,7 @@ pub fn run() {
         .setup(|app| {
             let dir = app.path().app_data_dir()?;
             app.manage(Store::new(dir)?);
+            app.manage(sync::Sync::start(app.handle()));
             app.manage(ytm::Player::default());
             app.manage(lyrics::Lyrics::default());
             app.manage(island::Island::default());
@@ -89,6 +92,11 @@ pub fn run() {
             #[cfg(desktop)]
             discord::discord_reconnect,
             updates::check_updates,
+            sync::sync_status,
+            sync::sync_sign_in,
+            sync::sync_sign_out,
+            sync::sync_now,
+            sync::sync_ready,
             import::import_account_status,
             import::import_spotify_redirect_uri,
             import::import_connect,

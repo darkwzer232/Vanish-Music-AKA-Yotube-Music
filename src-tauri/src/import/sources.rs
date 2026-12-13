@@ -16,7 +16,6 @@ use sha2::{Digest, Sha256};
 use std::sync::{LazyLock, OnceLock};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use tauri::{AppHandle, Manager, WebviewUrl, WebviewWindowBuilder, WindowEvent};
-use tokio::io::{AsyncReadExt, AsyncWriteExt};
 
 const UA: &str = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/140.0.0.0 Safari/537.36";
 pub const SPOTIFY_REDIRECT_PORT: u16 = 43821;
@@ -259,33 +258,13 @@ pub async fn connect_spotify(app: &AppHandle, client_id: &str) -> Result<(), Str
 
 /// Serve the loopback redirect until Spotify sends the code (or an error) for our `state`.
 async fn wait_for_callback(listener: &tokio::net::TcpListener, state: &str) -> Result<String, String> {
-    loop {
-        let (mut sock, _) = listener.accept().await.map_err(|e| e.to_string())?;
-        let mut buf = vec![0u8; 8192];
-        let n = sock.read(&mut buf).await.unwrap_or(0);
-        let head = String::from_utf8_lossy(&buf[..n]);
-        let target = head.lines().next().and_then(|l| l.split_whitespace().nth(1)).unwrap_or("/");
-        let url = Url::parse(&format!("http://127.0.0.1{target}")).ok();
-        if url.as_ref().map(Url::path) != Some("/callback") {
-            let _ = sock.write_all(b"HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\nConnection: close\r\n\r\n").await;
-            continue;
-        }
-        let url = url.expect("checked above");
-        let param = |k: &str| url.query_pairs().find(|(n, _)| n == k).map(|(_, v)| v.into_owned());
-        let code = param("code").filter(|_| param("state").as_deref() == Some(state));
-        let text = if code.is_some() { "Spotify подключён — можно вернуться в Vanish Sound" } else { "Вход отменён" };
-        let page = format!(
-            "<html><body style=\"font-family:sans-serif;background:#09090b;color:#eee;display:grid;place-items:center;height:100vh\"><h2>{text}</h2></body></html>"
-        );
-        let resp = format!(
-            "HTTP/1.1 200 OK\r\nContent-Type: text/html; charset=utf-8\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{page}",
-            page.len()
-        );
-        let _ = sock.write_all(resp.as_bytes()).await;
-        return code.ok_or_else(|| param("error").unwrap_or_else(|| "Вход в Spotify отменён".into()));
-    }
+    let code_of = |u: &Url| crate::loopback::param(u, "code").filter(|_| crate::loopback::param(u, "state").as_deref() == Some(state));
+    let url = crate::loopback::wait_redirect(listener, "/callback", |u| {
+        if code_of(u).is_some() { "Spotify подключён — можно вернуться в Vanish Sound" } else { "Вход отменён" }.to_string()
+    })
+    .await?;
+    code_of(&url).ok_or_else(|| crate::loopback::param(&url, "error").unwrap_or_else(|| "Вход в Spotify отменён".into()))
 }
-
 async fn spotify_token_request(form: &[(&str, &str)]) -> Result<Value, String> {
     let res = client()
         .post("https://accounts.spotify.com/api/token")

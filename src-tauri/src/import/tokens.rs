@@ -78,22 +78,22 @@ fn dpapi(data: &[u8], encrypt: bool) -> Option<Vec<u8>> {
 }
 
 #[cfg(windows)]
-fn protect(data: &[u8]) -> Result<Vec<u8>, String> {
-    dpapi(data, true).ok_or_else(|| "Windows could not encrypt the import tokens".to_string())
+pub(crate) fn protect(data: &[u8]) -> Result<Vec<u8>, String> {
+    dpapi(data, true).ok_or_else(|| "Windows could not encrypt the sign-in data".to_string())
 }
 
 #[cfg(windows)]
-fn unprotect(data: &[u8]) -> Option<Vec<u8>> {
+pub(crate) fn unprotect(data: &[u8]) -> Option<Vec<u8>> {
     dpapi(data, false)
 }
 
 #[cfg(not(windows))]
-fn protect(data: &[u8]) -> Result<Vec<u8>, String> {
+pub(crate) fn protect(data: &[u8]) -> Result<Vec<u8>, String> {
     Ok(data.to_vec())
 }
 
 #[cfg(not(windows))]
-fn unprotect(data: &[u8]) -> Option<Vec<u8>> {
+pub(crate) fn unprotect(data: &[u8]) -> Option<Vec<u8>> {
     Some(data.to_vec())
 }
 

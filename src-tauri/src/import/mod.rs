@@ -7,7 +7,7 @@
 mod matcher;
 mod parsers;
 mod sources;
-mod tokens;
+pub(crate) mod tokens;
 #[cfg(test)]
 mod tests;
 
