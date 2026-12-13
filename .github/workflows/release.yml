@@ -1,4 +1,4 @@
-name: Build & Release (Tauri: Windows + Android)
+name: "Build & Release (Tauri - Windows + Android)"
 
 # The Electron version on main keeps its own release.yml. A tag pushed on this branch runs this
 # file (GitHub reads the workflow from the tagged commit).
