@@ -34,7 +34,7 @@ export default defineConfig({
     strictPort: true,
     host: "127.0.0.1",
     watch: {
-      ignored: ["**/release/**", "**/dist-electron/**", "**/electron/**"],
+      ignored: ["**/release/**", "**/dist-electron/**", "**/electron/**", "**/src-tauri/**"],
     },
   },
   build: {
