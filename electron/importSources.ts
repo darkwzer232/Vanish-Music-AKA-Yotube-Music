@@ -14,6 +14,7 @@ import http from "node:http";
 import path from "node:path";
 import type { ImportedCollection, ImportedTrack } from "./importTypes";
 import { parseIsoDuration } from "./importParsers";
+import { loginInSystemBrowser, NoSystemBrowserError } from "./systemBrowserLogin";
 
 const UA = `Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/${
   process.versions.chrome || "134.0.0.0"
@@ -29,6 +30,7 @@ const YANDEX_OAUTH_CLIENT_ID = "23cabbbdc6cd418abb4b39c32c41195d";
 const YANDEX_API = "https://api.music.yandex.net";
 const SOUNDCLOUD_PARTITION = "persist:import-soundcloud";
 const YANDEX_PARTITION = "persist:import-yandex";
+const SPOTIFY_PARTITION = "persist:import-spotify";
 
 export class ImportError extends Error {}
 
@@ -63,12 +65,21 @@ function writeTokens(next: TokenFile) {
 export async function accountStatus(): Promise<{ spotify: boolean; yandex: boolean; soundcloud: boolean }> {
   const t = readTokens();
   const scCookies = await session.fromPartition(SOUNDCLOUD_PARTITION).cookies.get({ name: "oauth_token" });
-  return { spotify: Boolean(t.spotify?.refreshToken), yandex: Boolean(t.yandex?.accessToken), soundcloud: scCookies.length > 0 };
+  const spCookies = await session.fromPartition(SPOTIFY_PARTITION).cookies.get({ name: "sp_dc" });
+  return {
+    spotify: Boolean(t.spotify?.refreshToken) || spCookies.length > 0,
+    yandex: Boolean(t.yandex?.accessToken),
+    soundcloud: scCookies.length > 0,
+  };
 }
 
 export async function disconnectAccount(service: "spotify" | "yandex" | "soundcloud") {
   const t = readTokens();
-  if (service === "spotify") delete t.spotify;
+  if (service === "spotify") {
+    delete t.spotify;
+    spotifyWebToken = null;
+    await session.fromPartition(SPOTIFY_PARTITION).clearStorageData();
+  }
   if (service === "yandex") {
     delete t.yandex;
     await session.fromPartition(YANDEX_PARTITION).clearStorageData();
@@ -130,7 +141,12 @@ export async function loadFromLink(rawUrl: string): Promise<ImportedCollection[]
   }
   if (/^music\.yandex\.(ru|com|by|kz|uz)$/.test(host)) return [await yandexLink(url)];
   if (host === "soundcloud.com" || host === "m.soundcloud.com" || host === "on.soundcloud.com") {
-    return [await soundcloudPage(url.toString(), false)];
+    const parts = url.pathname.split("/").filter(Boolean);
+    // A bare profile link (soundcloud.com/name) means "this person's likes"
+    if (host !== "on.soundcloud.com" && parts.length === 1) {
+      return [await soundcloudPage(`https://soundcloud.com/${parts[0]}/likes`, true)];
+    }
+    return [await soundcloudPage(url.toString(), parts[parts.length - 1] === "likes")];
   }
   throw new ImportError("Поддерживаются ссылки Spotify, Яндекс Музыки и SoundCloud");
 }
@@ -141,7 +157,7 @@ type SpotifyKind = "playlist" | "album" | "track";
 
 async function spotifyLink(kind: SpotifyKind, id: string): Promise<ImportedCollection> {
   // With a connected account, owned playlists and albums come complete from the Web API
-  const token = await spotifyAccessToken().catch(() => null);
+  const token = await spotifyAnyToken().catch(() => null);
   if (token && kind === "album") {
     const album = await spotifyApi(token, `/albums/${id}`);
     const tracks = await spotifyPaged(token, `/albums/${id}/tracks?limit=50`, (it: any) =>
@@ -306,13 +322,85 @@ function spotifyItemTrack(it: any): ImportedTrack | null {
   return track(t.name, (t.artists || []).map((a: any) => a.name).join(", "), t.album?.name, (t.duration_ms || 0) / 1000);
 }
 
-function spotifyPlaylistItems(token: string, id: string) {
-  return spotifyPaged(token, `/playlists/${id}/items?limit=100`, spotifyItemTrack);
+async function spotifyPlaylistItems(token: string, id: string) {
+  try {
+    return await spotifyPaged(token, `/playlists/${id}/items?limit=100`, spotifyItemTrack);
+  } catch {
+    // older endpoint, still accepted for web-player tokens
+    return spotifyPaged(token, `/playlists/${id}/tracks?limit=100`, spotifyItemTrack);
+  }
+}
+
+// ── Spotify sign-in through the user's real browser (no developer Client ID needed) ──
+
+let spotifyWebToken: { token: string; expiresAt: number } | null = null;
+
+/** Sign in on accounts.spotify.com in Chrome/Edge; Google/Apple/Facebook sign-in work there. */
+export async function connectSpotifyBrowser(): Promise<void> {
+  try {
+    await loginInSystemBrowser({
+      startUrl: "https://accounts.spotify.com/login?continue=https%3A%2F%2Fopen.spotify.com%2F",
+      cookieDomains: ["spotify.com"],
+      isSignedIn: (cookies) => cookies.some((c) => c.name === "sp_dc" && c.domain.endsWith("spotify.com")),
+      target: session.fromPartition(SPOTIFY_PARTITION),
+    });
+  } catch (err) {
+    if (err instanceof NoSystemBrowserError) {
+      throw new ImportError("Для входа нужен Chrome, Edge или Brave. Либо используйте вход через свой Client ID ниже.");
+    }
+    throw new ImportError(err instanceof Error ? err.message : String(err));
+  }
+  spotifyWebToken = null;
+}
+
+/**
+ * Open the Spotify web player (signed in with the copied cookies) in a hidden window and take
+ * the access token it uses for its own API calls. Valid ~1 hour, cached in memory only.
+ */
+async function spotifyTokenFromWebPlayer(): Promise<string | null> {
+  if (spotifyWebToken && Date.now() < spotifyWebToken.expiresAt) return spotifyWebToken.token;
+  const ses = session.fromPartition(SPOTIFY_PARTITION);
+  if (!(await ses.cookies.get({ name: "sp_dc" })).length) return null;
+
+  const win = new BrowserWindow({
+    show: false,
+    width: 1200,
+    height: 800,
+    webPreferences: { partition: SPOTIFY_PARTITION, contextIsolation: true, nodeIntegration: false, sandbox: true },
+  });
+  win.webContents.setAudioMuted(true);
+  try {
+    const token = await new Promise<string | null>((resolve) => {
+      const timer = setTimeout(() => resolve(null), 25_000);
+      ses.webRequest.onBeforeSendHeaders({ urls: ["https://*.spotify.com/*"] }, (details, cb) => {
+        const auth = details.requestHeaders["authorization"] || details.requestHeaders["Authorization"];
+        if (typeof auth === "string" && auth.startsWith("Bearer ") && auth.length > 60) {
+          clearTimeout(timer);
+          resolve(auth.slice(7));
+        }
+        cb({ requestHeaders: details.requestHeaders });
+      });
+      void win.loadURL("https://open.spotify.com/collection/tracks", { userAgent: UA }).catch(() => {});
+    });
+    if (!token) return null;
+    spotifyWebToken = { token, expiresAt: Date.now() + 45 * 60_000 };
+    return token;
+  } finally {
+    ses.webRequest.onBeforeSendHeaders(null);
+    if (!win.isDestroyed()) win.destroy();
+  }
+}
+
+/** Developer-app token if the user set one up, otherwise the signed-in web player's token. */
+async function spotifyAnyToken(): Promise<string | null> {
+  const own = await spotifyAccessToken().catch(() => null);
+  if (own) return own;
+  return spotifyTokenFromWebPlayer();
 }
 
 export async function loadSpotifyAccount(onStage: (text: string) => void): Promise<ImportedCollection[]> {
-  const token = await spotifyAccessToken();
-  if (!token) throw new ImportError("Сначала подключите аккаунт Spotify");
+  const token = await spotifyAnyToken();
+  if (!token) throw new ImportError("Spotify не пустил: войдите в аккаунт заново");
   const me = await spotifyApi(token, "/me");
   onStage("Spotify: любимые треки…");
   const liked = await spotifyPaged(token, "/me/tracks?limit=50", (it) => spotifyItemTrack(it));
@@ -491,8 +579,26 @@ export async function loadYandexAccount(onStage: (text: string) => void): Promis
 
 // ───────────────────────── SoundCloud ─────────────────────────
 
-/** Visible sign-in window; resolves once SoundCloud sets its oauth_token cookie. */
-export function connectSoundcloud(parent?: BrowserWindow | null): Promise<void> {
+/**
+ * Sign in to SoundCloud. Uses the user's real Chrome/Edge (Google sign-in is blocked inside
+ * app windows); only if no such browser is installed, falls back to an app window
+ * (email/password sign-in works there, "Continue with Google" does not).
+ */
+export async function connectSoundcloud(parent?: BrowserWindow | null): Promise<void> {
+  try {
+    await loginInSystemBrowser({
+      startUrl: "https://soundcloud.com/signin",
+      cookieDomains: ["soundcloud.com"],
+      isSignedIn: (cookies) => cookies.some((c) => c.name === "oauth_token" && c.domain.endsWith("soundcloud.com")),
+      target: session.fromPartition(SOUNDCLOUD_PARTITION),
+    });
+  } catch (err) {
+    if (err instanceof NoSystemBrowserError) return connectSoundcloudInApp(parent);
+    throw new ImportError(err instanceof Error ? err.message : String(err));
+  }
+}
+
+function connectSoundcloudInApp(parent?: BrowserWindow | null): Promise<void> {
   return new Promise((resolve, reject) => {
     const ses = session.fromPartition(SOUNDCLOUD_PARTITION);
     const win = new BrowserWindow({

@@ -140,7 +140,8 @@ export const ImportView: React.FC = () => {
 
   const connect = async (service: Service) => {
     if (service === "spotify") localStorage.setItem(SPOTIFY_CLIENT_KEY, spotifyClientId.trim());
-    const st = await run(`connect-${service}`, () => importApi.connect(service, spotifyClientId));
+    const cid = /^[a-f0-9]{32}$/i.test(spotifyClientId.trim()) ? spotifyClientId.trim() : undefined;
+    const st = await run(`connect-${service}`, () => importApi.connect(service, service === "spotify" ? cid : undefined));
     if (st) setAccounts(st);
   };
 
@@ -314,7 +315,7 @@ export const ImportView: React.FC = () => {
                     <b>Яндекс Музыка</b> — публичный плейлист или альбом.
                   </li>
                   <li>
-                    <b>SoundCloud</b> — сет (плейлист) или страница лайков пользователя.
+                    <b>SoundCloud</b> — сет (плейлист), профиль или страница лайков: <code>soundcloud.com/имя</code> импортирует лайки.
                   </li>
                 </ul>
               </>
@@ -366,22 +367,29 @@ export const ImportView: React.FC = () => {
                   onConnect={connect}
                   onDisconnect={disconnect}
                   onLoad={loadAccount}
-                  connectDisabled={!/^[a-f0-9]{32}$/i.test(spotifyClientId.trim())}
                   extra={
                     !accounts.spotify && (
                       <div className="import-spotify-setup">
                         <p className="setting-desc">
-                          Spotify пускает только зарегистрированные приложения. Создайте своё на developer.spotify.com
-                          (1 минута), добавьте Redirect URI <code>{redirectUri}</code> и вставьте Client ID:
+                          Откроется ваш Chrome или Edge с чистым окном — войдите любым способом (почта, Google, Apple).
+                          Окно закроется само, импортируются «Любимые треки» и плейлисты.
                         </p>
-                        <input
-                          className="field-input"
-                          placeholder="Client ID (32 символа)"
-                          value={spotifyClientId}
-                          onChange={(e) => setSpotifyClientId(e.target.value)}
-                          aria-label="Spotify Client ID"
-                          spellCheck={false}
-                        />
+                        <details className="import-advanced">
+                          <summary>Свой Client ID разработчика (необязательно)</summary>
+                          <p className="setting-desc">
+                            Если вход через браузер не сработал: создайте приложение на developer.spotify.com, добавьте
+                            Redirect URI <code>{redirectUri}</code> и вставьте Client ID — тогда используется официальный
+                            вход Spotify.
+                          </p>
+                          <input
+                            className="field-input"
+                            placeholder="Client ID (32 символа)"
+                            value={spotifyClientId}
+                            onChange={(e) => setSpotifyClientId(e.target.value)}
+                            aria-label="Spotify Client ID"
+                            spellCheck={false}
+                          />
+                        </details>
                       </div>
                     )
                   }
@@ -410,7 +418,10 @@ export const ImportView: React.FC = () => {
                   onLoad={loadAccount}
                   extra={
                     !accounts.soundcloud && (
-                      <p className="setting-desc">Откроется soundcloud.com — войдите, окно закроется само. Импортируются лайки.</p>
+                      <p className="setting-desc">
+                        Откроется ваш Chrome или Edge — войдите любым способом, включая Google; окно закроется само.
+                        Импортируются лайки. Без входа: вставьте ссылку на свой профиль во вкладке «Ссылка».
+                      </p>
                     )
                   }
                 />

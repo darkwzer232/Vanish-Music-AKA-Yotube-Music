@@ -1198,7 +1198,8 @@ export class YtmChromiumEngine {
         preload: path.join(__dirname, "authPreload.cjs"),
         contextIsolation: true,
         nodeIntegration: false,
-        sandbox: false,
+        // The preload only uses webFrame + process.versions, both available in a sandboxed preload
+        sandbox: true,
       },
     });
 

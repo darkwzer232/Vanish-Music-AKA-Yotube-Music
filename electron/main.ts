@@ -9,6 +9,7 @@ import {
   Tray,
 } from "electron";
 import path from "node:path";
+import { pathToFileURL } from "node:url";
 import * as storage from "./storage";
 import { DiscordRpcManager } from "./discord";
 import { LyricsService } from "./lyrics";
@@ -23,6 +24,32 @@ const isDev =
   !app.isPackaged &&
   Boolean(process.env.VITE_DEV_SERVER_URL || process.argv.includes("--dev"));
 const devMode = process.env.VANISH_DEV === "1" || isDev;
+
+// Pages of the app itself (main window + Dynamic Island). They hold the full "vanish" IPC API,
+// so they must never navigate to, or open, anything else.
+const APP_BASE = devMode
+  ? "http://127.0.0.1:1420/"
+  : pathToFileURL(path.join(__dirname, "..", "dist") + path.sep).href;
+const isAppPage = (url: string) => url.startsWith(APP_BASE);
+
+app.on("web-contents-created", (_ev, contents) => {
+  contents.on("will-attach-webview", (e) => e.preventDefault());
+  contents.on("will-navigate", (e, url) => {
+    if (isAppPage(contents.getURL()) && !isAppPage(url)) {
+      e.preventDefault();
+      if (/^https?:\/\//i.test(url)) void shell.openExternal(url);
+    }
+  });
+  contents.setWindowOpenHandler(({ url }) => {
+    if (isAppPage(contents.getURL())) {
+      // Links in the UI open in the user's browser, never inside an app window
+      if (/^https?:\/\//i.test(url)) void shell.openExternal(url);
+      return { action: "deny" };
+    }
+    // Third-party pages (YouTube Music engine, sign-in windows) may not spawn windows either
+    return { action: "deny" };
+  });
+});
 
 let mainWin: BrowserWindow | null = null;
 let tray: Tray | null = null;

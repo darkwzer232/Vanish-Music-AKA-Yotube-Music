@@ -14,6 +14,7 @@ import {
   accountStatus,
   connectSoundcloud,
   connectSpotify,
+  connectSpotifyBrowser,
   connectYandex,
   disconnectAccount,
   ImportError,
@@ -54,7 +55,8 @@ export function registerImportIpc(deps: Deps) {
 
   ipcMain.handle("import-connect", (_ev, { service, clientId }: { service: Service; clientId?: string }) =>
     wrap(async () => {
-      if (service === "spotify") await connectSpotify(clientId || "");
+      // A developer Client ID is optional now: without one, sign in through the real browser
+      if (service === "spotify") await (clientId && clientId.trim() ? connectSpotify(clientId) : connectSpotifyBrowser());
       else if (service === "yandex") await connectYandex(deps.getMainWin());
       else await connectSoundcloud(deps.getMainWin());
       return accountStatus();

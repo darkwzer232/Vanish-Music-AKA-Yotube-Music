@@ -2268,3 +2268,22 @@ button {
 .import-done > div {
   flex: 1 1 260px;
 }
+
+.import-advanced {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  font-size: 12.5px;
+  color: var(--text-secondary);
+}
+.import-advanced summary {
+  cursor: pointer;
+  width: fit-content;
+  color: var(--text-secondary);
+}
+.import-advanced summary:hover {
+  color: var(--text-primary);
+}
+.import-advanced[open] summary {
+  margin-bottom: 8px;
+}

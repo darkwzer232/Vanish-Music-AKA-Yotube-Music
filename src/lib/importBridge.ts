@@ -64,9 +64,7 @@ export const importApi = {
   async connect(service: keyof ImportAccountStatus, clientId?: string): Promise<ImportResult<ImportAccountStatus>> {
     if (window.vanish) return window.vanish.importConnect(service, clientId);
     await wait(700);
-    if (service === "spotify" && !/^[a-f0-9]{32}$/i.test(clientId || "")) {
-      return { ok: false, error: "Укажите Client ID своего приложения Spotify (32 символа)" };
-    }
+    void clientId;
     previewAccounts = { ...previewAccounts, [service]: true };
     return ok({ ...previewAccounts });
   },
