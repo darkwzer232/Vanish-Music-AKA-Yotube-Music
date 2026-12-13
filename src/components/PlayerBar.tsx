@@ -18,6 +18,8 @@ import {
   Gauge,
   Loader2,
   SlidersHorizontal,
+  ChevronDown,
+  ChevronUp,
 } from "lucide-react";
 import { useAppStore } from "../store/useAppStore";
 import { useShallow } from "zustand/react/shallow";
@@ -109,10 +111,29 @@ export const PlayerBar: React.FC = () => {
   };
 
   // Phones: the mini player grows into the full controls on the Now Playing and Lyrics screens.
-  const expanded = isMobile && (activeTab === "now-playing" || activeTab === "lyrics");
+  // The user can fold it back into the mini player; the choice is remembered.
+  const [collapsed, setCollapsed] = useState(() => localStorage.getItem("vanish.playerCollapsed") === "1");
+  const toggleCollapsed = () => {
+    setCollapsed((c) => {
+      localStorage.setItem("vanish.playerCollapsed", c ? "0" : "1");
+      return !c;
+    });
+  };
+  const canExpand = isMobile && (activeTab === "now-playing" || activeTab === "lyrics");
+  const expanded = canExpand && !collapsed;
 
   return (
-    <footer className={`player-bar${expanded ? " expanded" : ""}`}>
+    <footer className={`player-bar${expanded ? " expanded" : ""}${canExpand ? " has-handle" : ""}`}>
+      {canExpand && (
+        <button
+          className="player-handle"
+          onClick={toggleCollapsed}
+          aria-label={expanded ? "Свернуть" : "Развернуть"}
+          aria-expanded={expanded}
+        >
+          {expanded ? <ChevronDown size={16} /> : <ChevronUp size={16} />}
+        </button>
+      )}
       {/* Left: Track Info */}
       <div className="player-left">
         {track ? (

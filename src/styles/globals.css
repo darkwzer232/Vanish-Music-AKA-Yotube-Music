@@ -2495,6 +2495,28 @@ button {
     display: inline-flex;
   }
 
+  /* Fold / unfold handle above the player on Now Playing and Lyrics. */
+  .player-bar.has-handle {
+    position: relative;
+    padding-top: 20px;
+  }
+  .player-handle {
+    position: absolute;
+    top: 0;
+    left: 50%;
+    transform: translateX(-50%);
+    width: 64px;
+    height: 20px;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    color: var(--text-muted);
+    border-radius: 0 0 10px 10px;
+  }
+  .player-handle:active {
+    background: var(--bg-hover);
+  }
+
   /* Segmented tabs (Library, Settings…): one line, scroll sideways instead of wrapping. */
   .seg-tabs {
     display: flex;
