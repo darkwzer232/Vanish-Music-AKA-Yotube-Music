@@ -65,17 +65,22 @@ jobs:
 
       - uses: dtolnay/rust-toolchain@stable
         with:
-          targets: aarch64-linux-android,armv7-linux-androideabi,i686-linux-android,x86_64-linux-android
+          targets: aarch64-linux-android,armv7-linux-androideabi
 
       - name: Install dependencies
         run: pnpm install --frozen-lockfile
 
       # Debug-signed build: the same configuration that was tested on a phone. A release-signed
       # build needs a keystore kept as a repository secret.
+      # Without Rust debug info the APK is ~10x smaller (the .so files dominate). Phones only:
+      # arm64 and 32-bit arm.
       - name: Build APK
+        env:
+          CARGO_PROFILE_DEV_DEBUG: "0"
+          CARGO_PROFILE_DEV_STRIP: symbols
         run: |
           export NDK_HOME="$ANDROID_NDK_LATEST_HOME"
-          pnpm tauri android build --debug --apk
+          pnpm tauri android build --debug --apk --target aarch64 --target armv7
           version=$(node -p "require('./package.json').version")
           cp src-tauri/gen/android/app/build/outputs/apk/universal/debug/app-universal-debug.apk "Vanish-Sound-${version}-android.apk"
 
