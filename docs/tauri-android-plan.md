@@ -9,7 +9,7 @@ Platforms: Windows and Android. iOS, iPadOS and macOS are out of scope.
 |---|---|---|
 | App shell | Tauri 2 (Rust core, system WebView) | One code base for Windows and Android; the React UI is reused as is |
 | Sound source | YouTube Music's own web player in a WebView, as in the Electron app | YouTube serves full streams only with a PO token, i.e. after passing its bot protection. We do not bypass that. Its own player is allowed to play. |
-| Sync | Supabase (Google sign-in, Postgres) | Free tier is enough; polling every minute, position every 20 s |
+| Sync | Supabase (GitHub sign-in, Postgres) | Free tier is enough; polling every minute, position every 20 s |
 | Distribution | GitHub Releases: Windows installer + Android APK | Same release workflow as today |
 
 The Electron app stays the shipped version until the Tauri app reaches feature parity.
@@ -47,7 +47,7 @@ src-tauri/                Rust core + Tauri app
 ### Sync model (Supabase)
 
 Done: `src-tauri/src/sync` and `supabase/schema.sql`; setup steps in [sync-setup.md](sync-setup.md).
-Sign-in is Google through Supabase Auth (PKCE in the system browser, redirect to 127.0.0.1:43822).
+Sign-in is GitHub through Supabase Auth (PKCE in the system browser, redirect to 127.0.0.1:43822).
 
 One table, `sync_documents(user_id, kind, data jsonb, device, version, updated_at)`, with RLS so
 each user sees only their own rows. Kinds: `library` (without `lastSession`), `settings` (without
@@ -82,6 +82,6 @@ Flow:
 
 ## Needs from the user
 
-- Phase 3: a Supabase project with Google sign-in set up (docs/sync-setup.md); URL + publishable key.
+- Phase 3: done: project `dgikoritidxnhyivnzts` with GitHub sign-in, built into the app.
 - Phase 4: an Android phone with "install unknown apps" allowed, for testing the APK.
 - Phase 4 build tooling: Android SDK + NDK + JDK 17 (installed by the release workflow in CI; locally optional).

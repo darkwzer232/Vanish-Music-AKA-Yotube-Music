@@ -1,5 +1,5 @@
-//! Signing in to the user's Supabase project with Google: Supabase Auth's PKCE flow in the
-//! user's normal browser (Google refuses embedded windows), redirected back to 127.0.0.1.
+//! Signing in to the Supabase project with GitHub: Supabase Auth's PKCE flow in the
+//! user's normal browser (where they are already signed in), redirected back to 127.0.0.1.
 //! Only the refresh token is kept on disk, encrypted for this Windows user.
 
 use super::Config;
@@ -94,7 +94,7 @@ pub async fn refresh(cfg: &Config, refresh_token: &str) -> Result<Tokens, (bool,
     token_request(cfg, "refresh_token", json!({ "refresh_token": refresh_token })).await
 }
 
-/// Opens Google sign-in in the browser and waits (up to 5 minutes, or until `cancel`) for it.
+/// Opens GitHub sign-in in the browser and waits (up to 5 minutes, or until `cancel`) for it.
 pub async fn sign_in(app: &AppHandle, cfg: &Config, cancel: oneshot::Receiver<()>) -> Result<Tokens, String> {
     use tauri_plugin_opener::OpenerExt;
     let mut raw = [0u8; 48];
@@ -117,7 +117,7 @@ pub async fn sign_in(app: &AppHandle, cfg: &Config, cancel: oneshot::Receiver<()
 
     let mut auth = Url::parse(&format!("{}/auth/v1/authorize", cfg.url)).map_err(|e| e.to_string())?;
     auth.query_pairs_mut()
-        .append_pair("provider", "google")
+        .append_pair("provider", "github")
         .append_pair("redirect_to", REDIRECT_URI)
         .append_pair("code_challenge", &challenge)
         .append_pair("code_challenge_method", "s256");

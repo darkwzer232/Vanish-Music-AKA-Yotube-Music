@@ -32,15 +32,20 @@ pub struct Config {
     pub key: String,
 }
 
-/// The project URL and publishable key: from settings, else built into the app
-/// (VANISH_SUPABASE_URL / VANISH_SUPABASE_KEY at build time).
+/// The Vanish Sound project. The publishable key is public by design: RLS limits every
+/// signed-in user to their own rows (see supabase/schema.sql).
+const DEFAULT_URL: &str = "https://dgikoritidxnhyivnzts.supabase.co";
+const DEFAULT_KEY: &str = "sb_publishable_pr_0qajvRUGytKCTqYAk7Q_SZ7EO_uw";
+
+/// The project URL and publishable key: from settings, else VANISH_SUPABASE_URL /
+/// VANISH_SUPABASE_KEY at build time, else the Vanish Sound project.
 pub fn config(app: &AppHandle) -> Option<Config> {
     let settings = app.state::<Store>().get("settings").ok().flatten().unwrap_or(Value::Null);
     let pick = |k: &str, built: Option<&str>| {
         settings.get(k).and_then(Value::as_str).map(str::trim).filter(|s| !s.is_empty()).or(built).map(str::to_string)
     };
-    let url = pick("syncUrl", option_env!("VANISH_SUPABASE_URL"))?;
-    let key = pick("syncKey", option_env!("VANISH_SUPABASE_KEY"))?;
+    let url = pick("syncUrl", Some(option_env!("VANISH_SUPABASE_URL").unwrap_or(DEFAULT_URL)))?;
+    let key = pick("syncKey", Some(option_env!("VANISH_SUPABASE_KEY").unwrap_or(DEFAULT_KEY)))?;
     valid_url(&url).map(|url| Config { url, key })
 }
 

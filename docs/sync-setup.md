@@ -1,47 +1,36 @@
 # Синхронизация устройств через Supabase
 
 Приложение (Tauri: Windows и Android) хранит вашу библиотеку, плейлисты, историю,
-настройки и текущий трек в **вашем** проекте Supabase. Вход — через Google.
-Настраивается один раз, около 10 минут.
+настройки и текущий трек в Supabase. Вход — через GitHub.
 
 Что синхронизируется: избранное, плейлисты, история, история поиска, настройки
 (кроме горячих клавиш, Dynamic Island, трея, Discord и самих адреса/ключа Supabase —
 они у каждого устройства свои) и «что сейчас играет».
 
-## 1. Проект Supabase
+## Пользователю
+
+Настройки → «Синхронизация устройств» → «Войти через GitHub», подтвердите вход в браузере.
+Повторите на втором устройстве с тем же аккаунтом GitHub. Больше ничего не нужно:
+адрес проекта и publishable key встроены в приложение (`DEFAULT_URL` / `DEFAULT_KEY`
+в `src-tauri/src/sync/mod.rs`).
+
+## Свой проект Supabase (необязательно)
 
 1. Создайте проект на https://supabase.com/dashboard (бесплатного тарифа хватает).
-2. Откройте **SQL Editor**, вставьте содержимое [`supabase/schema.sql`](../supabase/schema.sql)
-   и нажмите **Run**. Скрипт создаёт таблицу `sync_documents` с RLS: каждый пользователь
-   видит и меняет только свои строки. Запускать повторно безопасно.
-
-## 2. OAuth-клиент Google
-
-1. Google Cloud Console → **Google Auth Platform** → **Clients** → Create client
-   (https://console.cloud.google.com/auth/clients/create).
-2. Application type: **Web application**.
-3. **Authorized redirect URIs**: адрес обратного вызова Supabase. Скопируйте его со страницы
-   провайдера Google в Supabase (шаг 3), обычно `https://<ref>.supabase.co/auth/v1/callback`.
-4. На экране **Data Access (Scopes)** должны быть `openid`, `userinfo.email`, `userinfo.profile`.
-5. Сохраните Client ID и Client Secret.
-
-## 3. Google в Supabase
-
-1. **Authentication → Providers → Google**: включите, вставьте Client ID и Client Secret.
-2. **Authentication → URL Configuration → Redirect URLs**: добавьте
+2. **SQL Editor**: вставьте [`supabase/schema.sql`](../supabase/schema.sql) и нажмите **Run**.
+   Скрипт создаёт таблицу `sync_documents` с RLS: каждый пользователь видит и меняет только
+   свои строки. Запускать повторно безопасно.
+3. GitHub → Settings → Developer settings → **OAuth Apps** → New OAuth App
+   (https://github.com/settings/applications/new). Redirect URI:
+   `https://<ref>.supabase.co/auth/v1/callback`. Создайте client secret.
+4. Supabase → **Authentication → Sign In / Providers → GitHub**: включите, вставьте
+   Client ID и Client Secret.
+5. **Authentication → URL Configuration → Redirect URLs**: добавьте
    `http://127.0.0.1:43822/callback`. Без этого после входа Supabase отправит браузер на
    Site URL, и приложение не получит вход.
-
-## 4. В приложении
-
-1. Supabase: **Project Settings → API Keys** — скопируйте **publishable key**
-   (`sb_publishable_…`) и адрес проекта `https://<ref>.supabase.co`.
-2. Vanish Sound → Настройки → «Синхронизация устройств»: вставьте адрес и ключ,
-   нажмите «Войти через Google» и завершите вход в браузере.
-3. Повторите на втором устройстве с тем же аккаунтом Google.
-
-Адрес и ключ можно встроить в сборку, чтобы не вводить их на каждом устройстве:
-переменные окружения `VANISH_SUPABASE_URL` и `VANISH_SUPABASE_KEY` при `pnpm tauri build`.
+6. Адрес `https://<ref>.supabase.co` и **publishable key** (`sb_publishable_…`, Project
+   Settings → API Keys) впишите в настройках синхронизации или встройте в сборку:
+   переменные окружения `VANISH_SUPABASE_URL` и `VANISH_SUPABASE_KEY` при `pnpm tauri build`.
 
 **Безопасность.** В приложение вводится только publishable key — он публичный, доступ к данным
 ограничивает RLS. Никогда не вставляйте secret key или `service_role` key: он обходит RLS.

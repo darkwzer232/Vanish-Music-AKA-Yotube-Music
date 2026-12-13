@@ -40,7 +40,7 @@ export function SyncSettings({ draft, setDraft, saveSettings, isEn }: Props) {
   const remote = status.remoteSession;
   const when = status.lastSync ? new Date(status.lastSync).toLocaleTimeString() : null;
   const line = status.signedIn
-    ? `${isEn ? "Signed in" : "Вход выполнен"}: ${status.email || "Google"}${when ? ` · ${isEn ? "synced" : "синхронизировано"} ${when}` : ""}`
+    ? `${isEn ? "Signed in" : "Вход выполнен"}: ${status.email || "GitHub"}${when ? ` · ${isEn ? "synced" : "синхронизировано"} ${when}` : ""}`
     : isEn
       ? "Library, playlists, settings and the current track on all your devices"
       : "Библиотека, плейлисты, настройки и текущий трек на всех ваших устройствах";
@@ -112,8 +112,8 @@ export function SyncSettings({ draft, setDraft, saveSettings, isEn }: Props) {
                   ? "Finish in the browser…"
                   : "Завершите вход в браузере…"
                 : isEn
-                  ? "Sign in with Google"
-                  : "Войти через Google"}
+                  ? "Sign in with GitHub"
+                  : "Войти через GitHub"}
             </button>
           )}
         </div>
