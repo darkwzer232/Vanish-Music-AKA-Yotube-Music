@@ -16,8 +16,8 @@
     "build": "pnpm build:web && pnpm build:electron",
     "dev": "concurrently -k \"pnpm dev:vite\" \"wait-on http://127.0.0.1:1420 && pnpm build:electron && electron . --dev\"",
     "start": "pnpm build && electron .",
-    "dist:win": "pnpm build && electron-builder --win --x64",
-    "dist:dir": "pnpm build && electron-builder --win --x64 --dir",
+    "dist:win": "pnpm build && electron-builder --win --x64 --publish never",
+    "dist:dir": "pnpm build && electron-builder --win --x64 --dir --publish never",
     "test": "vitest run"
   },
   "dependencies": {
