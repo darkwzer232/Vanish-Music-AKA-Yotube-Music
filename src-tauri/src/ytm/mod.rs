@@ -1,18 +1,19 @@
-//! Windows player: YouTube Music's own web player in a hidden WebView window ("ytm"),
-//! driven by agent.js. The page gets no access to Tauri commands: Rust reads it with
-//! `eval_with_callback` and the capability file grants commands to the "main" window only.
+//! The player: YouTube Music's own web player in a hidden WebView (see host.rs: a window on
+//! Windows, a view behind the app on Android), driven by agent.js. The page gets no access to
+//! Tauri commands: Rust reads it with `eval_with_callback`, and the capability file grants
+//! commands to the "main" window only.
 
 pub mod control;
+pub mod host;
 
 use control::{Action, Controller, Snapshot};
+use host::Page;
 use serde::Serialize;
 use serde_json::{json, Value};
 use std::sync::Mutex;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
-use tauri::webview::PageLoadEvent;
-use tauri::{AppHandle, Emitter, Manager, State, Url, WebviewUrl, WebviewWindow, WebviewWindowBuilder, WindowEvent};
+use tauri::{AppHandle, Emitter, Manager, State, Url};
 
-const LABEL: &str = "ytm";
 const AGENT: &str = include_str!("agent.js");
 const HOME: &str = "https://music.youtube.com/";
 const LOGIN_URL: &str = "https://accounts.google.com/ServiceLogin?ltmpl=music&service=youtube&continue=https%3A%2F%2Fwww.youtube.com%2Fsignin%3Faction_handle_signin%3Dtrue%26next%3Dhttps%253A%252F%252Fmusic.youtube.com%252F";
@@ -111,19 +112,19 @@ impl Player {
     }
 }
 
-fn window(app: &AppHandle) -> Option<WebviewWindow> {
-    app.get_webview_window(LABEL)
+fn window(app: &AppHandle) -> Option<Page> {
+    host::page(app)
 }
 
 /// Run `window.__vanish.<call>` in the player page, if the agent is there.
 fn agent(app: &AppHandle, call: &str) {
     if let Some(w) = window(app) {
-        let _ = w.eval(format!("window.__vanish && window.__vanish.{call};"));
+        w.eval(format!("window.__vanish && window.__vanish.{call};"));
     }
 }
 
-fn on_music_page(w: &WebviewWindow) -> Option<Url> {
-    w.url().ok().filter(|u| u.host_str() == Some("music.youtube.com"))
+fn on_music_page(w: &Page) -> Option<Url> {
+    w.url().filter(|u| u.host_str() == Some("music.youtube.com"))
 }
 
 /// Playback state goes to the main window and the Dynamic Island.
@@ -174,36 +175,10 @@ fn create_window(app: &AppHandle, warmup: Option<&str>) -> tauri::Result<()> {
             args.push_str(&format!(" --remote-debugging-port={port}"));
         }
     }
-    let b = WebviewWindowBuilder::new(app, LABEL, WebviewUrl::External(url))
-        .title("YouTube Music — Vanish Sound")
-        .inner_size(1024.0, 720.0)
-        .visible(false);
-    #[cfg(desktop)]
-    let b = b.skip_taskbar(true);
-    let w = b
-        .data_directory(profile)
-        .additional_browser_args(&args)
-        .initialization_script(AGENT)
-        .on_navigation(|url| url.scheme() == "https")
-        .on_page_load(|w, payload| {
-            if payload.event() == PageLoadEvent::Finished {
-                on_page_ready(w.app_handle(), payload.url());
-            }
-        })
-        .build()?;
-
-    // Closing the player window only hides it (it is the sound engine). After sign-in, reload.
-    let handle = app.clone();
-    let win = w.clone();
-    w.on_window_event(move |e| {
-        if let WindowEvent::CloseRequested { api, .. } = e {
-            api.prevent_close();
-            let _ = win.hide();
-            let app = handle.clone();
-            std::thread::spawn(move || finish_login(&app));
-        }
-    });
-    Ok(())
+    host::create(
+        app,
+        host::Spec { url, profile, browser_args: &args, script: AGENT, on_ready: on_page_ready, on_close: finish_login },
+    )
 }
 
 fn on_page_ready(app: &AppHandle, url: &Url) {
@@ -318,9 +293,7 @@ fn on_snapshot(app: &AppHandle, raw: &str) {
 /// Call off the main thread (cookie reads block it on Windows).
 pub fn music_cookies(app: &AppHandle) -> Vec<(String, String)> {
     let Some(w) = window(app) else { return Vec::new() };
-    w.cookies_for_url(Url::parse(HOME).expect("static url"))
-        .map(|list| list.iter().map(|c| (c.name().to_owned(), c.value().to_owned())).collect())
-        .unwrap_or_default()
+    w.cookies(Url::parse(HOME).expect("static url"))
 }
 
 /// Account name and avatar, once read from YouTube Music: show them in the UI.
@@ -347,9 +320,7 @@ fn refresh_account(app: &AppHandle) {
 fn has_auth_cookies(app: &AppHandle) -> bool {
     let Some(w) = window(app) else { return false };
     let url = Url::parse(HOME).expect("static url");
-    w.cookies_for_url(url)
-        .map(|list| list.iter().any(|c| c.name() == "SAPISID" || c.name() == "__Secure-3PAPISID"))
-        .unwrap_or(false)
+    w.cookies(url).iter().any(|(name, _)| name == "SAPISID" || name == "__Secure-3PAPISID")
 }
 
 /// Called off the main thread (cookie reads must not block it on Windows).
@@ -362,7 +333,7 @@ fn finish_login(app: &AppHandle) {
     s.pb.logged_in = logged_in;
     if was_logging_in {
         if let Some(w) = window(app) {
-            let _ = w.hide();
+            let _ = w.show(false);
             let target = s.ctl.pending.as_ref().map(|p| watch_url(&p.video_id));
             let _ = w.navigate(target.unwrap_or_else(|| Url::parse(HOME).expect("static url")));
         }
@@ -470,7 +441,7 @@ pub async fn player_play_track(
     let w = window(&app).ok_or("player window missing")?;
     let on_watch = on_music_page(&w).is_some_and(|u| u.path() == "/watch");
     if !on_watch {
-        return w.navigate(watch_url(&id)).map_err(|e| e.to_string());
+        return w.navigate(watch_url(&id));
     }
     let handle = app.clone();
     w.eval_with_callback(call, move |res| {
@@ -480,8 +451,8 @@ pub async fn player_play_track(
         } else if let Some(w) = window(&handle) {
             let _ = w.navigate(watch_url(&id));
         }
-    })
-    .map_err(|e| e.to_string())
+    });
+    Ok(())
 }
 
 #[tauri::command]
@@ -516,7 +487,7 @@ pub async fn player_toggle(app: AppHandle, player: State<'_, Player>, want_playi
             let ended = on_watch && page_vid != p.video_id;
             let start = if ended { 0.0 } else { p.start_sec };
             player.lock().ctl.on_play_track(&p.video_id, start, true, now_ms());
-            w.navigate(watch_url(&p.video_id)).map_err(|e| e.to_string())
+            w.navigate(watch_url(&p.video_id))
         }
         _ => {
             agent(&app, &format!("play({vol}, {muted})"));
@@ -620,13 +591,8 @@ pub async fn player_open_login(app: AppHandle, player: State<'_, Player>) -> Res
     create_window(&app, None).map_err(|e| e.to_string())?;
     let w = window(&app).ok_or("player window missing")?;
     player.lock().logging_in = true;
-    w.navigate(Url::parse(LOGIN_URL).expect("static url")).map_err(|e| e.to_string())?;
-    #[cfg(desktop)]
-    let _ = w.set_skip_taskbar(false);
-    w.show().map_err(|e| e.to_string())?;
-    #[cfg(desktop)]
-    let _ = w.center();
-    let _ = w.set_focus();
+    w.navigate(Url::parse(LOGIN_URL).expect("static url"))?;
+    w.show(true)?;
     // Close the window by itself once YouTube Music has the account cookies.
     let handle = app.clone();
     std::thread::spawn(move || {
@@ -637,10 +603,6 @@ pub async fn player_open_login(app: AppHandle, player: State<'_, Player>) -> Res
             }
             let on_music = window(&handle).and_then(|w| on_music_page(&w)).is_some();
             if on_music && has_auth_cookies(&handle) {
-                #[cfg(desktop)]
-                if let Some(w) = window(&handle) {
-                    let _ = w.set_skip_taskbar(true);
-                }
                 finish_login(&handle);
                 return;
             }
@@ -652,7 +614,7 @@ pub async fn player_open_login(app: AppHandle, player: State<'_, Player>) -> Res
 #[tauri::command]
 pub async fn player_logout(app: AppHandle, player: State<'_, Player>) -> Result<Playback, String> {
     if let Some(w) = window(&app) {
-        w.clear_all_browsing_data().map_err(|e| e.to_string())?;
+        w.clear_data()?;
         let _ = w.navigate(Url::parse(HOME).expect("static url"));
     }
     let mut s = player.lock();

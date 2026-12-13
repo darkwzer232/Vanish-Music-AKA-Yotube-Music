@@ -20,8 +20,11 @@ use tauri::{Manager, WindowEvent};
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
-    tauri::Builder::default()
-        .plugin(tauri_plugin_opener::init())
+    let builder = tauri::Builder::default().plugin(tauri_plugin_opener::init());
+    // Android: the hidden YouTube Music view behind the app (ytm/host.rs).
+    #[cfg(mobile)]
+    let builder = builder.plugin(ytm::host::plugin());
+    builder
         .setup(|app| {
             let dir = app.path().app_data_dir()?;
             app.manage(Store::new(dir)?);

@@ -1,0 +1,192 @@
+package com.vanishsound.app
+
+import android.annotation.SuppressLint
+import android.app.Activity
+import android.graphics.Bitmap
+import android.view.ViewGroup
+import android.webkit.CookieManager
+import android.webkit.WebChromeClient
+import android.webkit.WebResourceRequest
+import android.webkit.WebStorage
+import android.webkit.WebView
+import android.webkit.WebViewClient
+import android.widget.FrameLayout
+import androidx.webkit.WebViewCompat
+import androidx.webkit.WebViewFeature
+import app.tauri.annotation.Command
+import app.tauri.annotation.InvokeArg
+import app.tauri.annotation.TauriPlugin
+import app.tauri.plugin.Invoke
+import app.tauri.plugin.JSObject
+import app.tauri.plugin.Plugin
+
+@InvokeArg
+class CreateArgs {
+  lateinit var url: String
+  lateinit var script: String
+  var userAgent: String? = null
+}
+
+@InvokeArg
+class UrlArgs {
+  lateinit var url: String
+}
+
+@InvokeArg
+class JsArgs {
+  lateinit var js: String
+}
+
+@InvokeArg
+class ShowArgs {
+  var visible: Boolean = false
+}
+
+/**
+ * The phone's sound engine: YouTube Music's web player in a second, hidden WebView behind the
+ * app's own page (Android has no second window). Only Rust calls these commands (src/ytm/host.rs);
+ * the app page has no permission for them, and this page gets no Tauri bridge at all.
+ */
+/** The agent runs on the player and on Google's EU cookie-consent page (agent.js handles both). */
+private val AGENT_ORIGINS = setOf(
+  "https://music.youtube.com",
+  "https://consent.youtube.com",
+  "https://consent.google.com",
+)
+
+@TauriPlugin
+class YtmHostPlugin(private val activity: Activity) : Plugin(activity) {
+  private var web: WebView? = null
+  private var script = ""
+  private var startScript = false
+
+  @Volatile private var currentUrl = ""
+  @Volatile private var loads = 0
+
+  private val hidden = FrameLayout.LayoutParams(2, 2)
+  private val shown = FrameLayout.LayoutParams(
+    ViewGroup.LayoutParams.MATCH_PARENT,
+    ViewGroup.LayoutParams.MATCH_PARENT,
+  )
+
+  private fun root(): ViewGroup = activity.findViewById(android.R.id.content)
+
+  @SuppressLint("SetJavaScriptEnabled")
+  private fun ensure(args: CreateArgs): WebView {
+    web?.let { return it }
+    val w = WebView(activity)
+    w.settings.apply {
+      javaScriptEnabled = true
+      domStorageEnabled = true
+      mediaPlaybackRequiresUserGesture = false
+      args.userAgent?.let { userAgentString = it }
+    }
+    CookieManager.getInstance().setAcceptCookie(true)
+    CookieManager.getInstance().setAcceptThirdPartyCookies(w, true)
+    script = args.script
+    if (WebViewFeature.isFeatureSupported(WebViewFeature.DOCUMENT_START_SCRIPT)) {
+      WebViewCompat.addDocumentStartJavaScript(w, script, AGENT_ORIGINS)
+      startScript = true
+    }
+    w.webViewClient = object : WebViewClient() {
+      // Only https pages; app links (intent:, market:) stay out.
+      override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean =
+        request.url.scheme != "https"
+
+      override fun onPageStarted(view: WebView, url: String, favicon: Bitmap?) {
+        currentUrl = url
+      }
+
+      override fun onPageFinished(view: WebView, url: String) {
+        currentUrl = url
+        if (!startScript && AGENT_ORIGINS.any { url.startsWith("$it/") }) {
+          view.evaluateJavascript(script, null)
+        }
+        loads++
+      }
+
+      // YouTube Music is a single-page app: track its in-page navigation too.
+      override fun doUpdateVisitedHistory(view: WebView, url: String, isReload: Boolean) {
+        currentUrl = url
+      }
+    }
+    w.webChromeClient = WebChromeClient()
+    // Behind the app's page: plays sound, never seen, never touched.
+    root().addView(w, 0, hidden)
+    web = w
+    return w
+  }
+
+  @Command
+  fun create(invoke: Invoke) {
+    val args = invoke.parseArgs(CreateArgs::class.java)
+    activity.runOnUiThread {
+      ensure(args).loadUrl(args.url)
+      invoke.resolve()
+    }
+  }
+
+  @Command
+  fun navigate(invoke: Invoke) {
+    val args = invoke.parseArgs(UrlArgs::class.java)
+    activity.runOnUiThread {
+      web?.loadUrl(args.url)
+      invoke.resolve()
+    }
+  }
+
+  @Command
+  fun eval(invoke: Invoke) {
+    val args = invoke.parseArgs(JsArgs::class.java)
+    activity.runOnUiThread {
+      val w = web
+      if (w == null) {
+        invoke.resolve(JSObject().apply { put("result", "null") })
+      } else {
+        w.evaluateJavascript(args.js) { res ->
+          invoke.resolve(JSObject().apply { put("result", res ?: "null") })
+        }
+      }
+    }
+  }
+
+  @Command
+  fun state(invoke: Invoke) {
+    invoke.resolve(JSObject().apply {
+      put("url", currentUrl)
+      put("loads", loads)
+      put("exists", web != null)
+    })
+  }
+
+  @Command
+  fun cookies(invoke: Invoke) {
+    val args = invoke.parseArgs(UrlArgs::class.java)
+    invoke.resolve(JSObject().apply { put("cookies", CookieManager.getInstance().getCookie(args.url) ?: "") })
+  }
+
+  /** Full screen over the app (Google sign-in) or back behind it. */
+  @Command
+  fun show(invoke: Invoke) {
+    val args = invoke.parseArgs(ShowArgs::class.java)
+    activity.runOnUiThread {
+      web?.let { w ->
+        root().removeView(w)
+        if (args.visible) root().addView(w, shown) else root().addView(w, 0, hidden)
+        if (args.visible) w.requestFocus()
+      }
+      invoke.resolve()
+    }
+  }
+
+  @Command
+  fun clear(invoke: Invoke) {
+    activity.runOnUiThread {
+      CookieManager.getInstance().removeAllCookies(null)
+      CookieManager.getInstance().flush()
+      WebStorage.getInstance().deleteAllData()
+      web?.clearCache(true)
+      invoke.resolve()
+    }
+  }
+}
