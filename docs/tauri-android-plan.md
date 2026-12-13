@@ -64,12 +64,15 @@ Flow:
    settings/library; hidden YouTube Music WebView engine with play/pause/seek/volume/telemetry.
    Done: `src-tauri/src/ytm` (agent.js runs in the page, control.rs is the tested state machine,
    mod.rs owns the window and the commands). The page has no command access: Rust reads it with
-   `eval_with_callback`, and app commands need a permission granted to the main window only.
+   `eval_with_callback`, and app commands need a permission granted only to the app's own windows (main, island).
    Google sign-in opens in the player window itself; untested with a real account yet.
    Debug builds: `VANISH_YTM_CDP_PORT=9333` exposes the player page over DevTools protocol.
 2. **Feature parity (Windows)**: search/home/collections via innertube from Rust (done:
    `src-tauri/src/innertube`, tested on captured responses and checked against the Electron parser), lyrics (done: `src-tauri/src/lyrics.rs`), EQ,
-   Dynamic Island, media keys, tray, import, updates. Replace Electron in releases.
+   Dynamic Island (done: `src-tauri/src/island.rs`), hotkeys and tray (done: `src-tauri/src/desktop.rs`;
+   media keys come through the player page's media session), import (done for files, text, Spotify and
+   Yandex links and accounts: `src-tauri/src/import`; SoundCloud and Spotify without a Client ID still to
+   do), updates, Discord. Replace Electron in releases.
 3. **Sync**: Supabase project, sign-in screen, library sync, playback hand-off.
 4. **Android**: `tauri android init`, foreground PlayerService + MediaSession, mobile layout,
    APK in the release workflow.
