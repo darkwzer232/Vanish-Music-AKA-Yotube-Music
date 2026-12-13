@@ -174,11 +174,13 @@ fn create_window(app: &AppHandle, warmup: Option<&str>) -> tauri::Result<()> {
             args.push_str(&format!(" --remote-debugging-port={port}"));
         }
     }
-    let w = WebviewWindowBuilder::new(app, LABEL, WebviewUrl::External(url))
+    let b = WebviewWindowBuilder::new(app, LABEL, WebviewUrl::External(url))
         .title("YouTube Music — Vanish Sound")
         .inner_size(1024.0, 720.0)
-        .visible(false)
-        .skip_taskbar(true)
+        .visible(false);
+    #[cfg(desktop)]
+    let b = b.skip_taskbar(true);
+    let w = b
         .data_directory(profile)
         .additional_browser_args(&args)
         .initialization_script(AGENT)
@@ -619,8 +621,10 @@ pub async fn player_open_login(app: AppHandle, player: State<'_, Player>) -> Res
     let w = window(&app).ok_or("player window missing")?;
     player.lock().logging_in = true;
     w.navigate(Url::parse(LOGIN_URL).expect("static url")).map_err(|e| e.to_string())?;
+    #[cfg(desktop)]
     let _ = w.set_skip_taskbar(false);
     w.show().map_err(|e| e.to_string())?;
+    #[cfg(desktop)]
     let _ = w.center();
     let _ = w.set_focus();
     // Close the window by itself once YouTube Music has the account cookies.
@@ -633,6 +637,7 @@ pub async fn player_open_login(app: AppHandle, player: State<'_, Player>) -> Res
             }
             let on_music = window(&handle).and_then(|w| on_music_page(&w)).is_some();
             if on_music && has_auth_cookies(&handle) {
+                #[cfg(desktop)]
                 if let Some(w) = window(&handle) {
                     let _ = w.set_skip_taskbar(true);
                 }

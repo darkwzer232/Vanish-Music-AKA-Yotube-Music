@@ -1,6 +1,8 @@
 //! Dynamic Island: a small always-on-top transparent window (island.html) at the screen's top.
 //! Ported from electron/island.ts. Click-through is decided here, not by the page: the cursor is
 //! polled and compared with the pill's rectangle, so the window takes the mouse only over the pill.
+//! On Android there is no island window; the commands stay so the UI needs no special case.
+#![cfg_attr(mobile, allow(dead_code, unused_imports, unused_variables))]
 
 use serde::Deserialize;
 use std::sync::Mutex;
@@ -77,6 +79,13 @@ fn origin(app: &AppHandle, cfg: &IslandConfig) -> Option<(f64, f64)> {
     })
 }
 
+/// A floating overlay window is a desktop feature; phones have the media notification.
+#[cfg(mobile)]
+fn create(_app: &AppHandle, _cfg: &IslandConfig) -> tauri::Result<WebviewWindow> {
+    Err(tauri::Error::WindowNotFound)
+}
+
+#[cfg(desktop)]
 fn create(app: &AppHandle, cfg: &IslandConfig) -> tauri::Result<WebviewWindow> {
     if let Some(w) = window(app) {
         return Ok(w);
@@ -120,6 +129,7 @@ fn create(app: &AppHandle, cfg: &IslandConfig) -> tauri::Result<WebviewWindow> {
 fn apply_ignore(w: &WebviewWindow, s: &mut Inner, ignore: bool) {
     if s.ignoring != ignore {
         s.ignoring = ignore;
+        #[cfg(desktop)]
         let _ = w.set_ignore_cursor_events(ignore);
     }
 }
@@ -162,6 +172,7 @@ pub fn is_visible(app: &AppHandle) -> bool {
 
 fn show(w: &WebviewWindow) {
     let _ = w.show();
+    #[cfg(desktop)]
     let _ = w.set_always_on_top(true);
 }
 
@@ -234,6 +245,7 @@ pub fn island_action(app: AppHandle, action: String) {
     }
     if action == "show_main" || action == "open_lyrics" {
         if let Some(main) = app.get_webview_window("main") {
+            #[cfg(desktop)]
             let _ = main.unminimize();
             let _ = main.show();
             let _ = main.set_focus();
