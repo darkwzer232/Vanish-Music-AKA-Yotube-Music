@@ -120,7 +120,10 @@ pub async fn sign_in(app: &AppHandle, cfg: &Config, cancel: oneshot::Receiver<()
         .append_pair("provider", "github")
         .append_pair("redirect_to", REDIRECT_URI)
         .append_pair("code_challenge", &challenge)
-        .append_pair("code_challenge_method", "s256");
+        .append_pair("code_challenge_method", "s256")
+        // Supabase passes it on to GitHub: ask which account, instead of silently reusing the
+        // one the browser is signed in to (so another account can be chosen).
+        .append_pair("prompt", "select_account");
     app.opener().open_url(auth.as_str(), None::<&str>).map_err(|e| e.to_string())?;
 
     let wait = crate::loopback::wait_redirect(&listener, "/callback", |u| {
