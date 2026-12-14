@@ -80,6 +80,9 @@ private class AlwaysVisibleWebView(ctx: Activity) : WebView(ctx) {
   override fun onWindowVisibilityChanged(visibility: Int) {
     super.onWindowVisibilityChanged(View.VISIBLE)
   }
+
+  // Nothing may pause the player page (the app's lifecycle pauses its own WebView, not this one).
+  override fun onPause() {}
 }
 
 /** The page side of the same: YouTube Music pauses itself when the page turns hidden. */
@@ -93,6 +96,12 @@ private const val ALWAYS_VISIBLE = """
     window.addEventListener("visibilitychange", stop, true);
     window.addEventListener("pagehide", stop, true);
     window.addEventListener("blur", stop, true);
+    // Page Lifecycle API and focus: the same signals under other names.
+    document.addEventListener("freeze", stop, true);
+    document.addEventListener("webkitvisibilitychange", stop, true);
+    Object.defineProperty(Document.prototype, "webkitHidden", { get: () => false, configurable: true });
+    Object.defineProperty(Document.prototype, "webkitVisibilityState", { get: () => "visible", configurable: true });
+    Document.prototype.hasFocus = () => true;
   } catch (_) {}
 })();
 """
@@ -164,6 +173,29 @@ class YtmHostPlugin(private val activity: Activity) : Plugin(activity) {
     web = w
     return w
   }
+
+  /**
+   * The app went to the background (home, app switch, screen lock). The activity pauses its own
+   * WebView, and Chromium can then pause timers for the whole renderer that the player page shares
+   * with it: playback stops when the few seconds already buffered run out. Undo that for the player
+   * (and the app page, which picks the next track) every time.
+   */
+  private fun keepRunning() {
+    activity.runOnUiThread {
+      val w = web ?: return@runOnUiThread
+      w.onResume()
+      w.resumeTimers()
+      val r = root()
+      for (i in 0 until r.childCount) {
+        val v = r.getChildAt(i)
+        if (v is WebView && v !== w) v.onResume()
+        if (v is ViewGroup) for (j in 0 until v.childCount) (v.getChildAt(j) as? WebView)?.takeIf { it !== w }?.onResume()
+      }
+    }
+  }
+
+  override fun onPause() = keepRunning()
+  override fun onStop() = keepRunning()
 
   @Command
   fun create(invoke: Invoke) {

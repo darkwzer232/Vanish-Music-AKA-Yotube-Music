@@ -14,8 +14,12 @@ import android.graphics.drawable.Icon
 import android.media.MediaMetadata
 import android.media.session.MediaSession
 import android.media.session.PlaybackState
+import android.net.wifi.WifiManager
 import android.os.Build
 import android.os.IBinder
+import android.os.PowerManager
+import android.provider.Settings
+import android.net.Uri
 import java.net.HttpURLConnection
 import java.net.URL
 import java.util.concurrent.ConcurrentLinkedQueue
@@ -47,10 +51,42 @@ class MediaService : Service() {
     @Volatile private var running = false
     @Volatile private var artUrl = ""
     @Volatile private var artBitmap: Bitmap? = null
+    private var wakeLock: PowerManager.WakeLock? = null
+    private var wifiLock: WifiManager.WifiLock? = null
+
+    /**
+     * While music plays, keep the CPU and Wi-Fi awake (what ExoPlayer's WAKE_MODE_NETWORK does).
+     * A foreground service alone does not: with the screen off the CPU and the Wi-Fi radio go to
+     * sleep, the page stops downloading, and playback stops when its few seconds of buffer run out.
+     */
+    @Synchronized
+    private fun keepAwake(ctx: Context, on: Boolean) {
+      if (on) {
+        if (wakeLock == null) {
+          wakeLock = ctx.getSystemService(PowerManager::class.java)
+            .newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "VanishSound:playback")
+            .apply { setReferenceCounted(false); acquire() }
+        }
+        if (wifiLock == null) {
+          @Suppress("DEPRECATION")
+          val mode = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) WifiManager.WIFI_MODE_FULL_LOW_LATENCY
+            else WifiManager.WIFI_MODE_FULL_HIGH_PERF
+          wifiLock = ctx.getSystemService(WifiManager::class.java)
+            ?.createWifiLock(mode, "VanishSound:playback")
+            ?.apply { setReferenceCounted(false); acquire() }
+        }
+      } else {
+        wakeLock?.takeIf { it.isHeld }?.release()
+        wakeLock = null
+        wifiLock?.takeIf { it.isHeld }?.release()
+        wifiLock = null
+      }
+    }
 
     fun update(ctx: Context, info: NowPlaying) {
       val app = ctx.applicationContext
       now = info
+      keepAwake(app, info.playing)
       val s = session ?: MediaSession(app, "VanishSound").also { ms ->
         ms.setCallback(object : MediaSession.Callback() {
           override fun onPlay() { actions.add("play") }
@@ -100,11 +136,36 @@ class MediaService : Service() {
           }
         }
       }
+      if (info.playing) askBatteryExemption(app)
+      // `running` follows the service itself (onCreate/onDestroy): if the system stopped it, the
+      // next update starts it again. Without it the app is an ordinary background app, which
+      // Android freezes about ten seconds after it is hidden.
       if (!running) {
-        running = true
-        app.startForegroundService(Intent(app, MediaService::class.java))
+        try {
+          app.startForegroundService(Intent(app, MediaService::class.java))
+        } catch (_: Exception) {
+          // Not allowed from the background right now: the next update tries again.
+        }
       } else {
         app.getSystemService(NotificationManager::class.java).notify(ID, build(app))
+      }
+    }
+
+    /**
+     * Once: ask Android to leave the app out of battery optimisation, so playback is not cut
+     * with the screen off. The user can say no; playback still runs on the foreground service.
+     */
+    private fun askBatteryExemption(app: Context) {
+      val prefs = app.getSharedPreferences("vanish", Context.MODE_PRIVATE)
+      if (prefs.getBoolean("askedBattery", false)) return
+      val pm = app.getSystemService(PowerManager::class.java)
+      if (pm.isIgnoringBatteryOptimizations(app.packageName)) return
+      prefs.edit().putBoolean("askedBattery", true).apply()
+      runCatching {
+        app.startActivity(
+          Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS, Uri.parse("package:${app.packageName}"))
+            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        )
       }
     }
 
@@ -155,6 +216,16 @@ class MediaService : Service() {
 
   override fun onBind(intent: Intent?): IBinder? = null
 
+  override fun onCreate() {
+    super.onCreate()
+    running = true
+  }
+
+  override fun onDestroy() {
+    running = false
+    super.onDestroy()
+  }
+
   override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
     intent?.action?.let { actions.add(it) }
     val n = build(this)
@@ -169,6 +240,7 @@ class MediaService : Service() {
   /** The app was swiped away: the player page is gone, so is the notification. */
   override fun onTaskRemoved(rootIntent: Intent?) {
     running = false
+    keepAwake(this, false)
     session?.release()
     session = null
     stopForeground(STOP_FOREGROUND_REMOVE)
