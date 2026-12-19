@@ -14,6 +14,8 @@ interface ScrubBarProps {
   step?: number;
   ariaLabel?: string;
   formatValue?: (value: number) => string;
+  /** The fill element, for callers that animate it directly (the seek line's clock). */
+  fillRef?: React.Ref<HTMLDivElement>;
 }
 
 export const ScrubBar: React.FC<ScrubBarProps> = ({
@@ -27,6 +29,7 @@ export const ScrubBar: React.FC<ScrubBarProps> = ({
   step,
   ariaLabel,
   formatValue,
+  fillRef,
 }) => {
   const trackRef = useRef<HTMLDivElement | null>(null);
   const draggingRef = useRef(false);
@@ -147,7 +150,7 @@ export const ScrubBar: React.FC<ScrubBarProps> = ({
         {hoverPct !== null && (
           <div className="scrub-preview" style={{ width: `${hoverPct}%` }} />
         )}
-        <div className="scrub-fill" style={{ width: `${clampedPct}%` }}>
+        <div className="scrub-fill" ref={fillRef} style={{ width: `${clampedPct}%` }}>
           <div className="scrub-thumb" />
         </div>
       </div>

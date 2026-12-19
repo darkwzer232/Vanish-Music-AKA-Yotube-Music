@@ -17,7 +17,7 @@ export interface ExternalAuthProgress {
   message: string | null;
 }
 
-interface CdpCookie {
+export interface CdpCookie {
   name: string;
   value: string;
   domain: string;
@@ -110,7 +110,7 @@ export function detectSystemBrowsers(): DetectedBrowser[] {
   return results;
 }
 
-function findFreePort(): Promise<number> {
+export function findFreePort(): Promise<number> {
   return new Promise((resolve, reject) => {
     const srv = net.createServer();
     srv.listen(0, "127.0.0.1", () => {
@@ -122,7 +122,7 @@ function findFreePort(): Promise<number> {
   });
 }
 
-function mapSameSite(raw?: string): "unspecified" | "no_restriction" | "lax" | "strict" {
+export function mapSameSite(raw?: string): "unspecified" | "no_restriction" | "lax" | "strict" {
   const s = (raw || "").toLowerCase();
   if (s === "none" || s === "no_restriction") return "no_restriction";
   if (s === "lax") return "lax";

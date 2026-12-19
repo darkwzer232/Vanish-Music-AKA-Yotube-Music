@@ -7,6 +7,10 @@ import { useT } from "../../i18n/translations";
 import { CompactTrackCard, SquareShelfCard } from "../TrackCard";
 import type { Track } from "../../types/music";
 
+/** Touch devices: shelves appear at once (a staggered entrance per shelf stutters on phones). */
+const COARSE_POINTER =
+  typeof window !== "undefined" && window.matchMedia?.("(pointer: coarse)").matches === true;
+
 function getGreeting(lang: string): string {
   const h = new Date().getHours();
   if (lang === "en") {
@@ -30,6 +34,7 @@ const ShelfCarousel: React.FC<{ title: string; subtitle?: string | null; childre
   subtitle,
   children,
 }) => {
+  const t = useT(useAppStore((s) => s.settings.language));
   const scrollerRef = useRef<HTMLDivElement | null>(null);
   const [edges, setEdges] = useState({ start: true, end: true });
 
@@ -73,7 +78,8 @@ const ShelfCarousel: React.FC<{ title: string; subtitle?: string | null; childre
               className="icon-btn"
               onClick={() => page(-1)}
               disabled={edges.start}
-              aria-label="Scroll left"
+              aria-label={t.tipScrollLeft}
+              title={t.tipScrollLeft}
             >
               <ChevronLeft size={17} />
             </button>
@@ -81,7 +87,8 @@ const ShelfCarousel: React.FC<{ title: string; subtitle?: string | null; childre
               className="icon-btn"
               onClick={() => page(1)}
               disabled={edges.end}
-              aria-label="Scroll right"
+              aria-label={t.tipScrollRight}
+              title={t.tipScrollRight}
             >
               <ChevronRight size={17} />
             </button>
@@ -198,7 +205,7 @@ export const HomeView: React.FC = () => {
           <motion.section
             key={shelf.id}
             className="shelf-block"
-            initial={{ opacity: 0, y: 12 }}
+            initial={COARSE_POINTER ? false : { opacity: 0, y: 12 }}
             animate={{ opacity: 1, y: 0 }}
             transition={{ duration: 0.28, delay: Math.min(sIdx * 0.06, 0.24), ease: [0.22, 1, 0.36, 1] }}
           >

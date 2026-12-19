@@ -57,6 +57,9 @@ export const Artwork: React.FC<ArtworkProps> = ({
         src={activeSrc}
         alt={alt}
         referrerPolicy="no-referrer"
+        // Off-screen covers in long lists load when scrolled to; decoding off the main thread.
+        loading="lazy"
+        decoding="async"
         onLoad={() => setLoaded(true)}
         onError={() => {
           if (!useFallback && fallbackSrc && fallbackSrc !== src) {

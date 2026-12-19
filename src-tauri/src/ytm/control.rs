@@ -1,0 +1,342 @@
+//! Player state machine: what the user wants versus what the YouTube Music page reports.
+//! Pure logic (no window, no clock), so it is unit-tested. Ported from electron/ytmEngine.ts.
+
+use serde::Deserialize;
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct PendingTrack {
+    pub video_id: String,
+    pub start_sec: f64,
+    pub autoplay: bool,
+}
+
+/// One `window.__vanish.poll(...)` result from the page.
+#[derive(Debug, Clone, Default, Deserialize)]
+#[serde(rename_all = "camelCase", default)]
+pub struct Snapshot {
+    pub current_time: f64,
+    pub duration: f64,
+    pub is_playing: bool,
+    pub is_buffering: bool,
+    pub paused: bool,
+    pub ended: bool,
+    pub ad_skipped: bool,
+    pub ads_hit: u32,
+    pub video_id: String,
+    pub has_eq: bool,
+    pub live_spectrum: Option<Vec<f64>>,
+    pub media_actions: Option<Vec<String>>,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct Telemetry {
+    pub current_time: f64,
+    pub duration: f64,
+    pub is_playing: bool,
+    pub is_buffering: bool,
+    pub spectrum: Vec<f64>,
+}
+
+/// What the caller must do after a snapshot.
+#[derive(Debug, Clone, PartialEq)]
+pub enum Action {
+    /// The page plays although the user paused: pause it again.
+    Pause,
+    /// The page paused on its own while the user wants music: resume.
+    Resume,
+    /// The Web Audio graph is missing (new <video> element): attach the EQ.
+    ApplyEq,
+    /// The expected track finished (or YTM autoplayed another one): go to the next track.
+    Ended,
+    /// A media key or the Windows media overlay: play, pause, next_track, prev_track.
+    Media(String),
+    /// Ads stripped or skipped since the last tick.
+    AdsBlocked(u32),
+}
+
+pub struct Controller {
+    pub volume: u8,
+    pub muted: bool,
+    pub rate: f64,
+    pub playing: bool,
+    pub normalize: bool,
+    pub pending: Option<PendingTrack>,
+    /// Video the page last reported (YouTube Music may have autoplayed another one).
+    pub page_video_id: String,
+    confirmed: String,
+    unexpected_pause_ticks: u32,
+    last_toggle_ms: u64,
+    last_seek_ms: u64,
+    last_seek_target: f64,
+    last_ended_key: String,
+    last_switch_ms: u64,
+}
+
+impl Default for Controller {
+    fn default() -> Self {
+        Self {
+            volume: 75,
+            muted: false,
+            rate: 1.0,
+            playing: false,
+            normalize: true,
+            pending: None,
+            page_video_id: String::new(),
+            confirmed: String::new(),
+            unexpected_pause_ticks: 0,
+            last_toggle_ms: 0,
+            last_seek_ms: 0,
+            last_seek_target: 0.0,
+            last_ended_key: String::new(),
+            last_switch_ms: 0,
+        }
+    }
+}
+
+impl Controller {
+    pub fn on_play_track(&mut self, video_id: &str, start_sec: f64, autoplay: bool, now: u64) {
+        self.confirmed.clear();
+        self.last_ended_key.clear();
+        self.unexpected_pause_ticks = 0;
+        self.playing = autoplay;
+        self.last_switch_ms = now;
+        self.pending = Some(PendingTrack { video_id: video_id.to_string(), start_sec, autoplay });
+    }
+
+    pub fn on_play(&mut self, now: u64) {
+        self.playing = true;
+        self.last_toggle_ms = now;
+        self.unexpected_pause_ticks = 0;
+        if let Some(p) = self.pending.as_mut() {
+            p.autoplay = true;
+        }
+    }
+
+    pub fn on_pause(&mut self, now: u64) {
+        self.playing = false;
+        self.last_toggle_ms = now;
+        self.unexpected_pause_ticks = 0;
+        if let Some(p) = self.pending.as_mut() {
+            p.autoplay = false;
+        }
+    }
+
+    pub fn on_seek(&mut self, target: f64, now: u64) {
+        self.last_seek_ms = now;
+        self.last_seek_target = target;
+        // Re-arm end detection: "repeat one" seeks to 0 after the end and must end again.
+        self.last_ended_key.clear();
+        if let Some(p) = self.pending.as_mut() {
+            p.start_sec = target;
+        }
+    }
+
+    pub fn set_volume(&mut self, volume: f64) -> u8 {
+        self.volume = volume.round().clamp(0.0, 100.0) as u8;
+        self.muted = self.volume == 0;
+        self.volume
+    }
+
+    pub fn set_rate(&mut self, rate: f64) -> f64 {
+        self.rate = if rate.is_finite() { rate.clamp(0.5, 2.0) } else { 1.0 };
+        self.rate
+    }
+
+    pub fn on_snapshot(&mut self, snap: &Snapshot, now: u64) -> (Telemetry, Vec<Action>) {
+        let mut actions = Vec::new();
+        if let Some(list) = &snap.media_actions {
+            actions.extend(list.iter().cloned().map(Action::Media));
+        }
+        if !snap.has_eq && snap.is_playing {
+            actions.push(Action::ApplyEq);
+        }
+        if snap.ad_skipped || snap.ads_hit > 0 {
+            actions.push(Action::AdsBlocked(snap.ads_hit.max(1)));
+        }
+
+        self.page_video_id = snap.video_id.clone();
+        let expected = self.pending.as_ref().map(|p| p.video_id.clone()).unwrap_or_default();
+        if !expected.is_empty() && snap.video_id == expected && !snap.ad_skipped {
+            self.confirmed = expected.clone();
+        }
+
+        // The user paused but the page resumed behind our back.
+        if !self.playing && !snap.paused && now.saturating_sub(self.last_toggle_ms) > 350 {
+            self.last_toggle_ms = now;
+            actions.push(Action::Pause);
+        }
+
+        // Watchdog: the user wants music, the track has not ended, yet the page paused.
+        let switching = now.saturating_sub(self.last_switch_ms) < 2500;
+        if self.playing
+            && !snap.ended
+            && !snap.ad_skipped
+            && snap.paused
+            && (expected.is_empty() || snap.video_id == expected)
+        {
+            self.unexpected_pause_ticks += 1;
+            if self.unexpected_pause_ticks >= 2 {
+                self.unexpected_pause_ticks = 0;
+                actions.push(Action::Resume);
+            }
+        } else if !snap.paused {
+            self.unexpected_pause_ticks = 0;
+        }
+
+        let just_toggled = now.saturating_sub(self.last_toggle_ms) < 1100;
+        let just_seeked = now.saturating_sub(self.last_seek_ms) < 1300;
+        let current_time = if just_seeked && (snap.current_time - self.last_seek_target).abs() > 3.0 {
+            self.last_seek_target
+        } else {
+            snap.current_time
+        };
+        let is_buffering = snap.is_buffering || (self.playing && !snap.ended && snap.paused && switching);
+        let is_playing = if just_toggled {
+            self.playing
+        } else {
+            self.playing && (snap.is_playing || (!snap.ended && snap.paused && self.unexpected_pause_ticks < 3))
+        };
+        let spectrum = match &snap.live_spectrum {
+            Some(bands) => bands.clone(),
+            None if is_playing => idle_wave(current_time, now),
+            None => vec![0.14, 0.18, 0.15, 0.2, 0.14],
+        };
+
+        // Report the end only once the expected track loaded first (never a stale end event).
+        let matched = !expected.is_empty() && self.confirmed == expected;
+        let ended_expected = matched && snap.ended && snap.video_id == expected;
+        let rogue_autoplay = matched
+            && self.playing
+            && !snap.video_id.is_empty()
+            && snap.video_id != expected
+            && !snap.ad_skipped
+            && now.saturating_sub(self.last_switch_ms) > 2500;
+        let key = format!(
+            "{}_{}",
+            if expected.is_empty() { &snap.video_id } else { &expected },
+            self.last_switch_ms
+        );
+        if (ended_expected || rogue_autoplay) && self.last_ended_key != key {
+            self.last_ended_key = key;
+            // Hold the page until the UI picks the next track: otherwise YouTube Music's own
+            // autoplay keeps playing when the queue is over. The next play_track resumes.
+            self.playing = false;
+            if let Some(p) = self.pending.as_mut() {
+                p.autoplay = false;
+            }
+            actions.push(Action::Pause);
+            actions.push(Action::Ended);
+        }
+
+        (
+            Telemetry { current_time, duration: snap.duration, is_playing, is_buffering, spectrum },
+            actions,
+        )
+    }
+}
+
+/// Spectrum bars while playing without a live analyser (EQ graph not attached yet).
+fn idle_wave(time: f64, now: u64) -> Vec<f64> {
+    let t = time * 4.4 + now as f64 * 0.0024;
+    (0..5)
+        .map(|i| {
+            let i = i as f64;
+            let wave = 0.46 + 0.28 * (t * (1.08 + i * 0.34) + i * 1.35).sin() + 0.18 * (t * (1.8 - i * 0.22) + i * 0.65).cos();
+            (wave.clamp(0.16, 0.98) * 1000.0).round() / 1000.0
+        })
+        .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn snap(video_id: &str) -> Snapshot {
+        Snapshot { video_id: video_id.into(), has_eq: true, duration: 200.0, ..Default::default() }
+    }
+
+    #[test]
+    fn end_fires_once_for_the_expected_track() {
+        let mut c = Controller::default();
+        c.on_play_track("abc", 0.0, true, 0);
+        let playing = Snapshot { is_playing: true, current_time: 10.0, ..snap("abc") };
+        assert!(!c.on_snapshot(&playing, 3000).1.contains(&Action::Ended));
+        let ended = Snapshot { ended: true, paused: true, current_time: 200.0, ..snap("abc") };
+        assert!(c.on_snapshot(&ended, 3500).1.contains(&Action::Ended));
+        assert!(!c.on_snapshot(&ended, 4000).1.contains(&Action::Ended));
+    }
+
+    #[test]
+    fn stale_end_of_previous_track_is_ignored() {
+        let mut c = Controller::default();
+        c.on_play_track("new", 0.0, true, 0);
+        let old_ended = Snapshot { ended: true, paused: true, ..snap("old") };
+        let (_, actions) = c.on_snapshot(&old_ended, 500);
+        assert!(!actions.contains(&Action::Ended));
+    }
+
+    #[test]
+    fn seek_rearms_end_for_repeat_one() {
+        let mut c = Controller::default();
+        c.on_play_track("abc", 0.0, true, 0);
+        c.on_snapshot(&Snapshot { is_playing: true, ..snap("abc") }, 3000);
+        let ended = Snapshot { ended: true, paused: true, ..snap("abc") };
+        assert!(c.on_snapshot(&ended, 3500).1.contains(&Action::Ended));
+        c.on_seek(0.0, 3600);
+        assert!(c.on_snapshot(&ended, 9000).1.contains(&Action::Ended));
+    }
+
+    #[test]
+    fn youtube_autoplay_after_the_end_is_paused_and_reported() {
+        let mut c = Controller::default();
+        c.on_play_track("abc", 0.0, true, 0);
+        c.on_snapshot(&Snapshot { is_playing: true, ..snap("abc") }, 3000);
+        let rogue = Snapshot { is_playing: true, ..snap("other") };
+        let (_, actions) = c.on_snapshot(&rogue, 9000);
+        assert!(actions.contains(&Action::Ended));
+        assert!(actions.contains(&Action::Pause));
+        assert!(!c.playing);
+        // Until the UI starts the next track, the stray track is not shown as playing.
+        let (t2, _) = c.on_snapshot(&rogue, 9450);
+        assert!(!t2.is_playing);
+    }
+
+    #[test]
+    fn unexpected_pause_resumes_after_two_ticks() {
+        let mut c = Controller::default();
+        c.on_play_track("abc", 0.0, true, 0);
+        let paused = Snapshot { paused: true, ..snap("abc") };
+        assert!(!c.on_snapshot(&paused, 5000).1.contains(&Action::Resume));
+        assert!(c.on_snapshot(&paused, 5450).1.contains(&Action::Resume));
+    }
+
+    #[test]
+    fn page_resuming_after_user_pause_is_paused_again() {
+        let mut c = Controller::default();
+        c.on_play_track("abc", 0.0, true, 0);
+        c.on_pause(1000);
+        let playing = Snapshot { is_playing: true, ..snap("abc") };
+        assert!(!c.on_snapshot(&playing, 1200).1.contains(&Action::Pause));
+        assert!(c.on_snapshot(&playing, 1500).1.contains(&Action::Pause));
+    }
+
+    #[test]
+    fn volume_zero_mutes_and_rate_is_clamped() {
+        let mut c = Controller::default();
+        assert_eq!(c.set_volume(140.0), 100);
+        assert!(!c.muted);
+        c.set_volume(0.0);
+        assert!(c.muted);
+        assert_eq!(c.set_rate(5.0), 2.0);
+        assert_eq!(c.set_rate(f64::NAN), 1.0);
+    }
+
+    #[test]
+    fn time_holds_at_seek_target_while_the_page_catches_up() {
+        let mut c = Controller::default();
+        c.on_play_track("abc", 0.0, true, 0);
+        c.on_seek(120.0, 5000);
+        let (t, _) = c.on_snapshot(&Snapshot { is_playing: true, current_time: 4.0, ..snap("abc") }, 5200);
+        assert_eq!(t.current_time, 120.0);
+    }
+}

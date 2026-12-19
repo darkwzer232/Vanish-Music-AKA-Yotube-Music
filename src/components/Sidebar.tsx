@@ -9,6 +9,7 @@ import {
   Plus,
   RefreshCw,
   ShieldCheck,
+  ArrowDownToLine,
 } from "lucide-react";
 import { useAppStore } from "../store/useAppStore";
 import { useShallow } from "zustand/react/shallow";
@@ -43,6 +44,7 @@ export const Sidebar: React.FC = () => {
     { id: "now-playing", label: t.navNowPlaying, icon: <Disc3 size={17} strokeWidth={1.9} /> },
     { id: "lyrics", label: t.navLyrics, icon: <AlignLeft size={17} strokeWidth={1.9} /> },
     { id: "library", label: t.navLibrary, icon: <Heart size={17} strokeWidth={1.9} /> },
+    { id: "import", label: t.navImport, icon: <ArrowDownToLine size={17} strokeWidth={1.9} /> },
     { id: "settings", label: t.navSettings, icon: <Settings size={17} strokeWidth={1.9} /> },
   ];
 

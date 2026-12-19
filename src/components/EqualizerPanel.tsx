@@ -6,6 +6,7 @@ import { useShallow } from "zustand/react/shallow";
 import { useProgressStore } from "../store/useProgressStore";
 import { ScrubBar } from "./ScrubBar";
 import type { EqualizerConfig } from "../types/music";
+import { useT } from "../i18n/translations";
 
 const FREQ_LABELS = ["32", "64", "125", "250", "500", "1K", "2K", "4K", "8K", "16K"];
 
@@ -74,6 +75,7 @@ interface VerticalFaderProps {
 }
 
 const VerticalFader: React.FC<VerticalFaderProps> = ({ label, value, disabled, onChange }) => {
+  const t = useT(useAppStore((s) => s.settings.language));
   const railRef = useRef<HTMLDivElement | null>(null);
 
   const updateFromClientY = (clientY: number) => {
@@ -135,7 +137,7 @@ const VerticalFader: React.FC<VerticalFaderProps> = ({ label, value, disabled, o
         aria-valuenow={value}
         aria-valuetext={`${value > 0 ? "+" : ""}${value} dB`}
         aria-disabled={disabled}
-        title="Double-click to reset to 0 dB"
+        title={t.tipEqResetBand}
       >
         <div className="eq-fader-rail">
           <div className="eq-zero-tick" />
@@ -151,6 +153,27 @@ const VerticalFader: React.FC<VerticalFaderProps> = ({ label, value, disabled, o
   );
 };
 
+/**
+ * The live spectrum bars. Their own component so only they re-render on each playback tick,
+ * and only while the panel is open (the panel used to subscribe even when closed).
+ */
+const LiveSpectrumBars: React.FC = () => {
+  const spectrum = useProgressStore((s) => s.spectrum);
+  const isPlaying = useProgressStore((s) => s.isPlaying);
+  return (
+    <div className="eq-live-bars" aria-hidden="true">
+      {(spectrum.length ? spectrum : [0.2, 0.3, 0.25, 0.35, 0.2]).map((v, i) => (
+        <span
+          key={i}
+          style={{
+            height: `${isPlaying ? Math.max(10, Math.round(v * 76)) : 8}%`,
+          }}
+        />
+      ))}
+    </div>
+  );
+};
+
 export const EqualizerPanel: React.FC = () => {
   const { eqOpen, setEqOpen, settings, updateEqualizer } = useAppStore(
     useShallow((s) => ({
@@ -160,9 +183,8 @@ export const EqualizerPanel: React.FC = () => {
       updateEqualizer: s.updateEqualizer,
     }))
   );
-  const spectrum = useProgressStore((s) => s.spectrum);
-  const isPlaying = useProgressStore((s) => s.isPlaying);
   const isEn = settings.language === "en";
+  const t = useT(settings.language);
   const eq: EqualizerConfig = settings.equalizer || {
     enabled: false,
     preset: "flat",
@@ -240,7 +262,7 @@ export const EqualizerPanel: React.FC = () => {
                 className="icon-btn"
                 style={{ width: 28, height: 28 }}
                 onClick={resetFlat}
-                title={isEn ? "Reset to 0 dB" : "Сбросить в 0 dB"}
+                title={t.tipEqReset}
               >
                 <RotateCcw size={13} />
               </button>
@@ -248,7 +270,7 @@ export const EqualizerPanel: React.FC = () => {
                 type="button"
                 className={`switch ${eq.enabled ? "on" : ""}`}
                 onClick={() => setField({ enabled: !eq.enabled })}
-                title={eq.enabled ? "Disable EQ" : "Enable EQ"}
+                title={eq.enabled ? t.tipEqDisable : t.tipEqEnable}
               >
                 <span className="switch-knob" />
               </button>
@@ -280,18 +302,7 @@ export const EqualizerPanel: React.FC = () => {
 
           {/* Live Frequency Response Curve + Subtle Real-Time Spectrum */}
           <div className="eq-curve-box">
-            <div className="eq-live-bars" aria-hidden="true">
-              {(spectrum.length ? spectrum : [0.2, 0.3, 0.25, 0.35, 0.2]).map(
-                (v, i) => (
-                  <span
-                    key={i}
-                    style={{
-                      height: `${isPlaying ? Math.max(10, Math.round(v * 76)) : 8}%`,
-                    }}
-                  />
-                )
-              )}
-            </div>
+            <LiveSpectrumBars />
             <svg viewBox={`0 0 ${svgW} ${svgH}`} className="eq-svg" preserveAspectRatio="none">
               <defs>
                 <linearGradient id="eqFillGrad" x1="0" y1="0" x2="0" y2="1">

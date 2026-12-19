@@ -613,13 +613,20 @@ button {
   padding: 7px 10px 7px 7px;
   border-radius: 11px;
   background: transparent;
-  transition: background 0.16s ease;
+  transition:
+    background 0.16s ease,
+    transform 0.12s ease;
   cursor: pointer;
   min-width: 0;
 }
 
 .compact-row:hover {
   background: var(--bg-elevated);
+}
+
+/* Press effect (was a motion.div whileTap per row) */
+.compact-row:active {
+  transform: scale(0.99);
 }
 
 .compact-row.playing {
@@ -689,6 +696,13 @@ button {
   opacity: 1;
 }
 
+/* Touch screens have no hover: keep the like button visible */
+@media (pointer: coarse) {
+  .compact-row .row-like {
+    opacity: 1;
+  }
+}
+
 /* Editorial Square Cards */
 .square-grid {
   display: grid;
@@ -702,6 +716,14 @@ button {
   gap: 10px;
   cursor: pointer;
   min-width: 0;
+  transition: transform 0.22s cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+/* Lift on hover (was a motion.div whileHover per card); only where a real pointer hovers */
+@media (hover: hover) {
+  .square-card:hover {
+    transform: translateY(-3px);
+  }
 }
 
 .square-art-wrap {
@@ -1125,7 +1147,6 @@ button {
     transform 0.26s cubic-bezier(0.22, 1, 0.36, 1),
     background 0.18s ease;
   transform-origin: left center;
-  will-change: transform, opacity;
 }
 
 .lyric-row:hover {
@@ -1134,6 +1155,8 @@ button {
 }
 
 .lyric-row.active {
+  /* Only the active line gets its own layer (dozens of always-promoted rows cost GPU memory) */
+  will-change: transform, opacity;
   opacity: 1;
   transform: scale(1.02) translateZ(0);
   color: var(--text-primary);
@@ -1949,5 +1972,645 @@ button {
     animation-iteration-count: 1 !important;
     transition-duration: 0.001ms !important;
     scroll-behavior: auto !important;
+  }
+}
+
+/* ───────────── Import view ───────────── */
+.import-wrap {
+  max-width: 860px;
+  display: flex;
+  flex-direction: column;
+  gap: 18px;
+}
+.import-lead {
+  margin-top: 6px;
+  color: var(--text-secondary);
+  font-size: 13.5px;
+  line-height: 1.5;
+  max-width: 62ch;
+}
+.import-steps {
+  list-style: none;
+  display: flex;
+  gap: 18px;
+  flex-wrap: wrap;
+  font-size: 12.5px;
+  color: var(--text-muted);
+}
+.import-steps li {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+}
+.import-steps li.active {
+  color: var(--text-primary);
+  font-weight: 700;
+}
+.import-steps li.done {
+  color: var(--text-secondary);
+}
+.import-step-num {
+  display: inline-grid;
+  place-items: center;
+  width: 20px;
+  height: 20px;
+  border-radius: 50%;
+  font-size: 11px;
+  font-weight: 800;
+  background: var(--bg-elevated);
+  border: 1px solid var(--hairline-strong);
+}
+.import-steps li.active .import-step-num {
+  background: var(--accent);
+  border-color: transparent;
+  color: var(--play-fg);
+}
+.import-steps li.done .import-step-num {
+  background: var(--accent-18);
+  border-color: transparent;
+  color: var(--accent);
+}
+.import-tab-icon {
+  display: inline-flex;
+  margin-right: 6px;
+  vertical-align: -2px;
+}
+.import-card {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  padding: 18px;
+  border-radius: 14px;
+  background: var(--bg-elevated);
+  border: 1px solid var(--hairline);
+}
+.import-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+.import-between {
+  justify-content: space-between;
+}
+.import-grow {
+  flex: 1 1 320px;
+  min-width: 0;
+}
+.import-textarea {
+  width: 100%;
+  resize: vertical;
+  min-height: 110px;
+  font-family: inherit;
+  line-height: 1.5;
+}
+.import-hints {
+  margin: 0;
+  padding-left: 18px;
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  font-size: 12.5px;
+  color: var(--text-secondary);
+  line-height: 1.45;
+}
+.import-hints b {
+  color: var(--text-primary);
+  font-weight: 650;
+}
+.import-wrap code {
+  font-family: ui-monospace, "Cascadia Code", Consolas, monospace;
+  font-size: 0.92em;
+  padding: 1px 5px;
+  border-radius: 5px;
+  background: var(--bg-hover);
+  color: var(--text-primary);
+  user-select: all;
+}
+.import-alert {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 10px 12px;
+  border-radius: 10px;
+  font-size: 13px;
+  color: #fecaca;
+  background: rgba(239, 68, 68, 0.12);
+  border: 1px solid rgba(239, 68, 68, 0.28);
+}
+.import-alert span {
+  flex: 1;
+}
+.import-services {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+.import-service {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 12px 14px;
+  border-radius: 11px;
+  border: 1px solid var(--hairline);
+  background: rgba(0, 0, 0, 0.12);
+}
+.import-service-name {
+  display: inline-flex;
+  align-items: center;
+  gap: 9px;
+  font-weight: 700;
+  font-size: 14px;
+}
+.import-spotify-setup {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.import-spotify-setup .field-input {
+  max-width: 360px;
+  font-family: ui-monospace, "Cascadia Code", Consolas, monospace;
+}
+.import-stage {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 12.5px;
+  color: var(--text-secondary);
+}
+.import-cols,
+.import-results {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+.import-cols > li {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 8px;
+  border-radius: 9px;
+}
+.import-cols > li:hover {
+  background: var(--bg-hover);
+}
+.import-col {
+  flex: 1;
+  display: flex;
+  align-items: flex-start;
+  gap: 11px;
+  cursor: pointer;
+  min-width: 0;
+}
+.import-col input,
+.import-tr input {
+  margin-top: 3px;
+  accent-color: var(--accent);
+  width: 15px;
+  height: 15px;
+  flex: none;
+}
+.import-col-main {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+.import-note {
+  font-size: 12px;
+  color: #fcd34d;
+  line-height: 1.4;
+}
+.import-bar {
+  height: 8px;
+  border-radius: 99px;
+  background: var(--bg-hover);
+  overflow: hidden;
+}
+.import-bar span {
+  display: block;
+  height: 100%;
+  border-radius: inherit;
+  background: var(--accent);
+  transition: width 0.25s ease;
+}
+.import-counts {
+  display: inline-flex;
+  gap: 14px;
+  font-size: 12.5px;
+  font-variant-numeric: tabular-nums;
+}
+.import-counts span {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+}
+.import-counts .ok {
+  color: #4ade80;
+}
+.import-counts .weak {
+  color: #fbbf24;
+}
+.import-counts .miss {
+  color: #f87171;
+}
+.import-result-head .import-counts span::before {
+  content: "";
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: currentColor;
+}
+.import-result-head {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 9px 8px;
+  border-radius: 9px;
+  text-align: left;
+  color: inherit;
+}
+.import-result-head:hover {
+  background: var(--bg-hover);
+}
+.import-result-head .item-title {
+  flex: 1;
+  min-width: 0;
+}
+.import-table {
+  display: flex;
+  flex-direction: column;
+  max-height: 420px;
+  overflow-y: auto;
+  margin: 2px 0 8px 24px;
+  border-left: 1px solid var(--hairline);
+}
+.import-tr {
+  display: grid;
+  grid-template-columns: 20px 1fr 1fr 28px;
+  align-items: center;
+  gap: 10px;
+  padding: 6px 10px;
+  border-radius: 8px;
+}
+.import-tr:hover {
+  background: var(--bg-hover);
+}
+.import-tr.weak {
+  box-shadow: inset 2px 0 0 #fbbf24;
+}
+.import-tr.missing {
+  opacity: 0.6;
+  box-shadow: inset 2px 0 0 #f87171;
+}
+.import-td {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+.import-td .item-title,
+.import-td .item-sub {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.import-done {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  flex-wrap: wrap;
+}
+.import-done > svg {
+  color: var(--accent);
+  flex: none;
+}
+.import-done > div {
+  flex: 1 1 260px;
+}
+
+.import-advanced {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  font-size: 12.5px;
+  color: var(--text-secondary);
+}
+.import-advanced summary {
+  cursor: pointer;
+  width: fit-content;
+  color: var(--text-secondary);
+}
+.import-advanced summary:hover {
+  color: var(--text-primary);
+}
+.import-advanced[open] summary {
+  margin-bottom: 8px;
+}
+
+/* ---------------- Phones (Android): one column, bottom tab bar ---------------- */
+
+.mobile-nav {
+  display: none;
+}
+
+@media (max-width: 760px) {
+  .app-shell {
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-rows: auto minmax(0, 1fr) auto auto;
+    grid-template-areas:
+      "titlebar"
+      "content"
+      "player"
+      "nav";
+    padding-top: env(safe-area-inset-top, 0px);
+    padding-bottom: env(safe-area-inset-bottom, 0px);
+  }
+
+  .sidebar,
+  .win-controls,
+  .kbd-hint,
+  .titlebar-right .chrome-pill:not(:last-child),
+  .player-right,
+  .player-center .transport > .icon-btn:first-child,
+  .player-center .transport > .icon-btn:last-child,
+  .seek-line .time-txt {
+    display: none !important;
+  }
+
+  .titlebar {
+    height: 56px;
+    padding: 0 10px;
+    gap: 8px;
+    -webkit-app-region: no-drag;
+  }
+  .titlebar-left {
+    flex: 1;
+    min-width: 0;
+  }
+  .search-box {
+    max-width: none;
+    height: 40px;
+  }
+  .titlebar-right .chrome-pill span:not(.status-dot) {
+    display: none;
+  }
+
+  .content-stage {
+    padding: 16px 14px 24px;
+  }
+
+  /* Mini player: cover + title, transport on the right, thin seek line underneath. */
+  .player-bar {
+    grid-template-columns: minmax(0, 1fr) auto;
+    grid-template-areas:
+      "left transport"
+      "seek seek";
+    row-gap: 2px;
+    padding: 8px 12px 4px;
+    height: auto;
+  }
+  .player-left {
+    grid-area: left;
+  }
+  .player-left > .icon-btn {
+    display: none;
+  }
+  .player-left > div,
+  .player-left .item-info {
+    min-width: 0;
+  }
+  .player-left .item-title,
+  .player-left .item-sub {
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  .content-stage button {
+    max-width: 100%;
+  }
+  .content-stage button > span {
+    white-space: normal;
+    text-align: left;
+  }
+  .player-cover {
+    width: 42px;
+    height: 42px;
+  }
+  .player-center {
+    display: contents;
+  }
+  .player-center .transport {
+    grid-area: transport;
+    gap: 4px;
+  }
+  .player-center .seek-line {
+    grid-area: seek;
+  }
+  .play-btn {
+    width: 42px;
+    height: 42px;
+  }
+
+  .mobile-nav {
+    grid-area: nav;
+    position: relative;
+    z-index: 30;
+    display: grid;
+    grid-template-columns: repeat(5, 1fr);
+    background: var(--bg-chrome);
+    border-top: 1px solid var(--hairline);
+  }
+  .mobile-nav-item {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: 3px;
+    min-height: 58px;
+    padding: 6px 2px;
+    font-size: 10.5px;
+    color: var(--text-muted);
+    overflow: hidden;
+  }
+  .mobile-nav-item span {
+    max-width: 100%;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  .mobile-nav-item.active {
+    color: var(--accent);
+  }
+
+  .compact-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .square-grid:not(.shelf-carousel) {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .track-row {
+    grid-template-columns: 22px 42px minmax(0, 1fr) 40px 36px;
+  }
+  .track-row > :nth-child(4) {
+    display: none;
+  }
+  .theme-grid {
+    grid-template-columns: repeat(2, 1fr);
+  }
+  .setting-row {
+    flex-wrap: wrap;
+  }
+
+  .np-layout {
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-rows: auto minmax(0, 1fr);
+    gap: 16px;
+    padding: 16px 16px 8px;
+    overflow-y: auto;
+  }
+  .np-art-stage {
+    max-width: min(320px, 78vw);
+    margin: 0 auto;
+  }
+
+  /* Phones, Now Playing / Lyrics: full controls (shuffle, repeat, lyrics, EQ, queue, speed,
+     sleep) under the seek line. Volume stays on the phone's buttons. */
+  .player-bar.expanded {
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-areas:
+      "left"
+      "seek"
+      "transport"
+      "tools";
+    row-gap: 8px;
+    padding: 10px 14px 8px;
+  }
+  .player-bar.expanded .player-center .transport {
+    justify-content: space-between;
+    gap: 0;
+    padding: 0 6px;
+  }
+  .player-bar.expanded .player-center .transport > .icon-btn:first-child,
+  .player-bar.expanded .player-center .transport > .icon-btn:last-child {
+    display: inline-flex !important;
+  }
+  .player-bar.expanded .play-btn {
+    width: 54px;
+    height: 54px;
+  }
+  .player-bar.expanded .seek-line .time-txt {
+    display: inline !important;
+  }
+  .player-bar.expanded .player-right {
+    grid-area: tools;
+    display: flex !important;
+    justify-content: space-between;
+    padding: 0 6px;
+  }
+  .player-bar.expanded .player-right .vol-wrap {
+    display: none;
+  }
+  .player-bar.expanded .player-left > .icon-btn {
+    display: inline-flex;
+  }
+
+  /* Fold / unfold handle above the player on Now Playing and Lyrics. */
+  .player-bar.has-handle {
+    position: relative;
+    padding-top: 20px;
+  }
+  .player-handle {
+    position: absolute;
+    top: 0;
+    left: 50%;
+    transform: translateX(-50%);
+    width: 64px;
+    height: 20px;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    color: var(--text-muted);
+    border-radius: 0 0 10px 10px;
+  }
+  .player-handle:active {
+    background: var(--bg-hover);
+  }
+
+  /* Segmented tabs (Library, Settings…): one line, scroll sideways instead of wrapping. */
+  .seg-tabs {
+    display: flex;
+    max-width: 100%;
+    overflow-x: auto;
+    scrollbar-width: none;
+  }
+  .seg-tab {
+    flex: 0 0 auto;
+    white-space: nowrap;
+    padding: 0 11px;
+  }
+
+  /* Queue and equalizer: bottom sheets across the screen. */
+  .queue-drawer,
+  .eq-panel {
+    left: 8px;
+    right: 8px;
+    width: auto;
+    max-width: none;
+    bottom: calc(150px + env(safe-area-inset-bottom, 0px));
+    max-height: 62vh;
+    overflow-y: auto;
+  }
+  .eq-panel {
+    overflow-x: auto;
+  }
+}
+
+/* ---------------- Phones / touch: cheaper compositing ----------------
+   Blurring what is behind a layer and masking scroll containers are re-done on every frame
+   of a scroll or animation; phone GPUs drop frames on them. Popovers are already ~95% opaque,
+   so a solid background looks the same. */
+@media (max-width: 760px), (pointer: coarse) {
+  .queue-drawer,
+  .context-menu,
+  .toast-pill,
+  .eq-panel,
+  .modal-backdrop {
+    -webkit-backdrop-filter: none;
+    backdrop-filter: none;
+  }
+
+  .modal-backdrop {
+    background: rgba(0, 0, 0, 0.72);
+  }
+
+  .queue-drawer,
+  .context-menu,
+  .eq-panel {
+    box-shadow: 0 8px 24px rgba(0, 0, 0, 0.5);
+  }
+
+  .toast-pill {
+    box-shadow: 0 6px 16px rgba(0, 0, 0, 0.4);
+  }
+
+  .np-scroll,
+  .square-grid.shelf-carousel,
+  .square-grid.shelf-carousel.fade-end,
+  .square-grid.shelf-carousel.fade-start.fade-end,
+  .square-grid.shelf-carousel.fade-start:not(.fade-end) {
+    -webkit-mask-image: none;
+    mask-image: none;
+  }
+}
+
+/* Touch: a static tint instead of an endlessly animated shimmer per loading cover */
+@media (pointer: coarse) {
+  .artwork-shimmer {
+    animation: none;
+    background: rgba(255, 255, 255, 0.05);
   }
 }

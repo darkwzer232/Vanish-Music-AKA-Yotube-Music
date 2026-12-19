@@ -1,28 +1,30 @@
-import React from "react";
-import { motion } from "motion/react";
+import React, { memo } from "react";
 import { Play, Pause, Heart } from "lucide-react";
 import type { ShelfItem, Track } from "../types/music";
 import { useAppStore } from "../store/useAppStore";
 import { useShallow } from "zustand/react/shallow";
 import { Artwork } from "./Artwork";
+import { useT } from "../i18n/translations";
 
 interface CompactTrackCardProps {
   track: Track;
   queueContext?: Track[];
 }
 
-export const CompactTrackCard: React.FC<CompactTrackCardProps> = ({
+// memo: lists re-render on every search / library change; unchanged rows are skipped.
+export const CompactTrackCard = memo(function CompactTrackCard({
   track,
   queueContext,
-}) => {
+}: CompactTrackCardProps) {
   // Select primitives only: a card re-renders when ITS play/like state flips,
   // not on every playback/library update (dozens of cards are mounted at once).
-  const { isCurrent, isPlayingThis, isFav, playTrack, togglePlay, toggleFavorite, openContextMenu } =
+  const { isCurrent, isPlayingThis, isFav, lang, playTrack, togglePlay, toggleFavorite, openContextMenu } =
     useAppStore(
       useShallow((s) => ({
         isCurrent: s.playback.track?.id === track.id,
         isPlayingThis: s.playback.track?.id === track.id && s.playback.isPlaying,
-        isFav: s.library.favorites.some((f) => f.id === track.id),
+        isFav: s.favoriteIds.has(track.id),
+        lang: s.settings.language,
         playTrack: s.playTrack,
         togglePlay: s.togglePlay,
         toggleFavorite: s.toggleFavorite,
@@ -30,14 +32,16 @@ export const CompactTrackCard: React.FC<CompactTrackCardProps> = ({
       }))
     );
 
+  const t = useT(lang);
+
   const activate = () => {
     if (isCurrent) void togglePlay();
     else void playTrack(track, queueContext);
   };
 
   return (
-    <motion.div
-      whileTap={{ scale: 0.99 }}
+    // Plain div: the press / hover effect is CSS (globals.css), not a motion component per row.
+    <div
       className={`compact-row ${isCurrent ? "playing" : ""}`}
       role="button"
       tabIndex={0}
@@ -76,7 +80,8 @@ export const CompactTrackCard: React.FC<CompactTrackCardProps> = ({
 
       <button
         className={`icon-btn row-like ${isFav ? "liked" : ""}`}
-        aria-label={isFav ? "Remove from favorites" : "Add to favorites"}
+        aria-label={isFav ? t.removeFavorite : t.toggleFavorite}
+        title={isFav ? t.removeFavorite : t.toggleFavorite}
         aria-pressed={isFav}
         onClick={(e) => {
           e.stopPropagation();
@@ -85,19 +90,19 @@ export const CompactTrackCard: React.FC<CompactTrackCardProps> = ({
       >
         <Heart size={14} fill={isFav ? "currentColor" : "none"} />
       </button>
-    </motion.div>
+    </div>
   );
-};
+});
 
 interface SquareShelfCardProps {
   item: ShelfItem;
   siblingTracks?: Track[];
 }
 
-export const SquareShelfCard: React.FC<SquareShelfCardProps> = ({
+export const SquareShelfCard = memo(function SquareShelfCard({
   item,
   siblingTracks,
-}) => {
+}: SquareShelfCardProps) {
   const track = item.track || null;
   const trackId = track?.id ?? null;
   const {
@@ -113,7 +118,7 @@ export const SquareShelfCard: React.FC<SquareShelfCardProps> = ({
     useShallow((s) => ({
       isCurrent: trackId !== null && s.playback.track?.id === trackId,
       isPlayingThis: trackId !== null && s.playback.track?.id === trackId && s.playback.isPlaying,
-      isFav: trackId !== null && s.library.favorites.some((f) => f.id === trackId),
+      isFav: trackId !== null && s.favoriteIds.has(trackId),
       playTrack: s.playTrack,
       togglePlay: s.togglePlay,
       toggleFavorite: s.toggleFavorite,
@@ -132,9 +137,7 @@ export const SquareShelfCard: React.FC<SquareShelfCardProps> = ({
   };
 
   return (
-    <motion.div
-      whileHover={{ y: -3 }}
-      transition={{ type: "spring", stiffness: 360, damping: 28 }}
+    <div
       className="square-card"
       role="button"
       tabIndex={0}
@@ -182,6 +185,6 @@ export const SquareShelfCard: React.FC<SquareShelfCardProps> = ({
           </button>
         )}
       </div>
-    </motion.div>
+    </div>
   );
-};
+});
