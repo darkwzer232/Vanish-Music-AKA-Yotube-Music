@@ -10,6 +10,7 @@ import {
   Repeat1,
   Heart,
   AlignLeft,
+  MicVocal,
   ListMusic,
   Volume2,
   Volume1,
@@ -246,6 +247,15 @@ export const PlayerBar: React.FC = () => {
           title={t.navLyrics}
         >
           <AlignLeft size={16} />
+        </button>
+
+        <button
+          className="icon-btn"
+          onClick={() => useAppStore.getState().setKaraokeOpen(true)}
+          title={`${t.karaoke} (K)`}
+          aria-label={t.karaoke}
+        >
+          <MicVocal size={16} />
         </button>
 
         <button

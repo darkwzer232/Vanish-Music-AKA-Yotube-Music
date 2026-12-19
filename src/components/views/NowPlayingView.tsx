@@ -1,6 +1,6 @@
 import React, { useRef, useState } from "react";
 import { motion } from "motion/react";
-import { Heart, Radio, AlignLeft, ListMusic, Disc3, Maximize2 } from "lucide-react";
+import { Heart, Radio, AlignLeft, ListMusic, Disc3, Maximize2, MicVocal } from "lucide-react";
 import { useAppStore } from "../../store/useAppStore";
 import { useShallow } from "zustand/react/shallow";
 import { useT } from "../../i18n/translations";
@@ -97,7 +97,7 @@ export const NowPlayingView: React.FC = () => {
           </div>
         </div>
 
-        <div style={{ display: "flex", gap: 8, maxWidth: 360 }}>
+        <div style={{ display: "flex", flexWrap: "wrap", gap: 8, maxWidth: 360 }}>
           <button className="btn-ghost" onClick={() => void toggleFavorite(track)}>
             <Heart
               size={15}
@@ -134,13 +134,23 @@ export const NowPlayingView: React.FC = () => {
           </div>
 
           {rightPanel === "lyrics" && (
-            <button
-              className="icon-btn"
-              onClick={() => setTab("lyrics")}
-              title={t.tipFullscreenLyrics}
-            >
-              <Maximize2 size={15} />
-            </button>
+            <div style={{ display: "flex", gap: 4, flex: "none" }}>
+              <button
+                className="icon-btn"
+                onClick={() => useAppStore.getState().setKaraokeOpen(true)}
+                title={`${t.karaoke} (K)`}
+                aria-label={t.karaoke}
+              >
+                <MicVocal size={15} />
+              </button>
+              <button
+                className="icon-btn"
+                onClick={() => setTab("lyrics")}
+                title={t.tipFullscreenLyrics}
+              >
+                <Maximize2 size={15} />
+              </button>
+            </div>
           )}
         </div>
 

@@ -137,8 +137,8 @@ button {
 .app-shell {
   position: relative;
   display: grid;
-  grid-template-columns: 226px 1fr;
-  grid-template-rows: 52px 1fr 78px;
+  grid-template-columns: 226px minmax(0, 1fr);
+  grid-template-rows: 52px minmax(0, 1fr) 78px;
   grid-template-areas:
     "sidebar titlebar"
     "sidebar content"
@@ -1075,24 +1075,28 @@ button {
 
 .np-layout {
   display: grid;
-  grid-template-columns: minmax(300px, 390px) 1fr;
-  gap: 40px;
+  grid-template-columns: minmax(240px, min(390px, 40%)) minmax(0, 1fr);
+  gap: clamp(20px, 3vw, 40px);
   height: 100%;
-  padding: 28px 36px;
+  padding: clamp(16px, 3vh, 28px) clamp(18px, 3vw, 36px);
   overflow: hidden;
 }
 
 .np-left {
   display: flex;
   flex-direction: column;
-  justify-content: center;
-  gap: 20px;
+  justify-content: safe center;
+  gap: clamp(12px, 2.4vh, 20px);
   min-width: 0;
+  min-height: 0;
+  overflow: hidden;
 }
 
 .np-art-stage {
   width: 100%;
-  max-width: 360px;
+  /* Low windows: the cover shrinks so the title and buttons under it stay on screen. */
+  max-width: min(360px, max(140px, calc(100vh - 360px)));
+  flex: none;
   aspect-ratio: 1;
   border-radius: 18px;
   overflow: hidden;
@@ -1110,6 +1114,7 @@ button {
   display: flex;
   align-items: center;
   justify-content: space-between;
+  gap: 8px;
   padding-bottom: 14px;
   border-bottom: 1px solid var(--hairline);
   margin-bottom: 12px;
@@ -1462,6 +1467,7 @@ button {
 .seg-tabs {
   display: inline-flex;
   align-items: center;
+  min-width: 0;
   gap: 4px;
   padding: 3px;
   border-radius: 10px;
@@ -1470,6 +1476,10 @@ button {
 
 .seg-tab {
   position: relative;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  min-width: 0;
   height: 28px;
   padding: 0 13px;
   border-radius: 7px;
@@ -1477,6 +1487,11 @@ button {
   font-weight: 600;
   color: var(--text-secondary);
   transition: color 0.15s;
+}
+
+/* The short "Lyrics" tab keeps its width; the long queue label is the one that ellipsizes. */
+.np-tabs-bar .seg-tab:first-child {
+  flex: none;
 }
 
 .seg-tab.active {
@@ -2315,6 +2330,38 @@ button {
 
 .mobile-nav {
   display: none;
+}
+
+/* Small desktop windows (and laptops with 125-150 % scaling): narrower chrome so nothing
+   is pushed off the right or bottom edge. */
+@media (max-width: 1100px) {
+  .app-shell {
+    grid-template-columns: 196px minmax(0, 1fr);
+  }
+  .player-bar {
+    grid-template-columns: minmax(0, 220px) minmax(0, 1fr) auto;
+    gap: 12px;
+    padding: 0 14px;
+  }
+  .vol-wrap {
+    width: 84px;
+  }
+  .kbd-hint {
+    display: none;
+  }
+  .titlebar {
+    gap: 8px;
+    padding-left: 14px;
+  }
+  .search-box {
+    min-width: 110px;
+  }
+}
+
+@media (max-height: 600px) {
+  .app-shell {
+    grid-template-rows: 48px minmax(0, 1fr) 70px;
+  }
 }
 
 @media (max-width: 760px) {

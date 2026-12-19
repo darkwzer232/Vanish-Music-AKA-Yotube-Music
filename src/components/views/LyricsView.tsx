@@ -1,5 +1,5 @@
 import React, { useRef } from "react";
-import { X, Music2 } from "lucide-react";
+import { X, Music2, MicVocal } from "lucide-react";
 import { useAppStore } from "../../store/useAppStore";
 import { useShallow } from "zustand/react/shallow";
 import { useT } from "../../i18n/translations";
@@ -55,9 +55,21 @@ export const LyricsView: React.FC = () => {
             </div>
           )}
         </div>
-        <button className="icon-btn" onClick={goBack} title={t.tipClose} aria-label={t.tipClose}>
-          <X size={18} />
-        </button>
+        <div style={{ display: "flex", gap: 8, flex: "none" }}>
+          {track && (
+            <button
+              className="icon-btn"
+              onClick={() => useAppStore.getState().setKaraokeOpen(true)}
+              title={`${t.karaoke} (K)`}
+              aria-label={t.karaoke}
+            >
+              <MicVocal size={18} />
+            </button>
+          )}
+          <button className="icon-btn" onClick={goBack} title={t.tipClose} aria-label={t.tipClose}>
+            <X size={18} />
+          </button>
+        </div>
       </div>
 
       {!track ? (

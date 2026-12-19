@@ -21,19 +21,24 @@ import { LibraryView } from "./components/views/LibraryView";
 import { CollectionView } from "./components/views/CollectionView";
 import { SettingsView } from "./components/views/SettingsView";
 import { ImportView } from "./components/views/ImportView";
+import { KaraokeMode } from "./components/KaraokeMode";
 import type { NavTab } from "./types/music";
 
 // The phone UI is its own tree (and its own CSS chunk), loaded only on Android.
 const MobileApp = lazy(() => import("./mobile/MobileApp"));
 
-export const App: React.FC = () =>
-  isMobile ? (
-    <Suspense fallback={null}>
-      <MobileApp />
-    </Suspense>
-  ) : (
-    <DesktopApp />
-  );
+export const App: React.FC = () => (
+  <>
+    {isMobile ? (
+      <Suspense fallback={null}>
+        <MobileApp />
+      </Suspense>
+    ) : (
+      <DesktopApp />
+    )}
+    <KaraokeMode />
+  </>
+);
 
 const DesktopApp: React.FC = () => {
   const {
@@ -91,6 +96,9 @@ const DesktopApp: React.FC = () => {
         void seekTo(Math.max(0, useProgressStore.getState().currentTime - 5));
       } else if (e.code === "KeyY") {
         setTab(activeTab === "lyrics" ? "now-playing" : "lyrics");
+      } else if (e.code === "KeyK") {
+        const s = useAppStore.getState();
+        s.setKaraokeOpen(!s.karaokeOpen);
       } else if (e.code === "KeyQ") {
         setQueueOpen(!queueOpen);
       } else if (e.code === "KeyE") {

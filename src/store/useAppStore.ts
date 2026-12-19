@@ -51,6 +51,7 @@ interface AppStoreState {
   queueIndex: number;
   queueOpen: boolean;
   eqOpen: boolean;
+  karaokeOpen: boolean;
   authModalOpen: boolean;
 
   lyrics: LyricsResponse | null;
@@ -95,6 +96,7 @@ interface AppStoreState {
   startRadioFromTrack: (track: Track) => Promise<void>;
   setQueueOpen: (open: boolean) => void;
   setEqOpen: (open: boolean) => void;
+  setKaraokeOpen: (open: boolean) => void;
   setAuthModalOpen: (open: boolean) => void;
   updateEqualizer: (next: AppSettings["equalizer"]) => Promise<void>;
 
@@ -192,6 +194,7 @@ export const useAppStore = create<AppStoreState>((rawSet, get) => {
   queueIndex: DEFAULT_LIBRARY.lastSession.queueIndex,
   queueOpen: false,
   eqOpen: false,
+  karaokeOpen: false,
   authModalOpen: false,
 
   lyrics: null,
@@ -609,6 +612,7 @@ export const useAppStore = create<AppStoreState>((rawSet, get) => {
 
   setQueueOpen: (open) => set((s) => ({ queueOpen: open, eqOpen: open ? false : s.eqOpen })),
   setEqOpen: (open) => set((s) => ({ eqOpen: open, queueOpen: open ? false : s.queueOpen })),
+  setKaraokeOpen: (open) => set({ karaokeOpen: open }),
   // Phones: Google blocks sign-in inside apps, so there is no sign-in window to open.
   setAuthModalOpen: (open) => set({ authModalOpen: open && !isMobile }),
 

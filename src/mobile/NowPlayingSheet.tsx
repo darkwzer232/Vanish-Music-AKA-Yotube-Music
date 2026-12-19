@@ -5,6 +5,7 @@ import {
   ChevronDown,
   Heart,
   ListMusic,
+  MicVocal,
   Loader2,
   MoreVertical,
   Moon,
@@ -179,11 +180,14 @@ const PlayerBody: React.FC<Props> = ({ onClose, lyricsMode, setLyricsMode, onQue
       </div>
 
       <div className="m-player-actions">
-        <button className={`m-pill ${lyricsMode ? "on" : ""}`} onClick={() => setLyricsMode(!lyricsMode)}>
-          <AlignLeft size={18} /> {m.lyricsShort}
+        <button className={`m-pill ${lyricsMode ? "on" : ""}`} aria-label={m.lyricsShort} onClick={() => setLyricsMode(!lyricsMode)}>
+          <AlignLeft size={18} /> <span className="m-pill-label">{m.lyricsShort}</span>
         </button>
-        <button className="m-pill" onClick={onQueue}>
-          <ListMusic size={18} /> {m.queueShort}
+        <button className="m-pill icon" aria-label={t.karaoke} onClick={() => store().setKaraokeOpen(true)}>
+          <MicVocal size={18} />
+        </button>
+        <button className="m-pill" aria-label={m.queueShort} onClick={onQueue}>
+          <ListMusic size={18} /> <span className="m-pill-label">{m.queueShort}</span>
         </button>
         <button className={`m-pill icon ${sleepOn ? "on" : ""}`} aria-label={t.sleepTimer} onClick={onSleep}>
           <Moon size={18} />
