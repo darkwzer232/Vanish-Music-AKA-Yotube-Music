@@ -245,6 +245,6 @@ fn yandex_token_from_redirect() {
 
 #[test]
 fn text_import_rejects_empty_lists() {
-    assert!(import_load_text("   ".into(), Some("x.txt".into())).is_err());
-    assert_eq!(import_load_text("Muse - Uprising".into(), None).unwrap()[0].name, "Список");
+    assert!(load_text("   ".into(), Some("x.txt".into())).is_err());
+    assert_eq!(load_text("Muse - Uprising".into(), None).unwrap()[0].name, "Список");
 }

@@ -59,6 +59,8 @@ export const ImportView: React.FC = () => {
   const [selectedCols, setSelectedCols] = useState<Set<string>>(new Set());
 
   const jobIdRef = useRef<string>("");
+  /** A match job is in flight (cancelled when the user leaves the screen). */
+  const matchingRef = useRef(false);
   const [progress, setProgress] = useState<ImportJobProgress | null>(null);
   const [result, setResult] = useState<ImportJobResult | null>(null);
   /** key `${colIdx}:${trackIdx}` -> included in save */
@@ -77,6 +79,8 @@ export const ImportView: React.FC = () => {
     return () => {
       offProgress();
       offStage();
+      // Leaving the screen mid-match used to keep searching YouTube Music in the background.
+      if (matchingRef.current && jobIdRef.current) void importApi.cancel(jobIdRef.current);
     };
   }, []);
 
@@ -165,7 +169,10 @@ export const ImportView: React.FC = () => {
     setProgress({ jobId, state: "matching", collectionName: chosen[0].name, done: 0, total: chosen[0].tracks.length, matched: 0, weak: 0, missing: 0 });
     setPhase("matching");
     setError(null);
-    const r = await importApi.match(jobId, chosen);
+    matchingRef.current = true;
+    const r = await importApi.match(jobId, chosen).finally(() => {
+      if (jobIdRef.current === jobId) matchingRef.current = false;
+    });
     if (!r.ok) {
       setError(r.error);
       setPhase("pick");

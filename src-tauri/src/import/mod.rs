@@ -165,8 +165,8 @@ where
 // ───────────── commands ─────────────
 
 #[tauri::command]
-pub fn import_account_status(app: AppHandle) -> AccountStatus {
-    status(&app)
+pub async fn import_account_status(app: AppHandle) -> Result<AccountStatus, String> {
+    tauri::async_runtime::spawn_blocking(move || status(&app)).await.map_err(|e| e.to_string())
 }
 
 #[tauri::command]
@@ -193,18 +193,23 @@ pub async fn import_connect(app: AppHandle, service: String, client_id: Option<S
 }
 
 #[tauri::command]
-pub fn import_disconnect(app: AppHandle, service: String) -> Result<AccountStatus, String> {
-    let mut t = tokens::read(&app);
-    match service.as_str() {
+pub async fn import_disconnect(app: AppHandle, service: String) -> Result<AccountStatus, String> {
+    tauri::async_runtime::spawn_blocking(move || disconnect(&app, &service)).await.map_err(|e| e.to_string())?
+}
+
+/// Token file and sign-in folder work: runs on a blocking thread.
+fn disconnect(app: &AppHandle, service: &str) -> Result<AccountStatus, String> {
+    let mut t = tokens::read(app);
+    match service {
         "spotify" => t.spotify = None,
         "yandex" => {
             t.yandex = None;
-            sources::forget_yandex_login(&app);
+            sources::forget_yandex_login(app);
         }
         _ => {}
     }
-    tokens::write(&app, &t)?;
-    Ok(status(&app))
+    tokens::write(app, &t)?;
+    Ok(status(app))
 }
 
 #[tauri::command]
@@ -224,7 +229,12 @@ pub async fn import_load_account(app: AppHandle, service: String) -> Result<Vec<
 
 /// Pasted text or the content of a chosen file.
 #[tauri::command]
-pub fn import_load_text(text: String, name: Option<String>) -> Result<Vec<ImportedCollection>, String> {
+pub async fn import_load_text(text: String, name: Option<String>) -> Result<Vec<ImportedCollection>, String> {
+    // Parsing a large export is heavy: keep it off the main thread.
+    tauri::async_runtime::spawn_blocking(move || load_text(text, name)).await.map_err(|e| e.to_string())?
+}
+
+fn load_text(text: String, name: Option<String>) -> Result<Vec<ImportedCollection>, String> {
     let name = name.filter(|n| !n.trim().is_empty()).unwrap_or_else(|| "Список.txt".into());
     if text.len() > MAX_TEXT_BYTES {
         return Err(format!("{name}: файл больше 20 МБ"));

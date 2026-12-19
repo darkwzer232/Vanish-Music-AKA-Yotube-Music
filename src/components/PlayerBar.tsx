@@ -1,4 +1,4 @@
-import React, { useEffect, useRef, useState } from "react";
+import React, { useCallback, useEffect, useRef, useState } from "react";
 import { AnimatePresence, motion } from "motion/react";
 import {
   Play,
@@ -29,6 +29,7 @@ import { formatTime } from "../lib/format";
 import { Artwork } from "./Artwork";
 import { ScrubBar } from "./ScrubBar";
 import { isMobile } from "../lib/platform";
+import { useDismiss } from "../lib/useDismiss";
 
 export const PlayerBar: React.FC = () => {
   const {
@@ -85,6 +86,10 @@ export const PlayerBar: React.FC = () => {
     useShallow((s) => ({ isPlaying: s.isPlaying, isBuffering: s.isBuffering }))
   );
   const [showSleep, setShowSleep] = useState(false);
+  const sleepRef = useRef<HTMLDivElement | null>(null);
+  const closeSleep = useCallback(() => setShowSleep(false), []);
+  // Also closes on a tap outside: touch screens never fire onMouseLeave.
+  useDismiss(sleepRef, showSleep, closeSleep);
   const volWrapRef = useRef<HTMLDivElement | null>(null);
   const volumeRef = useRef(playback.volume);
   volumeRef.current = playback.volume;
@@ -268,7 +273,7 @@ export const PlayerBar: React.FC = () => {
           {playback.playbackRate === 1 ? <Gauge size={15} /> : `${playback.playbackRate}x`}
         </button>
 
-        <div style={{ position: "relative" }}>
+        <div style={{ position: "relative" }} ref={sleepRef}>
           <button
             className={`icon-btn ${sleepTimerEndMs || sleepAtTrackEnd ? "liked" : ""}`}
             onClick={() => setShowSleep((v) => !v)}
@@ -348,8 +353,10 @@ interface SeekLineProps {
 }
 
 /**
- * Isolated progress line: owns the 10 fps interpolated clock, so only this small
- * subtree re-renders between engine ticks.
+ * Isolated progress line. Between engine ticks (~450 ms) the clock is interpolated in a
+ * requestAnimationFrame loop that writes the fill width and the time text straight to the DOM:
+ * the old 100 ms setState re-rendered the line (and ScrubBar) 10x a second. The loop stops
+ * while paused, buffering, scrubbing or when the app is in the background.
  */
 const SeekLine: React.FC<SeekLineProps> = React.memo(
   ({ seekTo, playbackRate, fallbackDuration, trackId }) => {
@@ -364,8 +371,17 @@ const SeekLine: React.FC<SeekLineProps> = React.memo(
     const [smoothTime, setSmoothTime] = useState(currentTime);
     const isScrubbingRef = useRef(false);
     const seekLockUntilRef = useRef(0);
+    /** Last known position and when it was known: the rAF clock extrapolates from it. */
+    const baseRef = useRef({ time: currentTime, at: performance.now() });
+    const fillRef = useRef<HTMLDivElement | null>(null);
+    const timeRef = useRef<HTMLSpanElement | null>(null);
     const duration = tickDuration || fallbackDuration || 0;
     const seekLabel = useT(useAppStore((s) => s.settings.language)).tipSeek;
+
+    const setBase = (time: number) => {
+      baseRef.current = { time, at: performance.now() };
+      setSmoothTime(time);
+    };
 
     // New track: drop any pending seek lock so the clock snaps to the new position immediately
     useEffect(() => {
@@ -375,32 +391,66 @@ const SeekLine: React.FC<SeekLineProps> = React.memo(
     // Sync from engine (never fights an active drag or a just-committed seek)
     useEffect(() => {
       if (isScrubbingRef.current || Date.now() < seekLockUntilRef.current) return;
-      setSmoothTime(currentTime);
+      setBase(currentTime);
     }, [currentTime]);
 
-    // Smoothly interpolate between 450 ms engine ticks
+    // Smoothly interpolate between engine ticks
     useEffect(() => {
       if (!isPlaying || isBuffering) return;
       const rate = playbackRate || 1;
-      const id = window.setInterval(() => {
+      // Restart from the position shown now (resume / rate change).
+      baseRef.current = { ...baseRef.current, at: performance.now() };
+      let raf = 0;
+      let lastText = "";
+      const clockNow = () => {
+        const { time, at } = baseRef.current;
+        const t = time + ((performance.now() - at) / 1000) * rate;
+        return duration > 0 ? Math.min(duration, t) : t;
+      };
+      const frame = () => {
+        raf = requestAnimationFrame(frame);
         if (isScrubbingRef.current) return;
-        setSmoothTime((prev) => {
-          const next = prev + 0.1 * rate;
-          return duration > 0 ? Math.min(duration, next) : next;
-        });
-      }, 100);
-      return () => clearInterval(id);
+        const t = clockNow();
+        const fill = fillRef.current;
+        if (fill) fill.style.width = `${Math.max(0, Math.min(100, (t / Math.max(1, duration)) * 100))}%`;
+        const text = formatTime(t);
+        // Write into React's own text node so its next render stays consistent.
+        const node = timeRef.current?.firstChild;
+        if (node && text !== lastText) {
+          node.nodeValue = text;
+          lastText = text;
+        }
+      };
+      const start = () => {
+        if (!raf && !document.hidden) raf = requestAnimationFrame(frame);
+      };
+      const stop = () => {
+        cancelAnimationFrame(raf);
+        raf = 0;
+      };
+      const onVisibility = () => (document.hidden ? stop() : start());
+      document.addEventListener("visibilitychange", onVisibility);
+      start();
+      return () => {
+        stop();
+        document.removeEventListener("visibilitychange", onVisibility);
+        // Keep the time played so far (pause, rate or duration change).
+        if (!isScrubbingRef.current) baseRef.current = { time: clockNow(), at: performance.now() };
+      };
     }, [isPlaying, isBuffering, duration, playbackRate]);
 
     return (
       <div className="seek-line">
-        <span className="time-txt">{formatTime(smoothTime)}</span>
+        <span className="time-txt" ref={timeRef}>
+          {formatTime(smoothTime)}
+        </span>
         <ScrubBar
           value={Math.min(smoothTime, Math.max(1, duration))}
           max={Math.max(1, duration)}
           step={5}
           ariaLabel={seekLabel}
           formatValue={formatTime}
+          fillRef={fillRef}
           onDragStateChange={(d) => {
             isScrubbingRef.current = d;
           }}
@@ -408,7 +458,7 @@ const SeekLine: React.FC<SeekLineProps> = React.memo(
             setSmoothTime(sec);
           }}
           onCommit={(sec) => {
-            setSmoothTime(sec);
+            setBase(sec);
             seekLockUntilRef.current = Date.now() + 1200;
             void seekTo(sec);
           }}

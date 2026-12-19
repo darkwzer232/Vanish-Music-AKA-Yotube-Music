@@ -17,7 +17,9 @@ mod updates;
 mod ytm;
 
 use store::Store;
-use tauri::{Manager, WindowEvent};
+use tauri::Manager;
+#[cfg(desktop)]
+use tauri::WindowEvent;
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
@@ -55,6 +57,9 @@ pub fn run() {
                     let _ = window.hide();
                 }
                 // The hidden player window keeps running: quit with the main window.
+                // Desktop only: Android destroys the Activity (and this window) while
+                // background playback must go on.
+                #[cfg(desktop)]
                 WindowEvent::Destroyed => window.app_handle().exit(0),
                 _ => {}
             }

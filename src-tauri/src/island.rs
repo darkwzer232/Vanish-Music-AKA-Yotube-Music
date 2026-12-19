@@ -5,6 +5,7 @@
 #![cfg_attr(mobile, allow(dead_code, unused_imports, unused_variables))]
 
 use serde::Deserialize;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Mutex;
 use std::time::Duration;
 use tauri::{AppHandle, Emitter, Manager, PhysicalPosition, State, WebviewUrl, WebviewWindow, WebviewWindowBuilder, WindowEvent};
@@ -13,6 +14,12 @@ pub const LABEL: &str = "island";
 const WIDTH: f64 = 460.0;
 const HEIGHT: f64 = 212.0;
 const HOVER_POLL: Duration = Duration::from_millis(90);
+/// Hover watch pace while the island is hidden: nothing to hit-test, so poll rarely.
+const HIDDEN_POLL: Duration = Duration::from_millis(500);
+
+/// Island visibility, cached here so other threads never ask the window (a main-thread call
+/// that deadlocks when the main thread waits for a lock they hold).
+static VISIBLE: AtomicBool = AtomicBool::new(false);
 
 /// Pill bounds in window CSS pixels, reported by the page whenever the pill resizes.
 #[derive(Debug, Clone, Copy, Deserialize, PartialEq)]
@@ -114,6 +121,7 @@ fn create(app: &AppHandle, cfg: &IslandConfig) -> tauri::Result<WebviewWindow> {
         if let WindowEvent::CloseRequested { api, .. } = e {
             api.prevent_close();
             let _ = win.hide();
+            VISIBLE.store(false, Ordering::Relaxed);
         }
     });
     let island = app.state::<Island>();
@@ -145,9 +153,10 @@ pub fn over_pill(pill: Option<PillRect>, cursor: (f64, f64), window_pos: (f64, f
 
 fn start_hover_watch(app: AppHandle) {
     std::thread::spawn(move || loop {
-        std::thread::sleep(HOVER_POLL);
+        let visible = VISIBLE.load(Ordering::Relaxed);
+        std::thread::sleep(if visible { HOVER_POLL } else { HIDDEN_POLL });
         let Some(w) = window(&app) else { continue };
-        let visible = w.is_visible().unwrap_or(false);
+        let visible = VISIBLE.load(Ordering::Relaxed);
         let inside = visible
             && match (app.cursor_position(), w.outer_position(), w.scale_factor()) {
                 (Ok(c), Ok(PhysicalPosition { x, y }), Ok(scale)) => {
@@ -166,14 +175,20 @@ fn start_hover_watch(app: AppHandle) {
     });
 }
 
-pub fn is_visible(app: &AppHandle) -> bool {
-    window(app).and_then(|w| w.is_visible().ok()).unwrap_or(false)
+pub fn is_visible(_app: &AppHandle) -> bool {
+    VISIBLE.load(Ordering::Relaxed)
 }
 
 fn show(w: &WebviewWindow) {
     let _ = w.show();
+    VISIBLE.store(true, Ordering::Relaxed);
     #[cfg(desktop)]
     let _ = w.set_always_on_top(true);
+}
+
+fn hide(w: &WebviewWindow) {
+    let _ = w.hide();
+    VISIBLE.store(false, Ordering::Relaxed);
 }
 
 // ───────────── commands ─────────────
@@ -182,6 +197,10 @@ fn show(w: &WebviewWindow) {
 #[tauri::command]
 pub async fn island_apply(app: AppHandle, island: State<'_, Island>, config: IslandConfig) -> Result<(), String> {
     island.lock().config = Some(config.clone());
+    // Disabled: hide an existing island, but do not create one (a window and a hover thread).
+    if !config.enabled && window(&app).is_none() {
+        return Ok(());
+    }
     let w = create(&app, &config).map_err(|e| e.to_string())?;
     if let Some((x, y)) = origin(&app, &config) {
         let _ = w.set_position(tauri::LogicalPosition::new(x, y));
@@ -189,7 +208,7 @@ pub async fn island_apply(app: AppHandle, island: State<'_, Island>, config: Isl
     if config.enabled {
         show(&w);
     } else {
-        let _ = w.hide();
+        hide(&w);
     }
     Ok(())
 }
@@ -199,8 +218,8 @@ pub async fn island_apply(app: AppHandle, island: State<'_, Island>, config: Isl
 pub async fn island_toggle(app: AppHandle, island: State<'_, Island>) -> Result<bool, String> {
     let cfg = island.lock().config.clone().unwrap_or(IslandConfig { enabled: true, position: String::new(), offset_y: 8.0 });
     let w = create(&app, &cfg).map_err(|e| e.to_string())?;
-    if w.is_visible().unwrap_or(false) {
-        let _ = w.hide();
+    if VISIBLE.load(Ordering::Relaxed) {
+        hide(&w);
         return Ok(false);
     }
     show(&w);

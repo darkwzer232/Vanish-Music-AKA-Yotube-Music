@@ -161,8 +161,14 @@ export const ContextMenu: React.FC = () => {
           <button
             className="context-item"
             onClick={() => {
-              void navigator.clipboard?.writeText(`https://music.youtube.com/watch?v=${track.id}`);
-              pushToast(settings.language === "en" ? "Link copied" : "Ссылка скопирована");
+              const isEn = settings.language === "en";
+              const url = `https://music.youtube.com/watch?v=${track.id}`;
+              // Toast only after the copy really happened (clipboard can be missing or denied).
+              const copy = navigator.clipboard?.writeText(url) ?? Promise.reject(new Error("no clipboard"));
+              copy.then(
+                () => pushToast(isEn ? "Link copied" : "Ссылка скопирована"),
+                () => pushToast(isEn ? "Could not copy the link" : "Не удалось скопировать ссылку", "error")
+              );
               closeContextMenu();
             }}
           >

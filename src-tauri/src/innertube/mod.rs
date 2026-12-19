@@ -6,8 +6,8 @@ pub mod parse;
 use parse::{CollectionDetail, HomeShelf, SearchResponse, ShelfItem, Track};
 use serde::Serialize;
 use serde_json::{json, Value};
-use std::sync::OnceLock;
-use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use std::sync::{Mutex, OnceLock};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 use tauri::AppHandle;
 
 const BASE: &str = "https://music.youtube.com/youtubei/v1";
@@ -50,9 +50,30 @@ struct Api {
     cookies: Vec<(String, String)>,
 }
 
+/// Player cookies, read at most every 30 s: an import searches once per song, and each read
+/// asks the WebView (slow, and on Windows it waits for the main thread).
+static COOKIES: Mutex<Option<(Instant, Vec<(String, String)>)>> = Mutex::new(None);
+const COOKIE_TTL: Duration = Duration::from_secs(30);
+
+fn cached_cookies(app: &AppHandle) -> Vec<(String, String)> {
+    if let Some((at, c)) = COOKIES.lock().unwrap_or_else(|e| e.into_inner()).as_ref() {
+        if at.elapsed() < COOKIE_TTL {
+            return c.clone();
+        }
+    }
+    let fresh = crate::ytm::music_cookies(app);
+    *COOKIES.lock().unwrap_or_else(|e| e.into_inner()) = Some((Instant::now(), fresh.clone()));
+    fresh
+}
+
+/// Sign-in or sign-out: read the cookies again on the next request.
+pub fn forget_cookies() {
+    *COOKIES.lock().unwrap_or_else(|e| e.into_inner()) = None;
+}
+
 impl Api {
     fn new(app: &AppHandle, language: &str) -> Self {
-        Self { english: language == "en", cookies: crate::ytm::music_cookies(app) }
+        Self { english: language == "en", cookies: cached_cookies(app) }
     }
 
     fn signed_in(&self) -> bool {

@@ -1,8 +1,9 @@
-import React, { useEffect, useRef } from "react";
+import React, { useRef } from "react";
 import { X, Music2 } from "lucide-react";
 import { useAppStore } from "../../store/useAppStore";
 import { useShallow } from "zustand/react/shallow";
 import { useT } from "../../i18n/translations";
+import { useLyricAutoScroll } from "../../lib/useLyricAutoScroll";
 
 export const LyricsView: React.FC = () => {
   const {
@@ -27,11 +28,7 @@ export const LyricsView: React.FC = () => {
   const t = useT(settings.language);
   const activeRef = useRef<HTMLButtonElement | null>(null);
 
-  useEffect(() => {
-    if (activeRef.current) {
-      activeRef.current.scrollIntoView({ behavior: "smooth", block: "center" });
-    }
-  }, [activeLyricIndex]);
+  useLyricAutoScroll(activeRef, activeLyricIndex);
 
   const track = playback.track;
 

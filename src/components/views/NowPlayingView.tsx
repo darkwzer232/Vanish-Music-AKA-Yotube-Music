@@ -1,9 +1,10 @@
-import React, { useEffect, useRef, useState } from "react";
+import React, { useRef, useState } from "react";
 import { motion } from "motion/react";
 import { Heart, Radio, AlignLeft, ListMusic, Disc3, Maximize2 } from "lucide-react";
 import { useAppStore } from "../../store/useAppStore";
 import { useShallow } from "zustand/react/shallow";
 import { useT } from "../../i18n/translations";
+import { useLyricAutoScroll } from "../../lib/useLyricAutoScroll";
 import { Artwork } from "../Artwork";
 
 export const NowPlayingView: React.FC = () => {
@@ -40,11 +41,7 @@ export const NowPlayingView: React.FC = () => {
   const [rightPanel, setRightPanel] = useState<"lyrics" | "queue">("lyrics");
   const activeRef = useRef<HTMLButtonElement | null>(null);
 
-  useEffect(() => {
-    if (rightPanel === "lyrics" && activeRef.current) {
-      activeRef.current.scrollIntoView({ behavior: "smooth", block: "center" });
-    }
-  }, [activeLyricIndex, rightPanel]);
+  useLyricAutoScroll(activeRef, activeLyricIndex, rightPanel === "lyrics");
 
   const track = playback.track;
 
@@ -196,7 +193,7 @@ export const NowPlayingView: React.FC = () => {
                 <div
                   key={`${item.id}_${idx}`}
                   className={`compact-row ${idx === queueIndex ? "playing" : ""}`}
-                  onClick={() => void playTrack(item, queue)}
+                  onClick={() => void playTrack(item, queue, 0, { queueIndexHint: idx })}
                 >
                   <div className="thumb-sm" style={{ width: 42, height: 42 }}>
                     <Artwork src={item.thumbnail} iconSize={15} />

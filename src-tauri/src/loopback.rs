@@ -10,7 +10,11 @@ pub async fn wait_redirect(listener: &TcpListener, path: &str, page: impl Fn(&Ur
     loop {
         let (mut sock, _) = listener.accept().await.map_err(|e| e.to_string())?;
         let mut buf = vec![0u8; 8192];
-        let n = sock.read(&mut buf).await.unwrap_or(0);
+        // A connection that sends nothing (browser preconnect) must not block the next one.
+        let n = match tokio::time::timeout(std::time::Duration::from_secs(3), sock.read(&mut buf)).await {
+            Ok(Ok(n)) => n,
+            _ => continue,
+        };
         let head = String::from_utf8_lossy(&buf[..n]);
         let target = head.lines().next().and_then(|l| l.split_whitespace().nth(1)).unwrap_or("/");
         let url = match Url::parse(&format!("http://127.0.0.1{target}")) {

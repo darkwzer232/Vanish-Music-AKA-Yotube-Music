@@ -153,6 +153,27 @@ const VerticalFader: React.FC<VerticalFaderProps> = ({ label, value, disabled, o
   );
 };
 
+/**
+ * The live spectrum bars. Their own component so only they re-render on each playback tick,
+ * and only while the panel is open (the panel used to subscribe even when closed).
+ */
+const LiveSpectrumBars: React.FC = () => {
+  const spectrum = useProgressStore((s) => s.spectrum);
+  const isPlaying = useProgressStore((s) => s.isPlaying);
+  return (
+    <div className="eq-live-bars" aria-hidden="true">
+      {(spectrum.length ? spectrum : [0.2, 0.3, 0.25, 0.35, 0.2]).map((v, i) => (
+        <span
+          key={i}
+          style={{
+            height: `${isPlaying ? Math.max(10, Math.round(v * 76)) : 8}%`,
+          }}
+        />
+      ))}
+    </div>
+  );
+};
+
 export const EqualizerPanel: React.FC = () => {
   const { eqOpen, setEqOpen, settings, updateEqualizer } = useAppStore(
     useShallow((s) => ({
@@ -162,8 +183,6 @@ export const EqualizerPanel: React.FC = () => {
       updateEqualizer: s.updateEqualizer,
     }))
   );
-  const spectrum = useProgressStore((s) => s.spectrum);
-  const isPlaying = useProgressStore((s) => s.isPlaying);
   const isEn = settings.language === "en";
   const t = useT(settings.language);
   const eq: EqualizerConfig = settings.equalizer || {
@@ -283,18 +302,7 @@ export const EqualizerPanel: React.FC = () => {
 
           {/* Live Frequency Response Curve + Subtle Real-Time Spectrum */}
           <div className="eq-curve-box">
-            <div className="eq-live-bars" aria-hidden="true">
-              {(spectrum.length ? spectrum : [0.2, 0.3, 0.25, 0.35, 0.2]).map(
-                (v, i) => (
-                  <span
-                    key={i}
-                    style={{
-                      height: `${isPlaying ? Math.max(10, Math.round(v * 76)) : 8}%`,
-                    }}
-                  />
-                )
-              )}
-            </div>
+            <LiveSpectrumBars />
             <svg viewBox={`0 0 ${svgW} ${svgH}`} className="eq-svg" preserveAspectRatio="none">
               <defs>
                 <linearGradient id="eqFillGrad" x1="0" y1="0" x2="0" y2="1">

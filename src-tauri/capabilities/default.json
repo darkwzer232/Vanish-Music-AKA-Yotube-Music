@@ -1,15 +1,15 @@
 {
   "$schema": "../gen/schemas/desktop-schema.json",
   "identifier": "default",
-  "description": "What the app's own UI may call (main window and Dynamic Island)",
-  "windows": ["main", "island"],
+  "description": "What the app's main window may call (the Dynamic Island has island.json)",
+  "windows": ["main"],
   "permissions": [
     "core:default",
     "core:window:allow-minimize",
     "core:window:allow-toggle-maximize",
     "core:window:allow-close",
     "core:window:allow-start-dragging",
-    "opener:allow-open-url",
+    { "identifier": "opener:allow-open-url", "allow": [{ "url": "https://*" }] },
     "allow-store-get",
     "allow-store-set",
     "allow-player-init",

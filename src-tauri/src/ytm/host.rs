@@ -153,14 +153,27 @@ mod imp {
     use super::Spec;
     use serde::Deserialize;
     use serde_json::{json, Value};
+    use std::sync::mpsc;
     use std::sync::Mutex;
     use std::time::Duration;
     use tauri::plugin::{Builder, PluginHandle, TauriPlugin};
     use tauri::{AppHandle, Manager, Url, Wry};
 
+    /// Name of the thread that runs plugin calls in order (see `worker`).
+    const WORKER: &str = "ytmhost-calls";
+
+    /// One plugin call for the worker; `done` gets the answer (None: the call failed).
+    struct Job {
+        cmd: &'static str,
+        payload: Value,
+        done: Option<Box<dyn FnOnce(Option<Value>) + Send>>,
+    }
 
     struct Host {
         handle: PluginHandle<Wry>,
+        /// Plugin calls go through one worker thread, so they run in the order they were made
+        /// (pause after play, navigate after clear) and a slow answer cannot pile up threads.
+        jobs: Mutex<mpsc::Sender<Job>>,
         /// Last URL seen by the watcher: `url()` must not block (it is read with locks held).
         url: Mutex<Option<Url>>,
         created: Mutex<bool>,
@@ -173,7 +186,23 @@ mod imp {
         Builder::new("ytmhost")
             .setup(|app, api| {
                 let handle = api.register_android_plugin("com.vanishsound.app", "YtmHostPlugin")?;
-                app.manage(Host { handle, url: Mutex::new(None), created: Mutex::new(false), shown: Mutex::new(None) });
+                let (tx, rx) = mpsc::channel::<Job>();
+                let worker = handle.clone();
+                std::thread::Builder::new().name(WORKER.into()).spawn(move || {
+                    for job in rx {
+                        let res = worker.run_mobile_plugin::<Value>(job.cmd, job.payload).ok();
+                        if let Some(done) = job.done {
+                            done(res);
+                        }
+                    }
+                })?;
+                app.manage(Host {
+                    handle,
+                    jobs: Mutex::new(tx),
+                    url: Mutex::new(None),
+                    created: Mutex::new(false),
+                    shown: Mutex::new(None),
+                });
                 Ok(())
             })
             .build()
@@ -192,17 +221,35 @@ mod imp {
         created.then(|| Page(app.clone()))
     }
 
-    /// The plugin answers on Android's UI thread, so never wait for it there: every call that
-    /// does not need an answer runs on its own thread.
+    /// The plugin answers on Android's UI thread, so never wait for it there. Direct call, for
+    /// the read-only state poll (its own thread; order does not matter for it).
     fn call<T: serde::de::DeserializeOwned>(app: &AppHandle, cmd: &str, payload: Value) -> Option<T> {
         host(app)?.handle.run_mobile_plugin::<T>(cmd, payload).ok()
     }
 
+    /// Queue a call on the worker; `done` runs on the worker with the answer.
+    fn enqueue(app: &AppHandle, cmd: &'static str, payload: Value, done: Option<Box<dyn FnOnce(Option<Value>) + Send>>) {
+        let Some(h) = host(app) else { return };
+        let _ = h.jobs.lock().unwrap_or_else(|e| e.into_inner()).send(Job { cmd, payload, done });
+    }
+
+    /// Fire and forget, in order with the other calls.
     fn fire(app: &AppHandle, cmd: &'static str, payload: Value) {
-        let app = app.clone();
-        std::thread::spawn(move || {
-            let _ = call::<Value>(&app, cmd, payload);
-        });
+        enqueue(app, cmd, payload, None);
+    }
+
+    /// Queued call that waits for the answer. Blocks: call off the UI thread.
+    fn request<T: serde::de::DeserializeOwned>(app: &AppHandle, cmd: &'static str, payload: Value) -> Option<T> {
+        // On the worker itself (from a `done` callback) waiting would deadlock: call directly.
+        if std::thread::current().name() == Some(WORKER) {
+            return call(app, cmd, payload);
+        }
+        let (tx, rx) = mpsc::channel();
+        enqueue(app, cmd, payload, Some(Box::new(move |res| {
+            let _ = tx.send(res);
+        })));
+        let res = rx.recv().ok().flatten()?;
+        serde_json::from_value(res).ok()
     }
 
     #[derive(Deserialize)]
@@ -263,7 +310,11 @@ mod imp {
         std::thread::spawn(move || {
             let mut seen = 0;
             loop {
-                std::thread::sleep(Duration::from_millis(300));
+                // Fast while playing (notification buttons, page loads), slower when paused.
+                let playing = host(&app)
+                    .and_then(|h| h.shown.lock().unwrap_or_else(|e| e.into_inner()).as_ref().map(|s| s.1))
+                    .unwrap_or(false);
+                std::thread::sleep(Duration::from_millis(if playing { 300 } else { 1500 }));
                 let Some(st) = call::<PageState>(&app, "state", json!({})) else { continue };
                 for a in &st.actions {
                     on_media(&app, a);
@@ -287,16 +338,20 @@ mod imp {
         }
 
         pub fn eval_with_callback(&self, js: String, done: impl Fn(String) + Send + 'static) {
-            let app = self.0.clone();
-            std::thread::spawn(move || {
-                #[derive(Deserialize)]
-                struct Res {
-                    result: String,
-                }
-                if let Some(r) = call::<Res>(&app, "eval", json!({ "js": js })) {
-                    done(r.result);
-                }
-            });
+            #[derive(Deserialize)]
+            struct Res {
+                result: String,
+            }
+            enqueue(
+                &self.0,
+                "eval",
+                json!({ "js": js }),
+                Some(Box::new(move |res| {
+                    if let Some(r) = res.and_then(|v| serde_json::from_value::<Res>(v).ok()) {
+                        done(r.result);
+                    }
+                })),
+            );
         }
 
         pub fn navigate(&self, url: Url) -> Result<(), String> {
@@ -317,7 +372,7 @@ mod imp {
             struct Res {
                 cookies: String,
             }
-            let raw = call::<Res>(&self.0, "cookies", json!({ "url": url.as_str() })).map(|r| r.cookies).unwrap_or_default();
+            let raw = request::<Res>(&self.0, "cookies", json!({ "url": url.as_str() })).map(|r| r.cookies).unwrap_or_default();
             raw.split(';')
                 .filter_map(|kv| kv.trim().split_once('='))
                 .map(|(k, v)| (k.to_owned(), v.to_owned()))
@@ -327,7 +382,7 @@ mod imp {
         /// Sets cookies on the player page: (page URL, Set-Cookie line). Blocks: off the UI thread.
         pub fn set_cookies(&self, cookies: Vec<(String, String)>) -> Result<(), String> {
             let (urls, lines): (Vec<_>, Vec<_>) = cookies.into_iter().unzip();
-            call::<Value>(&self.0, "setCookies", json!({ "urls": urls, "lines": lines }))
+            request::<Value>(&self.0, "setCookies", json!({ "urls": urls, "lines": lines }))
                 .map(|_| ())
                 .ok_or_else(|| "cookies not set".to_string())
         }

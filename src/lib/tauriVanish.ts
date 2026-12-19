@@ -77,11 +77,55 @@ async function loadLibrary(): Promise<LibraryData> {
 /** The main window owns the library file; other windows (the island) only read their copy. */
 const isMainWindow = () => getCurrentWindow().label === "main";
 
-async function changeLibrary(mutate: (lib: LibraryData) => void): Promise<LibraryData> {
+// Every write sends the whole library over IPC, so frequent, low-value changes (last session,
+// search history, volume, play history) are coalesced into one trailing write.
+const LAZY_SAVE_MS = 1000;
+let lazySaveTimer: number | null = null;
+
+function writeLibraryNow(lib: LibraryData): Promise<unknown> {
+  if (lazySaveTimer !== null) {
+    window.clearTimeout(lazySaveTimer);
+    lazySaveTimer = null;
+  }
+  return invoke("store_set", { name: "library", value: lib });
+}
+
+function scheduleLibrarySave() {
+  if (lazySaveTimer !== null) return;
+  lazySaveTimer = window.setTimeout(() => {
+    lazySaveTimer = null;
+    if (library) void invoke("store_set", { name: "library", value: library }).catch(() => {});
+  }, LAZY_SAVE_MS);
+}
+
+/** Write a pending lazy save before the app goes to the background (Android may kill it there). */
+function flushLibrarySave() {
+  if (lazySaveTimer !== null && library) void writeLibraryNow(library).catch(() => {});
+}
+if (typeof document !== "undefined") {
+  document.addEventListener("visibilitychange", () => {
+    if (document.visibilityState === "hidden") flushLibrarySave();
+  });
+  window.addEventListener("pagehide", flushLibrarySave);
+}
+
+interface ChangeOptions {
+  /** Coalesce the disk write (~1 s trailing) instead of writing right away. */
+  lazy?: boolean;
+  /** Tell library listeners; skip for changes no screen shows (last session, volume). */
+  broadcast?: boolean;
+}
+
+async function changeLibrary(
+  mutate: (lib: LibraryData) => void,
+  { lazy = false, broadcast = true }: ChangeOptions = {}
+): Promise<LibraryData> {
   const lib = await loadLibrary();
   if (!isMainWindow()) return structuredClone(lib);
   mutate(lib);
-  await invoke("store_set", { name: "library", value: lib });
+  if (lazy) scheduleLibrarySave();
+  else await writeLibraryNow(lib);
+  if (!broadcast) return lib;
   const copy = structuredClone(lib);
   libraryListeners.forEach((fn) => fn(copy));
   return copy;
@@ -317,9 +361,13 @@ function createApi(): VanishApi {
     async searchMusic(query) {
       const q = query.trim();
       if (q) {
-        void changeLibrary((l) => {
-          l.searchHistory = [q, ...l.searchHistory.filter((x) => x.toLowerCase() !== q.toLowerCase())].slice(0, MAX_SEARCH_HISTORY);
-        });
+        // The store updates its own copy of the history (runSearch), so no broadcast here.
+        void changeLibrary(
+          (l) => {
+            l.searchHistory = [q, ...l.searchHistory.filter((x) => x.toLowerCase() !== q.toLowerCase())].slice(0, MAX_SEARCH_HISTORY);
+          },
+          { lazy: true, broadcast: false }
+        );
       }
       return invoke("yt_search", { language: (await readSettings()).language, query });
     },
@@ -335,20 +383,32 @@ function createApi(): VanishApi {
     },
 
     async playTrack(track, startSec = 0, autoplay = true) {
-      const lib = await changeLibrary((l) => {
-        l.history = l.history.filter((e) => e.track.id !== track.id);
-        l.history.unshift({ track, playedAt: now() });
-        if (l.history.length > MAX_HISTORY) l.history.length = MAX_HISTORY;
-        l.lastSession = { ...l.lastSession, track, positionSec: startSec };
-      });
+      // History is shown in the Library, so it is broadcast; the disk write is coalesced with
+      // the saveSession() that follows every track change.
+      const lib = await changeLibrary(
+        (l) => {
+          l.history = l.history.filter((e) => e.track.id !== track.id);
+          l.history.unshift({ track, playedAt: now() });
+          if (l.history.length > MAX_HISTORY) l.history.length = MAX_HISTORY;
+          l.lastSession = { ...l.lastSession, track, positionSec: startSec };
+        },
+        { lazy: true }
+      );
       const isFavorite = lib.favorites.some((f) => f.id === track.id);
       await playerCall("player_play_track", { track, startSec, autoplay, isFavorite });
     },
     togglePlay: (wantPlaying) => playerCall("player_toggle", { wantPlaying: wantPlaying ?? null }),
     seekTo: (seconds) => playerCall("player_seek", { seconds }),
     async setVolume(volume) {
+      // Applied live; saved lazily (a slider drag sends dozens of these).
       await playerCall("player_set_volume", { volume });
-      void changeLibrary((l) => void (l.lastSession = { ...l.lastSession, volume: Math.round(volume) }));
+      // The island window may not write the store (its capability has no store_set): it only
+      // applies the live volume; the main window saves it.
+      if (!isMainWindow()) return;
+      void changeLibrary((l) => void (l.lastSession = { ...l.lastSession, volume: Math.round(volume) }), {
+        lazy: true,
+        broadcast: false,
+      });
     },
     setMuted: (muted) => playerCall("player_set_muted", { muted }),
     async setPlaybackRate(rate) {
@@ -369,15 +429,18 @@ function createApi(): VanishApi {
 
     async saveSession(queue: Track[], queueIndex: number) {
       const pb = await invoke<PlaybackState>("player_state").catch(() => null);
-      await changeLibrary((lib) => {
-        lib.lastSession = {
-          track: pb?.track ?? queue[queueIndex] ?? lib.lastSession.track,
-          positionSec: pb?.currentTime ?? lib.lastSession.positionSec,
-          volume: pb?.volume ?? lib.lastSession.volume,
-          queue,
-          queueIndex,
-        };
-      });
+      await changeLibrary(
+        (lib) => {
+          lib.lastSession = {
+            track: pb?.track ?? queue[queueIndex] ?? lib.lastSession.track,
+            positionSec: pb?.currentTime ?? lib.lastSession.positionSec,
+            volume: pb?.volume ?? lib.lastSession.volume,
+            queue,
+            queueIndex,
+          };
+        },
+        { lazy: true, broadcast: false }
+      );
     },
     async toggleFavorite(track) {
       const lib = await changeLibrary((l) => {

@@ -9,6 +9,8 @@ use std::time::Duration;
 use tauri::{AppHandle, Manager, State};
 
 const MEM_LIMIT: usize = 150;
+/// Most lyrics files kept on disk; the oldest go first.
+const DISK_LIMIT: usize = 2000;
 const USER_AGENT: &str = concat!(
     "VanishSound/",
     env!("CARGO_PKG_VERSION"),
@@ -150,10 +152,33 @@ pub async fn lyrics_fetch(app: AppHandle, cache: State<'_, Lyrics>, payload: Lyr
     if !res.synced.is_empty() || res.plain.is_some() || res.instrumental {
         cache.put(&res);
         if let (Some(p), Ok(json)) = (disk, serde_json::to_vec(&res)) {
-            let _ = std::fs::write(p, json);
+            tauri::async_runtime::spawn_blocking(move || {
+                let _ = std::fs::write(&p, json);
+                if let Some(dir) = p.parent() {
+                    prune_disk_cache(dir, DISK_LIMIT);
+                }
+            });
         }
     }
     Ok(res)
+}
+
+/// Keep at most `limit` cached lyrics files: delete the least recently written.
+fn prune_disk_cache(dir: &std::path::Path, limit: usize) {
+    let Ok(entries) = std::fs::read_dir(dir) else { return };
+    let mut files: Vec<(std::time::SystemTime, PathBuf)> = entries
+        .filter_map(Result::ok)
+        .filter(|e| e.path().extension().is_some_and(|x| x == "json"))
+        .map(|e| (e.metadata().and_then(|m| m.modified()).unwrap_or(std::time::UNIX_EPOCH), e.path()))
+        .collect();
+    if files.len() <= limit {
+        return;
+    }
+    files.sort_by_key(|(t, _)| *t);
+    let extra = files.len() - limit;
+    for (_, path) in files.into_iter().take(extra) {
+        let _ = std::fs::remove_file(path);
+    }
 }
 
 /// Drop "(Official Video)", "[Lyrics]", "(feat. …)" and the like: LRCLIB knows the plain title.

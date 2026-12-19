@@ -364,28 +364,35 @@
     poll(desiredPlaying, desiredMuted, desiredVolume, normalize) {
       const p = player();
       // Media keys / Windows media overlay reach this page's media session. Take the actions
-      // over and hand them to Vanish (re-asserted every tick: YTM re-registers on track change).
+      // over and hand them to Vanish (re-asserted on track change: YTM re-registers then).
       const ms = navigator.mediaSession;
       if (ms && typeof ms.setActionHandler === "function") {
-        const q = window.__VANISH_MEDIA_ACTIONS__ || (window.__VANISH_MEDIA_ACTIONS__ = []);
-        const map = { play: "play", pause: "pause", stop: "pause", nexttrack: "next_track", previoustrack: "prev_track" };
-        for (const k of Object.keys(map)) {
-          try {
-            ms.setActionHandler(k, () => {
-              if (q.length < 8) q.push(map[k]);
-            });
-          } catch {}
+        const vd0 = p && typeof p.getVideoData === "function" ? p.getVideoData() : null;
+        const msKey = (vd0 && vd0.video_id) || new URLSearchParams(location.search).get("v") || location.pathname;
+        if (window.__VANISH_MS_VID__ !== msKey) {
+          window.__VANISH_MS_VID__ = msKey;
+          const q = window.__VANISH_MEDIA_ACTIONS__ || (window.__VANISH_MEDIA_ACTIONS__ = []);
+          const map = { play: "play", pause: "pause", stop: "pause", nexttrack: "next_track", previoustrack: "prev_track" };
+          for (const k of Object.keys(map)) {
+            try {
+              ms.setActionHandler(k, () => {
+                if (q.length < 8) q.push(map[k]);
+              });
+            } catch {}
+          }
         }
       }
-      const mediaActions =
-        window.__VANISH_MEDIA_ACTIONS__ && window.__VANISH_MEDIA_ACTIONS__.length
-          ? window.__VANISH_MEDIA_ACTIONS__.splice(0)
-          : null;
       const v = video();
       if (desiredPlaying) {
         window._lact = Date.now();
         youThere();
       }
+      // No video yet: keep queued media keys and the ad count for the next snapshot.
+      if (!v) return null;
+      const mediaActions =
+        window.__VANISH_MEDIA_ACTIONS__ && window.__VANISH_MEDIA_ACTIONS__.length
+          ? window.__VANISH_MEDIA_ACTIONS__.splice(0)
+          : null;
 
       let adSkipped = false;
       if (p && v) {
@@ -406,7 +413,6 @@
       }
       const adsHit = window.__VANISH_ADS_HIT__ || 0;
       window.__VANISH_ADS_HIT__ = 0;
-      if (!v) return null;
 
       // Instant end detection, so YTM's own autoplay never takes over the next song.
       const markEnded = () => {

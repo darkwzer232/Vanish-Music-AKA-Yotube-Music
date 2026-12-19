@@ -504,6 +504,13 @@ fn login_data_dir(app: &AppHandle) -> Option<std::path::PathBuf> {
 
 /// Sign in on oauth.yandex.ru inside an app window and keep the token from the redirect.
 pub async fn connect_yandex(app: &AppHandle) -> Result<(), String> {
+    // Phones have one window only: the sign-in window cannot open there.
+    #[cfg(mobile)]
+    {
+        let _ = app;
+        return Err("Вход в Яндекс доступен только на компьютере. На телефоне импортируйте по ссылке или из файла.".into());
+    }
+    #[allow(unreachable_code)]
     if let Some(w) = app.get_webview_window(YANDEX_LOGIN_LABEL) {
         let _ = w.set_focus();
         return Err("Окно входа в Яндекс уже открыто".into());

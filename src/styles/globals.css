@@ -613,13 +613,20 @@ button {
   padding: 7px 10px 7px 7px;
   border-radius: 11px;
   background: transparent;
-  transition: background 0.16s ease;
+  transition:
+    background 0.16s ease,
+    transform 0.12s ease;
   cursor: pointer;
   min-width: 0;
 }
 
 .compact-row:hover {
   background: var(--bg-elevated);
+}
+
+/* Press effect (was a motion.div whileTap per row) */
+.compact-row:active {
+  transform: scale(0.99);
 }
 
 .compact-row.playing {
@@ -689,6 +696,13 @@ button {
   opacity: 1;
 }
 
+/* Touch screens have no hover: keep the like button visible */
+@media (pointer: coarse) {
+  .compact-row .row-like {
+    opacity: 1;
+  }
+}
+
 /* Editorial Square Cards */
 .square-grid {
   display: grid;
@@ -702,6 +716,14 @@ button {
   gap: 10px;
   cursor: pointer;
   min-width: 0;
+  transition: transform 0.22s cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+/* Lift on hover (was a motion.div whileHover per card); only where a real pointer hovers */
+@media (hover: hover) {
+  .square-card:hover {
+    transform: translateY(-3px);
+  }
 }
 
 .square-art-wrap {
@@ -1125,7 +1147,6 @@ button {
     transform 0.26s cubic-bezier(0.22, 1, 0.36, 1),
     background 0.18s ease;
   transform-origin: left center;
-  will-change: transform, opacity;
 }
 
 .lyric-row:hover {
@@ -1134,6 +1155,8 @@ button {
 }
 
 .lyric-row.active {
+  /* Only the active line gets its own layer (dozens of always-promoted rows cost GPU memory) */
+  will-change: transform, opacity;
   opacity: 1;
   transform: scale(1.02) translateZ(0);
   color: var(--text-primary);
@@ -2543,5 +2566,51 @@ button {
   }
   .eq-panel {
     overflow-x: auto;
+  }
+}
+
+/* ---------------- Phones / touch: cheaper compositing ----------------
+   Blurring what is behind a layer and masking scroll containers are re-done on every frame
+   of a scroll or animation; phone GPUs drop frames on them. Popovers are already ~95% opaque,
+   so a solid background looks the same. */
+@media (max-width: 760px), (pointer: coarse) {
+  .queue-drawer,
+  .context-menu,
+  .toast-pill,
+  .eq-panel,
+  .modal-backdrop {
+    -webkit-backdrop-filter: none;
+    backdrop-filter: none;
+  }
+
+  .modal-backdrop {
+    background: rgba(0, 0, 0, 0.72);
+  }
+
+  .queue-drawer,
+  .context-menu,
+  .eq-panel {
+    box-shadow: 0 8px 24px rgba(0, 0, 0, 0.5);
+  }
+
+  .toast-pill {
+    box-shadow: 0 6px 16px rgba(0, 0, 0, 0.4);
+  }
+
+  .np-scroll,
+  .square-grid.shelf-carousel,
+  .square-grid.shelf-carousel.fade-end,
+  .square-grid.shelf-carousel.fade-start.fade-end,
+  .square-grid.shelf-carousel.fade-start:not(.fade-end) {
+    -webkit-mask-image: none;
+    mask-image: none;
+  }
+}
+
+/* Touch: a static tint instead of an endlessly animated shimmer per loading cover */
+@media (pointer: coarse) {
+  .artwork-shimmer {
+    animation: none;
+    background: rgba(255, 255, 255, 0.05);
   }
 }

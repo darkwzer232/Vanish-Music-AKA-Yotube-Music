@@ -7,6 +7,10 @@ import { useT } from "../../i18n/translations";
 import { CompactTrackCard, SquareShelfCard } from "../TrackCard";
 import type { Track } from "../../types/music";
 
+/** Touch devices: shelves appear at once (a staggered entrance per shelf stutters on phones). */
+const COARSE_POINTER =
+  typeof window !== "undefined" && window.matchMedia?.("(pointer: coarse)").matches === true;
+
 function getGreeting(lang: string): string {
   const h = new Date().getHours();
   if (lang === "en") {
@@ -201,7 +205,7 @@ export const HomeView: React.FC = () => {
           <motion.section
             key={shelf.id}
             className="shelf-block"
-            initial={{ opacity: 0, y: 12 }}
+            initial={COARSE_POINTER ? false : { opacity: 0, y: 12 }}
             animate={{ opacity: 1, y: 0 }}
             transition={{ duration: 0.28, delay: Math.min(sIdx * 0.06, 0.24), ease: [0.22, 1, 0.36, 1] }}
           >

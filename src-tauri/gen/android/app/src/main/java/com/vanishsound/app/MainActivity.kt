@@ -17,4 +17,14 @@ class MainActivity : TauriActivity() {
       requestPermissions(arrayOf(Manifest.permission.POST_NOTIFICATIONS), 1)
     }
   }
+
+  // Hardware Back: wry first walks the WebView history (the UI pushes an entry for every
+  // open sheet / sub-page, so Back closes those). Only when there is nothing left to go back
+  // to does it land here - send the app to the background instead of finishing the activity,
+  // so the music keeps playing like in other players.
+  @Deprecated("Called by WryActivity's OnBackPressedCallback when the WebView can't go back")
+  @Suppress("DEPRECATION")
+  override fun onBackPressed() {
+    moveTaskToBack(true)
+  }
 }

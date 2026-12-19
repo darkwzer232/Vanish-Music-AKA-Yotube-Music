@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from "react";
+import React, { useEffect, useRef, useState } from "react";
 import {
   Palette,
   Sparkles,
@@ -18,6 +18,7 @@ import { useT } from "../../i18n/translations";
 import { api } from "../../lib/bridge";
 import { SyncSettings } from "./SyncSettings";
 import { isMobile } from "../../lib/platform";
+import { isTauri } from "../../lib/tauriVanish";
 import { LoginHandoff } from "./LoginHandoff";
 import type { AppSettings, ThemeId } from "../../types/music";
 
@@ -45,6 +46,18 @@ const THEMES: { id: ThemeId; name: string; preview: string }[] = [
 ];
 
 const ACCENTS = ["#a78bfa", "#38bdf8", "#4ade94", "#fb7185", "#fbbf24", "#f472b6"];
+
+// Module scope: declared inside render it was a new component type on every render, so React
+// remounted every switch (lost focus, restarted the CSS transition).
+const Switch = ({ value, onChange }: { value: boolean; onChange: (v: boolean) => void }) => (
+  <button
+    type="button"
+    className={`switch ${value ? "on" : ""}`}
+    onClick={() => onChange(!value)}
+  >
+    <span className="switch-knob" />
+  </button>
+);
 
 export const SettingsView: React.FC = () => {
   const {
@@ -79,8 +92,13 @@ export const SettingsView: React.FC = () => {
     error: string | null;
   }>({ connected: false, username: null, error: null });
 
+  // The settings the draft was last taken from. While the draft is untouched it follows every
+  // change (EQ, speed, island toggles, other devices); once edited, the edits are kept until
+  // "Apply" instead of being thrown away by the next unrelated settings update.
+  const baseRef = useRef(settings);
   useEffect(() => {
-    setDraft(settings);
+    setDraft((cur) => (cur === baseRef.current ? settings : cur));
+    baseRef.current = settings;
   }, [settings]);
 
   useEffect(() => {
@@ -92,17 +110,11 @@ export const SettingsView: React.FC = () => {
     );
   }, []);
 
-  const apply = () => void saveSettings(draft);
-
-  const Switch = ({ value, onChange }: { value: boolean; onChange: (v: boolean) => void }) => (
-    <button
-      type="button"
-      className={`switch ${value ? "on" : ""}`}
-      onClick={() => onChange(!value)}
-    >
-      <span className="switch-knob" />
-    </button>
-  );
+  const apply = () => {
+    // Saved: the draft is clean again and takes the saved settings when they arrive.
+    baseRef.current = draft;
+    void saveSettings(draft);
+  };
 
   return (
     <div className="settings-wrap">
@@ -183,6 +195,8 @@ export const SettingsView: React.FC = () => {
           </div>
         </div>
 
+        {/* Not ported to the Tauri app (importGoogleCookies there always fails). */}
+        {!isTauri() && (
         <div>
           <button
             className="chrome-pill"
@@ -232,6 +246,7 @@ export const SettingsView: React.FC = () => {
             </div>
           )}
         </div>
+        )}
         <LoginHandoff isEn={isEn} loggedIn={playback.loggedIn} />
       </section>
       )}

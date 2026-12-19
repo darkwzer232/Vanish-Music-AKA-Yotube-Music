@@ -68,11 +68,15 @@ fn pretty(code: &str) -> String {
 }
 
 /// Row id and encryption key, both from the code (the id reveals nothing about the key).
+/// Both come from one slow PBKDF2 output, so the public row id gives no fast way to test
+/// guesses of the code: key = first 32 bytes, id = SHA-256 of the last 32.
 fn derive(code: &str) -> (String, [u8; 32]) {
-    let id = Sha256::digest(format!("vanish-handoff-id\0{code}").as_bytes());
-    let id = id.iter().map(|b| format!("{b:02x}")).collect();
+    let mut out = [0u8; 64];
+    pbkdf2::pbkdf2_hmac::<Sha256>(code.as_bytes(), b"vanish-handoff-key", ROUNDS, &mut out);
     let mut key = [0u8; 32];
-    pbkdf2::pbkdf2_hmac::<Sha256>(code.as_bytes(), b"vanish-handoff-key", ROUNDS, &mut key);
+    key.copy_from_slice(&out[..32]);
+    let id = Sha256::digest(&out[32..]);
+    let id = id.iter().map(|b| format!("{b:02x}")).collect();
     (id, key)
 }
 

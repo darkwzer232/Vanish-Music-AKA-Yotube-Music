@@ -6,6 +6,7 @@ import { useT } from "../../i18n/translations";
 import { CompactTrackCard } from "../TrackCard";
 import { Artwork } from "../Artwork";
 import { formatRelativeTime } from "../../lib/format";
+import { isMobile } from "../../lib/platform";
 
 type LibSubTab = "favorites" | "playlists" | "history";
 
@@ -21,6 +22,7 @@ export const LibraryView: React.FC = () => {
     clearHistory,
     syncYtmPlaylists,
     setAuthModalOpen,
+    setTab,
   } = useAppStore(
     useShallow((s) => ({
       library: s.library,
@@ -33,6 +35,7 @@ export const LibraryView: React.FC = () => {
       clearHistory: s.clearHistory,
       syncYtmPlaylists: s.syncYtmPlaylists,
       setAuthModalOpen: s.setAuthModalOpen,
+      setTab: s.setTab,
     }))
   );
   const t = useT(settings.language);
@@ -44,7 +47,8 @@ export const LibraryView: React.FC = () => {
   const handleCreate = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!plName.trim()) return;
-    await createPlaylist(plName, plDesc);
+    // Keep the form (and what was typed) when saving failed; the store shows the error.
+    if (!(await createPlaylist(plName, plDesc))) return;
     setPlName("");
     setPlDesc("");
     setCreating(false);
@@ -96,7 +100,11 @@ export const LibraryView: React.FC = () => {
               <button
                 className="btn-ghost"
                 onClick={() =>
-                  playback.loggedIn ? void syncYtmPlaylists() : setAuthModalOpen(true)
+                  playback.loggedIn
+                    ? void syncYtmPlaylists()
+                    : isMobile
+                      ? setTab("settings") // no sign-in window on phones
+                      : setAuthModalOpen(true)
                 }
               >
                 <RefreshCw size={14} />
@@ -225,12 +233,14 @@ export const LibraryView: React.FC = () => {
           ) : (
             library.history.map((entry, idx) => (
               <div
-                key={`${entry.track.id}_${idx}`}
+                key={entry.track.id /* history is de-duplicated by track id */}
                 className="compact-row"
                 onClick={() =>
                   void playTrack(
                     entry.track,
-                    library.history.map((h) => h.track)
+                    library.history.map((h) => h.track),
+                    0,
+                    { queueIndexHint: idx }
                   )
                 }
               >

@@ -2,6 +2,7 @@
 //! so a crash mid-write never leaves a half-written library behind.
 
 use serde_json::Value;
+use std::collections::HashMap;
 use std::fs;
 use std::io::Write;
 use std::path::PathBuf;
@@ -12,13 +13,15 @@ const DOCUMENTS: &[&str] = &["settings", "library"];
 
 pub struct Store {
     dir: PathBuf,
-    lock: Mutex<()>,
+    /// Serialises access and caches each parsed document: sync and the UI read them often,
+    /// and every write goes through here, so the cache never goes stale.
+    lock: Mutex<HashMap<String, Option<Value>>>,
 }
 
 impl Store {
     pub fn new(dir: PathBuf) -> std::io::Result<Self> {
         fs::create_dir_all(&dir)?;
-        Ok(Self { dir, lock: Mutex::new(()) })
+        Ok(Self { dir, lock: Mutex::new(HashMap::new()) })
     }
 
     fn path(&self, name: &str) -> Result<PathBuf, String> {
@@ -31,23 +34,40 @@ impl Store {
 
     pub fn get(&self, name: &str) -> Result<Option<Value>, String> {
         let path = self.path(name)?;
-        let _g = self.lock.lock().map_err(|e| e.to_string())?;
-        read(&path)
+        let mut cache = self.lock.lock().map_err(|e| e.to_string())?;
+        if let Some(v) = cache.get(name) {
+            return Ok(v.clone());
+        }
+        let v = read(&path)?;
+        cache.insert(name.to_owned(), v.clone());
+        Ok(v)
     }
 
     pub fn set(&self, name: &str, value: &Value) -> Result<(), String> {
         let path = self.path(name)?;
-        let _g = self.lock.lock().map_err(|e| e.to_string())?;
-        write(&path, value)
+        let mut cache = self.lock.lock().map_err(|e| e.to_string())?;
+        cache.remove(name);
+        write(&path, value)?;
+        cache.insert(name.to_owned(), Some(value.clone()));
+        Ok(())
     }
 
     /// Read, change and write one document with no other write in between (sync merges
     /// remote changes this way). `change` returns None to leave the document as it is.
     pub fn update(&self, name: &str, change: impl FnOnce(Option<Value>) -> Option<Value>) -> Result<(), String> {
         let path = self.path(name)?;
-        let _g = self.lock.lock().map_err(|e| e.to_string())?;
-        match change(read(&path)?) {
-            Some(next) => write(&path, &next),
+        let mut cache = self.lock.lock().map_err(|e| e.to_string())?;
+        let cur = match cache.get(name) {
+            Some(v) => v.clone(),
+            None => read(&path)?,
+        };
+        match change(cur) {
+            Some(next) => {
+                cache.remove(name);
+                write(&path, &next)?;
+                cache.insert(name.to_owned(), Some(next));
+                Ok(())
+            }
             None => Ok(()),
         }
     }
@@ -73,13 +93,21 @@ pub fn write(path: &std::path::Path, value: &Value) -> Result<(), String> {
 }
 
 #[tauri::command]
-pub fn store_get(store: tauri::State<'_, Store>, name: String) -> Result<Option<Value>, String> {
-    store.get(&name)
+pub async fn store_get(app: tauri::AppHandle, name: String) -> Result<Option<Value>, String> {
+    use tauri::Manager;
+    tauri::async_runtime::spawn_blocking(move || app.state::<Store>().get(&name)).await.map_err(|e| e.to_string())?
 }
 
+/// Async, file work on a blocking thread: serialising and syncing a large library must not
+/// stall the main thread.
 #[tauri::command]
-pub fn store_set(app: tauri::AppHandle, store: tauri::State<'_, Store>, name: String, value: Value) -> Result<(), String> {
-    store.set(&name, &value)?;
+pub async fn store_set(app: tauri::AppHandle, name: String, value: Value) -> Result<(), String> {
+    use tauri::Manager;
+    let handle = app.clone();
+    let name2 = name.clone();
+    tauri::async_runtime::spawn_blocking(move || handle.state::<Store>().set(&name2, &value))
+        .await
+        .map_err(|e| e.to_string())??;
     crate::sync::local_changed(&app, &name);
     Ok(())
 }
