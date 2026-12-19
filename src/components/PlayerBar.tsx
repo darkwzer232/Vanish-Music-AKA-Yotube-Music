@@ -353,11 +353,15 @@ interface SeekLineProps {
 }
 
 /**
- * Isolated progress line. Between engine ticks (~450 ms) the clock is interpolated in a
- * requestAnimationFrame loop that writes the fill width and the time text straight to the DOM:
+ * Isolated progress line. Between engine ticks (~450 ms) the clock is interpolated by a
+ * 4 Hz timer (a per-frame rAF loop kept the WebView and the GPU process rendering at 60 fps
+ * for a line that moves a few pixels a second) that writes the fill width and the time text straight to the DOM:
  * the old 100 ms setState re-rendered the line (and ScrubBar) 10x a second. The loop stops
  * while paused, buffering, scrubbing or when the app is in the background.
  */
+/** Progress line refresh interval: well under 1 px per step on a normal-width bar. */
+const TICK_MS = 250;
+
 const SeekLine: React.FC<SeekLineProps> = React.memo(
   ({ seekTo, playbackRate, fallbackDuration, trackId }) => {
     const { currentTime, duration: tickDuration, isPlaying, isBuffering } = useProgressStore(
@@ -408,7 +412,7 @@ const SeekLine: React.FC<SeekLineProps> = React.memo(
         return duration > 0 ? Math.min(duration, t) : t;
       };
       const frame = () => {
-        raf = requestAnimationFrame(frame);
+        raf = window.setTimeout(frame, TICK_MS);
         if (isScrubbingRef.current) return;
         const t = clockNow();
         const fill = fillRef.current;
@@ -422,10 +426,10 @@ const SeekLine: React.FC<SeekLineProps> = React.memo(
         }
       };
       const start = () => {
-        if (!raf && !document.hidden) raf = requestAnimationFrame(frame);
+        if (!raf && !document.hidden) raf = window.setTimeout(frame, 0);
       };
       const stop = () => {
-        cancelAnimationFrame(raf);
+        clearTimeout(raf);
         raf = 0;
       };
       const onVisibility = () => (document.hidden ? stop() : start());

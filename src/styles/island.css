@@ -96,7 +96,8 @@ body.island-body,
 }
 
 .island-mini-art.spinning img {
-  animation: islandSpin 16s linear infinite;
+  /* Stepped: ~4 frames/s instead of 60 keeps the always-on-top window from repainting constantly. */
+  animation: islandSpin 16s steps(64) infinite;
 }
 
 @keyframes islandSpin {

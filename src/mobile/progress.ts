@@ -6,7 +6,7 @@ import { useAppStore } from "../store/useAppStore";
  * Smooth playback position without React re-renders.
  *
  * The player reports time every ~450 ms (useProgressStore). Between reports we extrapolate on
- * requestAnimationFrame and hand the value to `onFrame`, which writes straight to the DOM
+ * a 4 Hz timer (not rAF: a per-frame loop keeps the WebView rendering at 60 fps) and hand the value to `onFrame`, which writes straight to the DOM
  * (transform / textContent). The loop only runs while playing and the page is visible.
  */
 export function useSmoothProgress(
@@ -33,10 +33,10 @@ export function useSmoothProgress(
     const frame = () => {
       raf = 0;
       cbRef.current(estimate(), base.duration);
-      if (base.isPlaying && !document.hidden) raf = requestAnimationFrame(frame);
+      if (base.isPlaying && !document.hidden) raf = window.setTimeout(frame, 250);
     };
     const kick = () => {
-      if (!raf) raf = requestAnimationFrame(frame);
+      if (!raf) raf = window.setTimeout(frame, 0);
     };
 
     const unsub = useProgressStore.subscribe((s) => {
@@ -61,7 +61,7 @@ export function useSmoothProgress(
     return () => {
       unsub();
       document.removeEventListener("visibilitychange", onVis);
-      if (raf) cancelAnimationFrame(raf);
+      if (raf) clearTimeout(raf);
     };
   }, [enabled]);
 }
