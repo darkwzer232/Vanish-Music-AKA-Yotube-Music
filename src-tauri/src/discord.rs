@@ -303,7 +303,21 @@ impl Actor {
             if pipe.write_all(&hello).await.is_err() {
                 continue;
             }
-            match tokio::time::timeout(Duration::from_millis(1500), Self::await_ready(&mut pipe)).await {
+            let ready = tokio::time::timeout(Duration::from_millis(1500), Self::await_ready(&mut pipe)).await;
+            // Discord 2.0 opens a pipe that answers the handshake but drops SET_ACTIVITY
+            // (discord-ipc-0 here, the working one was discord-ipc-1): probe with an empty
+            // activity and skip a pipe that does not answer it.
+            let ready = match ready {
+                Ok(Ok(user)) => match Self::probe_activity(&mut pipe).await {
+                    Ok(()) => Ok(Ok(user)),
+                    Err(e) => {
+                        last_err = e;
+                        continue;
+                    }
+                },
+                other => other,
+            };
+            match ready {
                 Ok(Ok(user)) => {
                     let (mut reader, writer) = tokio::io::split(pipe);
                     self.conn_id += 1;
@@ -326,6 +340,31 @@ impl Actor {
         }
         self.set_status(Status { connected: false, username: None, error: Some(last_err) });
         false
+    }
+
+    /// Clears our activity and waits for Discord's SET_ACTIVITY reply: proof that this pipe
+    /// really shows the status, not only answers the handshake.
+    #[cfg(windows)]
+    async fn probe_activity(pipe: &mut Pipe) -> Result<(), String> {
+        let nonce = nonce();
+        let probe = json!({ "cmd": "SET_ACTIVITY", "args": { "pid": std::process::id(), "activity": null }, "nonce": nonce });
+        pipe.write_all(&frame(OP_FRAME, &probe)).await.map_err(|e| e.to_string())?;
+        let wait = async {
+            loop {
+                let (op, msg) = read_frame(pipe).await.map_err(|e| e.to_string())?;
+                match op {
+                    OP_PING => {
+                        let _ = pipe.write_all(&frame(OP_PONG, &msg)).await;
+                    }
+                    OP_CLOSE => return Err("Discord closed IPC connection".to_string()),
+                    OP_FRAME if msg.get("nonce").and_then(Value::as_str) == Some(nonce.as_str()) => return Ok(()),
+                    _ => {}
+                }
+            }
+        };
+        tokio::time::timeout(Duration::from_millis(2000), wait)
+            .await
+            .unwrap_or_else(|_| Err("Discord did not answer on this IPC pipe".to_string()))
     }
 
     /// Handshake answer: the READY event (with the user name) or Discord's reason for closing.

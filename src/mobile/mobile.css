@@ -1093,9 +1093,20 @@
   min-height: 0;
   overflow-y: auto;
   overscroll-behavior: contain;
-  padding: 30vh 24px 30vh;
+  /* Side padding only: a box can never be shorter than its padding, so 30vh top + bottom
+     padding pushed the controls under the lyrics off the screen. The run-in space before the
+     first and after the last line is scroll content instead. */
+  padding: 0 24px;
   touch-action: pan-y;
   scrollbar-width: none;
+  mask-image: linear-gradient(to bottom, transparent, #000 12%, #000 88%, transparent);
+  -webkit-mask-image: linear-gradient(to bottom, transparent, #000 12%, #000 88%, transparent);
+}
+.m-lyrics::before,
+.m-lyrics::after {
+  content: "";
+  display: block;
+  height: 28vh;
 }
 .m-lyrics::-webkit-scrollbar {
   display: none;
