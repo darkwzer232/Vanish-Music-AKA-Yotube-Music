@@ -1,8 +1,8 @@
 //! Import songs from Spotify / Yandex Music / files into the library.
 //! Port of electron/importIpc.ts. Flow: load collections -> match on YouTube Music (progress
 //! events) -> the UI saves the chosen results into its library.
-//! Not ported yet: SoundCloud and Spotify sign-in without a developer Client ID (both read the
-//! services' own web pages' requests, which Electron could watch and this webview cannot).
+//! SoundCloud: public tracks and sets by link, from the data their pages are rendered with (no
+//! sign-in). Spotify sign-in needs a developer Client ID (Spotify's rule for third-party apps).
 
 mod matcher;
 mod parsers;
@@ -131,7 +131,7 @@ pub async fn match_all<F, Fut>(
     concurrency: usize,
 ) -> Vec<MatchedTrack>
 where
-    F: Fn(String) -> Fut + Clone + Send + Sync + 'static,
+    F: Fn(matcher::Query) -> Fut + Clone + Send + Sync + 'static,
     Fut: Future<Output = Result<Vec<Track>, String>> + Send,
 {
     let list: Arc<Vec<ImportedTrack>> = Arc::new(list.to_vec());
@@ -269,9 +269,15 @@ pub async fn import_match(
         };
         send("matching", 0, (0, 0, 0));
         let (search_app, lang) = (app.clone(), language.clone());
-        let search = move |q: String| {
+        let search = move |q: matcher::Query| {
             let (app, lang) = (search_app.clone(), lang.clone());
-            async move { crate::innertube::search_tracks(&app, &lang, &q).await }
+            async move {
+                if q.songs_only {
+                    crate::innertube::search_songs(&app, &lang, &q.text).await
+                } else {
+                    crate::innertube::search_tracks(&app, &lang, &q.text).await
+                }
+            }
         };
         let on_each = {
             let (counts, send) = (counts.clone(), send.clone());

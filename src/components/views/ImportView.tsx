@@ -322,7 +322,7 @@ export const ImportView: React.FC = () => {
                     <b>Яндекс Музыка</b> — публичный плейлист или альбом.
                   </li>
                   <li>
-                    <b>SoundCloud</b> — сет (плейлист), профиль или страница лайков: <code>soundcloud.com/имя</code> импортирует лайки.
+                    <b>SoundCloud</b> — трек или публичный сет (плейлист).
                   </li>
                 </ul>
               </>
@@ -412,23 +412,6 @@ export const ImportView: React.FC = () => {
                   extra={
                     !accounts.yandex && (
                       <p className="setting-desc">Откроется окно входа Яндекса. «Мне нравится» и все ваши плейлисты.</p>
-                    )
-                  }
-                />
-                <ServiceCard
-                  name="SoundCloud"
-                  connected={accounts.soundcloud}
-                  busy={busy}
-                  service="soundcloud"
-                  onConnect={connect}
-                  onDisconnect={disconnect}
-                  onLoad={loadAccount}
-                  extra={
-                    !accounts.soundcloud && (
-                      <p className="setting-desc">
-                        Откроется ваш Chrome или Edge — войдите любым способом, включая Google; окно закроется само.
-                        Импортируются лайки. Без входа: вставьте ссылку на свой профиль во вкладке «Ссылка».
-                      </p>
                     )
                   }
                 />

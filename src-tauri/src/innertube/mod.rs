@@ -149,6 +149,20 @@ pub async fn search_tracks(app: &AppHandle, language: &str, query: &str) -> Resu
     Ok(yt_search(app.clone(), language.to_string(), query.to_string()).await?.tracks)
 }
 
+/// YouTube Music's "Songs" search filter: official audio tracks only, no music videos or
+/// uploads, so titles and artists come clean ("Title", "Artist") instead of "Artist - Title (Video)".
+const SONGS_FILTER: &str = "EgWKAQIIAWoKEAkQBRAKEAMQBA==";
+
+/// Songs-only search, for import matching.
+pub async fn search_songs(app: &AppHandle, language: &str, query: &str) -> Result<Vec<Track>, String> {
+    let q = query.trim();
+    if q.is_empty() {
+        return Ok(Vec::new());
+    }
+    let api = Api::new(app, language);
+    Ok(parse::parse_search(q, &api.post("search", json!({ "query": q, "params": SONGS_FILTER })).await?).tracks)
+}
+
 #[tauri::command]
 pub async fn yt_collection(app: AppHandle, language: String, browse_id: String, kind: String) -> Result<CollectionDetail, String> {
     let api = Api::new(&app, &language);

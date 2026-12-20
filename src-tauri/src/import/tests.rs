@@ -2,7 +2,7 @@
 
 use super::matcher::*;
 use super::parsers::*;
-use super::sources::{parse_spotify_embed, token_from_fragment};
+use super::sources::{parse_soundcloud_page, parse_spotify_embed, token_from_fragment};
 use super::*;
 
 fn t(title: &str, artist: &str, album: Option<&str>, dur: Option<u32>) -> ImportedTrack {
@@ -163,6 +163,29 @@ fn queries_main_artist_then_title() {
 }
 
 #[test]
+fn latin_and_cyrillic_spellings_match() {
+    assert_eq!(artist_similarity("Кино", "Kino"), 1.0);
+    assert!(title_similarity("Группа крови", "Gruppa krovi") > 0.99);
+    let source = t("Кукушка", "Кино", None, Some(401));
+    assert_eq!(classify(score_candidate(&source, &yt("k", "Kukushka", "Kino", 400))), "matched");
+}
+
+#[test]
+fn studio_track_is_not_a_sure_match_for_a_live_or_long_edit() {
+    let live = t("Creep (Live)", "Radiohead", None, Some(260));
+    assert!(score_candidate(&live, &yt("s", "Creep", "Radiohead", 239)) < score_candidate(&live, &yt("l", "Creep (Live)", "Radiohead", 262)));
+    let source = t("Strobe", "deadmau5", None, Some(214));
+    assert_ne!(classify(score_candidate(&source, &yt("e", "Strobe", "deadmau5", 637))), "matched");
+}
+
+#[test]
+fn search_plan_tries_songs_first_then_latin_then_everything() {
+    let plan = search_plan(&t("Кукушка", "Кино", None, None));
+    let texts: Vec<(&str, bool)> = plan.iter().map(|q| (q.text.as_str(), q.songs_only)).collect();
+    assert_eq!(texts, [("Кино Кукушка", true), ("Кукушка", true), ("kino Кукушка", true), ("Кино Кукушка", false)]);
+}
+
+#[test]
 fn cyrillic_conjunction_splits_artists() {
     // Electron's ASCII-only \b never split "и"; here it does.
     assert_eq!(split_artists("Кино и Аквариум"), ["кино", "аквариум"]);
@@ -173,15 +196,15 @@ fn match_one_falls_back_and_survives_errors() {
     tauri::async_runtime::block_on(async {
         let calls = Arc::new(AtomicUsize::new(0));
         let c = calls.clone();
-        let search = move |q: String| {
+        let search = move |q: Query| {
             c.fetch_add(1, Ordering::Relaxed);
-            async move { Ok(if q == "Кино Кукушка" { vec![] } else { vec![yt("k1", "Кукушка", "Кино", 400)] }) }
+            async move { Ok(if q.text == "Кино Кукушка" { vec![] } else { vec![yt("k1", "Кукушка", "Кино", 400)] }) }
         };
         let r = match_one(&t("Кукушка", "Кино", None, Some(401)), &search).await;
         assert_eq!(calls.load(Ordering::Relaxed), 2);
         assert_eq!((r.status.as_str(), r.r#match.map(|m| m.id)), ("matched", Some("k1".to_string())));
 
-        let failing = |_q: String| async { Err::<Vec<Track>, String>("network".into()) };
+        let failing = |_q: Query| async { Err::<Vec<Track>, String>("network".into()) };
         let r = match_one(&t("Nothing", "Nobody", None, None), &failing).await;
         assert_eq!((r.status.as_str(), r.score, r.r#match.is_none()), ("missing", 0.0, true));
     });
@@ -193,14 +216,14 @@ fn match_all_keeps_order_limits_parallelism_and_cancels() {
         let in_flight = Arc::new(AtomicUsize::new(0));
         let peak = Arc::new(AtomicUsize::new(0));
         let (f, p) = (in_flight.clone(), peak.clone());
-        let search = move |q: String| {
+        let search = move |q: Query| {
             let (f, p) = (f.clone(), p.clone());
             async move {
                 let now = f.fetch_add(1, Ordering::SeqCst) + 1;
                 p.fetch_max(now, Ordering::SeqCst);
                 tokio::time::sleep(Duration::from_millis(5)).await;
                 f.fetch_sub(1, Ordering::SeqCst);
-                let title = q.trim_start_matches("Artist ").to_string();
+                let title = q.text.trim_start_matches("Artist ").to_string();
                 Ok(vec![yt(&title, &title, "Artist", 200)])
             }
         };
@@ -231,6 +254,32 @@ fn spotify_embed_page() {
     assert_eq!(col.tracks, vec![t("Highway Star", "Deep Purple", None, Some(367))]);
     assert!(col.truncated_note.is_none());
     assert!(parse_spotify_embed("playlist", "abc", "<html></html>").is_err());
+}
+
+#[test]
+fn soundcloud_set_page_keeps_full_tracks_and_notes_the_rest() {
+    let html = r#"<script>window.__sc_hydration = [{"hydratable":"user","data":{}},{"hydratable":"playlist","data":{
+        "id":12,"title":"Soulhack","track_count":4,"tracks":[
+        {"id":1,"title":"City Ports","user":{"username":"Forss"},"duration":142233},
+        {"id":2,"title":"Daft Punk - Around the World","user":{"username":"uploader"},"duration":429000},
+        {"id":3,"title":"Song - Extended Mix","user":{"username":"DJ"},"publisher_metadata":{"artist":""},"duration":300000},
+        {"id":4}]}}];</script>"#;
+    let col = parse_soundcloud_page(html).unwrap();
+    assert_eq!(col.name, "Soulhack");
+    assert_eq!(
+        col.tracks,
+        vec![
+            t("City Ports", "Forss", None, Some(142)),
+            t("Around the World", "Daft Punk", None, Some(429)),
+            t("Song - Extended Mix", "DJ", None, Some(300)),
+        ]
+    );
+    assert!(col.truncated_note.as_deref().unwrap_or("").contains("3 из 4"));
+
+    let track = r#"<script>window.__sc_hydration = [{"hydratable":"sound","data":{"id":9,"title":"Flickermood",
+        "user":{"username":"Forss"},"publisher_metadata":{"artist":"Forss","album_title":"Soulhack"},"duration":213886}}];</script>"#;
+    assert_eq!(parse_soundcloud_page(track).unwrap().tracks, vec![t("Flickermood", "Forss", Some("Soulhack"), Some(214))]);
+    assert!(parse_soundcloud_page("<html></html>").is_err());
 }
 
 #[test]

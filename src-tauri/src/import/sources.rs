@@ -120,13 +120,93 @@ pub async fn load_from_link(app: &AppHandle, raw: &str) -> Result<Vec<ImportedCo
         return Ok(vec![yandex_link(app, &url).await?]);
     }
     if matches!(host, "soundcloud.com" | "m.soundcloud.com" | "on.soundcloud.com") {
-        return Err(SOUNDCLOUD_NOT_YET.into());
+        return Ok(vec![soundcloud_link(&url).await?]);
     }
-    Err("Поддерживаются ссылки Spotify и Яндекс Музыки".into())
+    Err("Поддерживаются ссылки Spotify, Яндекс Музыки и SoundCloud".into())
 }
 
 pub const SOUNDCLOUD_NOT_YET: &str =
-    "Импорт из SoundCloud в этой версии пока не работает. Сохраните список треков в файл или вставьте его текстом.";
+    "Вход в SoundCloud не поддерживается. Вставьте ссылку на трек или сет во вкладке «Ссылка», либо загрузите список файлом.";
+
+// ───────────── SoundCloud ─────────────
+
+static SC_HYDRATION: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(r"window\.__sc_hydration\s*=\s*(\[[\s\S]*?\]);\s*</script>").unwrap());
+
+/// "Song - Extended Mix" is a title with a version, not "Artist - Title".
+static SC_VERSION_TAIL: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(r"(?i)\b(mix|edit|version|remix|bootleg|vip|rework|remaster(ed)?)\b").unwrap());
+
+/// A public SoundCloud track or set, from the data its own web page is rendered with.
+async fn soundcloud_link(url: &Url) -> Result<ImportedCollection, String> {
+    // m.soundcloud.com and on.soundcloud.com short links lead to the same pages.
+    let mut page_url = url.clone();
+    if page_url.host_str() == Some("m.soundcloud.com") {
+        let _ = page_url.set_host(Some("soundcloud.com"));
+    }
+    page_url.set_query(None);
+    let page = get_json(page_url.as_str(), &[], Body::None).await?;
+    parse_soundcloud_page(page.as_str().unwrap_or(""))
+}
+
+fn sc_track(t: &Value) -> Option<ImportedTrack> {
+    let title = t.get("title").and_then(Value::as_str)?;
+    let meta = t.get("publisher_metadata");
+    let artist = meta
+        .and_then(|m| m.get("artist"))
+        .and_then(Value::as_str)
+        .filter(|a| !a.trim().is_empty())
+        .map(str::to_string)
+        .unwrap_or_else(|| t.pointer("/user/username").and_then(Value::as_str).unwrap_or("").to_string());
+    let album = meta.and_then(|m| m.get("album_title")).and_then(Value::as_str);
+    let dur = t.get("full_duration").or_else(|| t.get("duration")).and_then(Value::as_f64).map(|ms| ms / 1000.0);
+    // Uploads are often titled "Artist - Title": split it when the artist is just the uploader.
+    let (title, artist) = match title.split_once(" - ") {
+        Some((a, rest))
+            if meta.and_then(|m| m.get("artist")).and_then(Value::as_str).unwrap_or("").is_empty()
+                && !SC_VERSION_TAIL.is_match(rest) =>
+        {
+            (rest.to_string(), a.to_string())
+        }
+        _ => (title.to_string(), artist),
+    };
+    mk_str(&title, &artist, album, dur)
+}
+
+pub fn parse_soundcloud_page(html: &str) -> Result<ImportedCollection, String> {
+    let none = || "SoundCloud не отдал данные страницы (трек или сет приватный, удалён или ссылка неверная)".to_string();
+    let raw = SC_HYDRATION.captures(html).ok_or_else(none)?;
+    let items: Value = serde_json::from_str(&raw[1]).map_err(|_| none())?;
+    let find = |kind: &str| {
+        items.as_array().and_then(|a| a.iter().find(|x| x.get("hydratable").and_then(Value::as_str) == Some(kind))).and_then(|x| x.get("data"))
+    };
+    if let Some(p) = find("playlist") {
+        let all = p.get("tracks").and_then(Value::as_array).cloned().unwrap_or_default();
+        let tracks: Vec<ImportedTrack> = all.iter().filter_map(sc_track).collect();
+        let total = p.get("track_count").and_then(Value::as_u64).unwrap_or(all.len() as u64) as usize;
+        let id = p.get("id").map(|v| v.to_string()).unwrap_or_default();
+        let name = Some(s(p, "title")).filter(|n| !n.is_empty()).unwrap_or_else(|| "SoundCloud".into());
+        let mut col = collection(format!("soundcloud:playlist:{id}"), "soundcloud", "playlist", name, tracks);
+        if col.tracks.is_empty() {
+            return Err(none());
+        }
+        if col.tracks.len() < total {
+            col.truncated_note = Some(format!(
+                "Страница SoundCloud показывает {} из {} треков сета. Остальные загрузите списком: файлом или текстом.",
+                col.tracks.len(),
+                total
+            ));
+        }
+        return Ok(col);
+    }
+    if let Some(t) = find("sound") {
+        let track = sc_track(t).ok_or_else(none)?;
+        let id = t.get("id").map(|v| v.to_string()).unwrap_or_default();
+        let name = track.title.clone();
+        return Ok(collection(format!("soundcloud:track:{id}"), "soundcloud", "playlist", name, vec![track]));
+    }
+    Err("Поддерживаются ссылки SoundCloud на трек или сет (плейлист)".into())
+}
 
 // ───────────── Spotify ─────────────
 
