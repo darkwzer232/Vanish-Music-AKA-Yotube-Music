@@ -108,6 +108,7 @@ jobs:
         with:
           body_path: RELEASE_NOTES.md
           name: "Vanish Sound ${{ github.ref_name }} (Windows + Android)"
-          # Keep the Electron release as "Latest": its auto-updater reads /releases/latest.
-          make_latest: "false"
+          # The Tauri release is the main one now. The Electron version's auto-updater reads
+          # /releases/latest and finds no latest.yml here, so Electron installs stop updating.
+          make_latest: "true"
           files: dist-release/*
