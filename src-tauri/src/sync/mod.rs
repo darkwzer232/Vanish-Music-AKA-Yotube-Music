@@ -166,7 +166,7 @@ pub struct SocialSession {
 #[tauri::command]
 pub fn social_session(app: AppHandle) -> Option<SocialSession> {
     let cfg = config(&app)?;
-    let saved = auth::load(&app)?;
+    let saved = auth::load(&app, &cfg.url)?;
     Some(SocialSession { url: cfg.url, key: cfg.key, user_id: saved.user_id, email: saved.email })
 }
 
@@ -205,6 +205,9 @@ struct Base {
 struct State {
     device_id: String,
     user_id: String,
+    /// The project the merge bases below came from; another project starts from scratch.
+    #[serde(default)]
+    project: String,
     docs: HashMap<String, Base>,
 }
 
@@ -257,6 +260,8 @@ pub fn continued_session(doc: &Value, now: u64) -> Value {
 enum Fail {
     /// The access token was refused: refresh it and retry once.
     Unauthorized,
+    /// The session ended on the server; it is dropped and the user shows as signed out.
+    SignedOut,
     Other(String),
 }
 
@@ -299,7 +304,7 @@ impl Actor {
             let _ = getrandom::fill(&mut raw);
             state.device_id = raw.iter().map(|b| format!("{b:02x}")).collect();
         }
-        let saved = auth::load(&app);
+        let saved = config(&app).and_then(|cfg| auth::load(&app, &cfg.url));
         Self {
             app,
             http: reqwest::Client::builder().timeout(Duration::from_secs(20)).build().unwrap_or_default(),
@@ -354,9 +359,10 @@ impl Actor {
                 let _ = reply.send(self.status.clone());
             }
             Msg::SignedIn(tokens, reply) => {
-                if self.state.user_id != tokens.saved.user_id {
+                if self.state.user_id != tokens.saved.user_id || self.state.project != tokens.saved.project {
                     self.state.docs.clear();
                     self.state.user_id = tokens.saved.user_id.clone();
+                    self.state.project = tokens.saved.project.clone();
                 }
                 self.access = Some((tokens.access_token, Instant::now() + Duration::from_secs(tokens.expires_in)));
                 self.saved = Some(tokens.saved);
@@ -372,6 +378,7 @@ impl Actor {
                     }
                     Some(cfg) => self.token(&cfg).await.map_err(|e| match e {
                         Fail::Unauthorized => "Supabase отклонил вход — войдите снова".to_string(),
+                        Fail::SignedOut => "Вход истёк — войдите в синхронизацию снова".to_string(),
                         Fail::Other(e) => e,
                     }),
                 };
@@ -386,6 +393,7 @@ impl Actor {
                 self.access = None;
                 self.state.docs.clear();
                 self.state.user_id.clear();
+                self.state.project.clear();
                 self.save_state();
                 self.update(|s| {
                     s.error = None;
@@ -436,6 +444,10 @@ impl Actor {
         self.dirty_at = None;
         self.next_poll = Instant::now() + POLL;
         let Some(cfg) = config(&self.app) else { return };
+        // The project was changed in settings: that session belongs to the old one.
+        if self.saved.as_ref().is_some_and(|s| s.project != cfg.url) {
+            self.drop_session();
+        }
         if self.saved.is_none() {
             return;
         }
@@ -445,12 +457,13 @@ impl Actor {
             self.access = None;
             result = self.round(&cfg).await;
         }
+        let ok = result.is_ok();
         let err = match result {
             Ok(()) => None,
             Err(Fail::Unauthorized) => Some("Supabase отклонил вход — войдите снова".to_string()),
+            Err(Fail::SignedOut) => None,
             Err(Fail::Other(e)) => Some(e),
         };
-        let ok = err.is_none();
         self.update(|s| {
             s.busy = false;
             s.error = err;
@@ -458,6 +471,17 @@ impl Actor {
                 s.last_sync = Some(now_ms());
             }
         });
+        self.refresh_status();
+    }
+
+    fn drop_session(&mut self) {
+        auth::forget(&self.app);
+        self.saved = None;
+        self.access = None;
+        self.state.docs.clear();
+        self.state.user_id.clear();
+        self.state.project.clear();
+        self.save_state();
         self.refresh_status();
     }
 
@@ -475,11 +499,10 @@ impl Actor {
                 self.saved = Some(t.saved);
                 Ok(t.access_token)
             }
-            Err((true, e)) => {
-                auth::forget(&self.app);
-                self.saved = None;
-                self.access = None;
-                Err(Fail::Other(format!("Сессия синхронизации закончилась — войдите снова ({e})")))
+            Err((true, _)) => {
+                // Revoked or expired on the server: show as signed out, not as an error.
+                self.drop_session();
+                Err(Fail::SignedOut)
             }
             Err((false, e)) => Err(Fail::Other(e)),
         }

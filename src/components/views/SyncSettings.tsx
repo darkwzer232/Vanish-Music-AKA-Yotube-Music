@@ -43,43 +43,16 @@ export function SyncSettings({ draft, setDraft, saveSettings, isEn }: Props) {
     ? `${isEn ? "Signed in" : "Вход выполнен"}: ${status.email || "GitHub"}${when ? ` · ${isEn ? "synced" : "синхронизировано"} ${when}` : ""}`
     : isEn
       ? "Library, playlists, settings and the current track on all your devices"
-      : "Библиотека, плейлисты, настройки и текущий трек на всех ваших устройствах";
+      : "Войдите через GitHub — библиотека, плейлисты, настройки и текущий трек будут на всех ваших устройствах";
 
   return (
     <section className="settings-group">
       <div className="settings-group-title">
         <Cloud size={16} style={{ color: "var(--accent)" }} />
-        {isEn ? "Device sync (Supabase)" : "Синхронизация устройств (Supabase)"}
+        {isEn ? "Device sync" : "Синхронизация устройств"}
         <span style={{ marginLeft: "auto", fontSize: 12, color: status.error || error ? "#f87171" : "var(--text-dim)" }}>
           {status.busy ? (isEn ? "Syncing…" : "Синхронизация…") : error || status.error || ""}
         </span>
-      </div>
-
-      <div className="setting-row">
-        <div className="setting-text">
-          <span className="setting-label">{isEn ? "Supabase project URL" : "Адрес проекта Supabase"}</span>
-          <span className="setting-desc">https://xxxx.supabase.co · {isEn ? "see" : "см."} docs/sync-setup.md</span>
-        </div>
-        <input
-          className="field-input"
-          style={{ width: 260, fontFamily: "var(--font-mono)", fontSize: 12 }}
-          placeholder="https://xxxx.supabase.co"
-          value={draft.syncUrl || ""}
-          onChange={(e) => setDraft({ ...draft, syncUrl: e.target.value })}
-        />
-      </div>
-      <div className="setting-row">
-        <div className="setting-text">
-          <span className="setting-label">{isEn ? "Publishable key" : "Публичный ключ (publishable)"}</span>
-          <span className="setting-desc">Project Settings → API Keys</span>
-        </div>
-        <input
-          className="field-input"
-          style={{ width: 260, fontFamily: "var(--font-mono)", fontSize: 12 }}
-          placeholder="sb_publishable_…"
-          value={draft.syncKey || ""}
-          onChange={(e) => setDraft({ ...draft, syncKey: e.target.value })}
-        />
       </div>
 
       <div className="setting-row">
@@ -118,6 +91,42 @@ export function SyncSettings({ draft, setDraft, saveSettings, isEn }: Props) {
           )}
         </div>
       </div>
+
+      {/* Everyone uses the built-in project; only someone running their own opens this. */}
+      <details className="sync-advanced" open={!!(draft.syncUrl || draft.syncKey)}>
+        <summary>{isEn ? "Own Supabase server (advanced)" : "Свой сервер Supabase (для опытных)"}</summary>
+      <div className="setting-row">
+        <div className="setting-text">
+          <span className="setting-label">{isEn ? "Supabase project URL" : "Адрес проекта Supabase"}</span>
+          <span className="setting-desc">https://xxxx.supabase.co · {isEn ? "see" : "см."} docs/sync-setup.md</span>
+        </div>
+        <input
+          className="field-input"
+          style={{ width: 260, fontFamily: "var(--font-mono)", fontSize: 12 }}
+          placeholder="https://xxxx.supabase.co"
+          value={draft.syncUrl || ""}
+          onChange={(e) => setDraft({ ...draft, syncUrl: e.target.value })}
+        />
+        </div>
+        <div className="setting-row">
+        <div className="setting-text">
+          <span className="setting-label">{isEn ? "Publishable key" : "Публичный ключ (publishable)"}</span>
+          <span className="setting-desc">Project Settings → API Keys</span>
+        </div>
+        <input
+          className="field-input"
+          style={{ width: 260, fontFamily: "var(--font-mono)", fontSize: 12 }}
+          placeholder="sb_publishable_…"
+          value={draft.syncKey || ""}
+          onChange={(e) => setDraft({ ...draft, syncKey: e.target.value })}
+        />
+        </div>
+        <p className="setting-desc">
+          {isEn
+            ? "Leave empty to use the Vanish Sound server. Changing the server signs you out here."
+            : "Оставьте пустым — будет сервер Vanish Sound. Смена сервера выполняет выход на этом устройстве."}
+        </p>
+      </details>
 
       {remote?.track && (
         <div className="setting-row">

@@ -519,3 +519,27 @@ html[data-theme="pixel"] input,
 html[data-theme="pixel"] textarea {
   font-family: inherit;
 }
+
+/* ---------- Sync: own server, folded away ---------- */
+
+.sync-advanced {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.sync-advanced > summary {
+  cursor: pointer;
+  font-size: 13px;
+  color: var(--text-secondary);
+  list-style: revert;
+  padding: 4px 0;
+}
+
+.sync-advanced > summary:hover {
+  color: var(--text-primary);
+}
+
+.sync-advanced[open] > summary {
+  margin-bottom: 8px;
+}

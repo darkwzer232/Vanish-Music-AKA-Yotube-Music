@@ -38,6 +38,10 @@ pub struct Saved {
     pub user_id: String,
     pub email: String,
     pub refresh_token: String,
+    /// The project (its URL) that issued the session. A session is only good there: after
+    /// the project changes it is dropped instead of failing every refresh.
+    #[serde(default)]
+    pub project: String,
 }
 
 /// A fresh token pair from Supabase Auth.
@@ -51,9 +55,16 @@ fn path(app: &AppHandle) -> Option<PathBuf> {
     app.path().app_data_dir().ok().map(|d| d.join("sync-session.bin"))
 }
 
-pub fn load(app: &AppHandle) -> Option<Saved> {
+/// The saved session for `project`; one from another project (or from before sessions
+/// named their project) is deleted, so the user simply shows as signed out.
+pub fn load(app: &AppHandle, project: &str) -> Option<Saved> {
     let raw = fs::read(path(app)?).ok()?;
-    serde_json::from_slice(&crate::import::tokens::unprotect(&raw)?).ok()
+    let saved: Saved = serde_json::from_slice(&crate::import::tokens::unprotect(&raw)?).ok()?;
+    if saved.project != project {
+        forget(app);
+        return None;
+    }
+    Some(saved)
 }
 
 pub fn save(app: &AppHandle, s: &Saved) -> Result<(), String> {
@@ -95,7 +106,12 @@ async fn token_request(cfg: &Config, grant: &str, body: Value) -> Result<Tokens,
     }
     let s = |p: &str| data.pointer(p).and_then(Value::as_str).unwrap_or("").to_string();
     let tokens = Tokens {
-        saved: Saved { user_id: s("/user/id"), email: s("/user/email"), refresh_token: s("/refresh_token") },
+        saved: Saved {
+            user_id: s("/user/id"),
+            email: s("/user/email"),
+            refresh_token: s("/refresh_token"),
+            project: cfg.url.clone(),
+        },
         access_token: s("/access_token"),
         expires_in: data.get("expires_in").and_then(Value::as_u64).unwrap_or(3600),
     };
