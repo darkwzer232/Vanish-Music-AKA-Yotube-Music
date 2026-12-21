@@ -3,7 +3,9 @@ import react from "@vitejs/plugin-react";
 import { resolve } from "path";
 
 // Content-Security-Policy for the packaged app only (Vite's dev server needs inline scripts).
-// The UI never runs remote scripts: only images (covers) and Google Fonts come from the network.
+// The UI never runs remote scripts. From the network: images (covers), and Supabase for sync,
+// friends and chat (REST over https, realtime over wss). Keep connect-src in step with
+// app.security.csp in src-tauri/tauri.conf.json: this meta tag applies on top of it.
 const CSP = [
   "default-src 'self'",
   "script-src 'self'",
@@ -11,7 +13,7 @@ const CSP = [
   "font-src 'self' data: https://fonts.gstatic.com",
   "img-src 'self' data: blob: https:",
   "media-src 'self' blob: https:",
-  "connect-src 'self'",
+  "connect-src 'self' ipc: http://ipc.localhost https://*.supabase.co wss://*.supabase.co",
   "object-src 'none'",
   "base-uri 'none'",
   "form-action 'none'",
