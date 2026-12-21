@@ -107,7 +107,7 @@ export type ThemeId =
   | "emerald-classic"
   | "alabaster-light"
   | "liquid-glass"
-  | "pixel"
+  | "material"
   | "custom";
 
 export interface EqualizerConfig {

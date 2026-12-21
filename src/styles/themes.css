@@ -1,4 +1,4 @@
-/* Liquid Glass and Pixel worlds, the user's own style (data-custom), corners, and the
+/* Liquid Glass and Material You worlds, the user's own style (data-custom), corners, and the
    backdrop layer they draw on. Loaded after globals.css; phone rules (.m-*) are covered by
    the higher specificity of [data-theme] selectors. */
 
@@ -30,55 +30,25 @@
   opacity: var(--wallpaper-dim, 0.35);
 }
 
-.fx-blob {
-  position: absolute;
-  width: 70vmax;
-  height: 70vmax;
-  border-radius: 50%;
-  will-change: transform;
-}
-
-.fx-blob.b1 {
-  left: -20vmax;
-  top: -25vmax;
-  background: radial-gradient(circle, rgba(var(--accent-r), var(--accent-g), var(--accent-b), 0.55), transparent 62%);
-  animation: fx-drift-a 38s ease-in-out infinite alternate;
-}
-
-.fx-blob.b2 {
-  right: -25vmax;
-  top: 10vmax;
-  background: radial-gradient(circle, rgba(92, 140, 255, 0.45), transparent 62%);
-  animation: fx-drift-b 46s ease-in-out infinite alternate;
-}
-
-.fx-blob.b3 {
-  left: 10vmax;
-  bottom: -35vmax;
-  background: radial-gradient(circle, rgba(255, 95, 162, 0.38), transparent 62%);
-  animation: fx-drift-c 54s ease-in-out infinite alternate;
-}
-
-@keyframes fx-drift-a {
-  to { transform: translate3d(18vmax, 12vmax, 0) scale(1.15); }
-}
-@keyframes fx-drift-b {
-  to { transform: translate3d(-16vmax, 14vmax, 0) scale(0.9); }
-}
-@keyframes fx-drift-c {
-  to { transform: translate3d(12vmax, -18vmax, 0) scale(1.1); }
-}
-
-.fx-pixels {
+/* Glass light: painted once as one layer, never animated. A drifting light under blurred
+   glass made the GPU re-blur every pane on every frame (hundreds of MB, constant work). */
+.fx-light {
   position: absolute;
   inset: 0;
   display: none;
+  background:
+    radial-gradient(60vmax 60vmax at 8% 0%, rgba(var(--accent-r), var(--accent-g), var(--accent-b), 0.5), transparent 62%),
+    radial-gradient(55vmax 55vmax at 100% 40%, rgba(92, 140, 255, 0.4), transparent 62%),
+    radial-gradient(60vmax 60vmax at 35% 110%, rgba(255, 95, 162, 0.32), transparent 62%);
 }
 
 /* Wallpaper or glass: the backdrop shows and the shells let it through. */
 html[data-theme="liquid-glass"] .fx-backdrop,
-html[data-custom] .fx-backdrop,
-html[data-theme="pixel"] .fx-backdrop {
+html[data-custom] .fx-backdrop {
+  display: block;
+}
+
+html[data-theme="liquid-glass"] .fx-light {
   display: block;
 }
 
@@ -86,41 +56,16 @@ html[data-theme="liquid-glass"] body,
 html[data-theme="liquid-glass"] #root,
 html[data-custom] body,
 html[data-custom] #root,
-html[data-theme="pixel"] body,
-html[data-theme="pixel"] #root,
 html[data-theme="liquid-glass"] .app-shell,
 html[data-theme="liquid-glass"] .m-app,
 html[data-custom] .app-shell,
-html[data-custom] .m-app,
-html[data-theme="pixel"] .app-shell,
-html[data-theme="pixel"] .m-app {
+html[data-custom] .m-app {
   background: transparent;
 }
 
 html[data-theme="liquid-glass"] .ambient-canvas,
-html[data-custom] .ambient-canvas,
-html[data-theme="pixel"] .ambient-canvas {
+html[data-custom] .ambient-canvas {
   display: none;
-}
-
-.fx-blob,
-html:not([data-theme="liquid-glass"]) .fx-blob {
-  display: none;
-}
-
-html[data-theme="liquid-glass"] .fx-blob {
-  display: block;
-}
-
-/* Phones and memory saver: the blobs hold still (a moving layer under blur costs frames). */
-html[data-calm] .fx-blob {
-  animation: none;
-}
-
-@media (prefers-reduced-motion: reduce) {
-  .fx-blob {
-    animation: none;
-  }
 }
 
 /* ---------- Liquid Glass ---------- */
@@ -212,97 +157,182 @@ html[data-calm][data-theme="liquid-glass"] {
   --glass-blur: 14px;
 }
 
-/* ---------- Pixel ---------- */
+/* ---------- Material You ---------- */
+/* Dynamic colour as on Pixel phones: every surface is a tone of the accent (taken from the
+   cover in "dynamic" mode), mixed in oklab. Solid tonal surfaces, no blur, big shapes, pills. */
 
-html[data-theme="pixel"] {
-  --bg-base: #10131f;
-  --bg-rail: #151a2b;
-  --bg-chrome: #151a2b;
-  --bg-elevated: #1c2238;
-  --bg-hover: #262e4a;
-  --bg-popover: #1c2238;
-  --hairline: #2c355a;
-  --hairline-strong: #4a5687;
-  --text-primary: #f2f4ff;
-  --text-secondary: #b7bfe6;
-  --text-muted: #8d97c7;
-  --play-bg: #ffd23f;
-  --play-fg: #10131f;
-  --cover-ambient-opacity: 0;
-  --px-shadow: 4px 4px 0 #05070d;
-  --font-main: "Pixelify Sans Variable", "Golos Text Variable", system-ui, sans-serif !important;
+html[data-theme="material"] {
+  --md-seed: rgb(var(--accent-r), var(--accent-g), var(--accent-b));
+  --md-primary: color-mix(in oklab, var(--md-seed) 62%, #fff);
+  --md-on-primary: color-mix(in oklab, var(--md-seed) 30%, #000);
+  --md-primary-container: color-mix(in oklab, var(--md-seed) 42%, #101114);
+  --md-on-primary-container: color-mix(in oklab, var(--md-seed) 22%, #fff);
+  --md-secondary-container: color-mix(in oklab, var(--md-seed) 22%, #2a2c31);
+  --md-surface: color-mix(in oklab, var(--md-seed) 5%, #111317);
+  --md-surface-container-low: color-mix(in oklab, var(--md-seed) 7%, #17191d);
+  --md-surface-container: color-mix(in oklab, var(--md-seed) 9%, #1c1e23);
+  --md-surface-container-high: color-mix(in oklab, var(--md-seed) 11%, #26282d);
+  --md-surface-container-highest: color-mix(in oklab, var(--md-seed) 13%, #313338);
+  --md-on-surface: color-mix(in oklab, var(--md-seed) 6%, #e4e2e6);
+  --md-on-surface-variant: color-mix(in oklab, var(--md-seed) 12%, #c4c6cf);
+  --md-outline-variant: color-mix(in oklab, var(--md-seed) 14%, #43464e);
+  --md-ease: cubic-bezier(0.2, 0, 0, 1);
+
+  --bg-base: var(--md-surface);
+  --bg-rail: var(--md-surface-container-low);
+  --bg-chrome: var(--md-surface-container);
+  --bg-elevated: var(--md-surface-container);
+  --bg-hover: var(--md-surface-container-highest);
+  --bg-popover: var(--md-surface-container-high);
+  --hairline: transparent;
+  --hairline-strong: var(--md-outline-variant);
+  --text-primary: var(--md-on-surface);
+  --text-secondary: var(--md-on-surface-variant);
+  --text-muted: color-mix(in oklab, var(--md-on-surface-variant) 78%, var(--md-surface));
+  --play-bg: var(--md-primary-container);
+  --play-fg: var(--md-on-primary-container);
+  --accent: var(--md-primary);
+  --cover-ambient-opacity: 0.1;
+  --font-main: "Roboto Flex Variable", "Golos Text Variable", system-ui, sans-serif !important;
 }
 
-html[data-theme="pixel"]:not([data-custom]) {
-  --accent-r: 255 !important;
-  --accent-g: 210 !important;
-  --accent-b: 63 !important;
+html[data-theme="material"] .ambient-glow-layer {
+  opacity: 0.35;
 }
 
-/* An 8px grid with a faint scanline: the screen it lives on. */
-html[data-theme="pixel"] .fx-pixels {
-  display: block;
-  background-image:
-    linear-gradient(rgba(255, 255, 255, 0.035) 1px, transparent 1px),
-    linear-gradient(90deg, rgba(255, 255, 255, 0.035) 1px, transparent 1px),
-    repeating-linear-gradient(0deg, rgba(0, 0, 0, 0.18) 0 1px, transparent 1px 3px);
-  background-size: 8px 8px, 8px 8px, 100% 3px;
+/* Rail and bars: flat tonal surfaces, no dividers. */
+html[data-theme="material"] .sidebar,
+html[data-theme="material"] .titlebar,
+html[data-theme="material"] .player-bar,
+html[data-theme="material"] .m-nav {
+  border: 0;
 }
 
-html[data-theme="pixel"] .sidebar,
-html[data-theme="pixel"] .player-bar,
-html[data-theme="pixel"] .titlebar,
-html[data-theme="pixel"] .m-nav {
-  border-color: var(--hairline-strong);
-  border-width: 2px;
+html[data-theme="material"] .player-bar {
+  margin: 0 12px 12px;
+  border-radius: 28px;
 }
 
-html[data-theme="pixel"] .settings-group,
-html[data-theme="pixel"] .import-card,
-html[data-theme="pixel"] .soc-room,
-html[data-theme="pixel"] .soc-main,
-html[data-theme="pixel"] .compact-row,
-html[data-theme="pixel"] .theme-card,
-html[data-theme="pixel"] .context-menu,
-html[data-theme="pixel"] .queue-drawer,
-html[data-theme="pixel"] .eq-panel,
-html[data-theme="pixel"] .toast-pill,
-html[data-theme="pixel"] .m-mini,
-html[data-theme="pixel"] .m-sheet {
-  border: 2px solid var(--hairline-strong);
-  box-shadow: var(--px-shadow);
+html[data-theme="material"] .sidebar {
+  margin: 0 0 12px 12px;
+  border-radius: 28px;
 }
 
-/* Buttons press down into their shadow, in steps. */
-html[data-theme="pixel"] button {
-  transition-timing-function: steps(3, end) !important;
+/* Active nav item: the secondary-container pill. */
+html[data-theme="material"] .nav-item {
+  border-radius: 999px;
+  height: 48px;
+  padding: 0 16px;
 }
 
-html[data-theme="pixel"] .btn-primary,
-html[data-theme="pixel"] .btn-ghost,
-html[data-theme="pixel"] .soc-btn,
-html[data-theme="pixel"] .play-main,
-html[data-theme="pixel"] .m-pill {
-  box-shadow: var(--px-shadow);
-  border: 2px solid #05070d;
+html[data-theme="material"] .nav-active-pill {
+  border-radius: 999px;
+  background: var(--md-secondary-container);
 }
 
-html[data-theme="pixel"] .btn-primary:active,
-html[data-theme="pixel"] .btn-ghost:active,
-html[data-theme="pixel"] .soc-btn:active:not(:disabled),
-html[data-theme="pixel"] .m-pill:active {
-  transform: translate(4px, 4px) !important;
-  box-shadow: none;
+html[data-theme="material"] .nav-item.active span {
+  color: var(--md-on-surface) !important;
 }
 
-html[data-theme="pixel"] img {
-  image-rendering: pixelated;
+html[data-theme="material"] .m-nav-item.active .m-nav-icon {
+  background: var(--md-secondary-container);
 }
 
-html[data-theme="pixel"] .soc-title,
-html[data-theme="pixel"] h1,
-html[data-theme="pixel"] h2 {
-  letter-spacing: 0.02em;
+html[data-theme="material"] .m-nav {
+  background: var(--md-surface-container);
+}
+
+/* Cards and panels: large shape, tonal fill. */
+html[data-theme="material"] .settings-group,
+html[data-theme="material"] .import-card,
+html[data-theme="material"] .soc-room,
+html[data-theme="material"] .soc-main,
+html[data-theme="material"] .theme-card,
+html[data-theme="material"] .m-mini,
+html[data-theme="material"] .custom-style {
+  background: var(--md-surface-container);
+  border-color: transparent;
+  border-radius: 24px;
+}
+
+html[data-theme="material"] .settings-group {
+  padding: 16px 24px 24px;
+}
+
+html[data-theme="material"] .square-art-wrap {
+  border-radius: 20px;
+}
+
+html[data-theme="material"] .compact-row {
+  border-radius: 16px;
+}
+
+html[data-theme="material"] .search-box {
+  border-radius: 999px;
+  background: var(--md-surface-container-high);
+  border-color: transparent;
+}
+
+/* Buttons: filled primary pills, tonal secondary pills, a squircle play button (FAB). */
+html[data-theme="material"] .btn-primary,
+html[data-theme="material"] .soc-btn.primary {
+  background: var(--md-primary);
+  color: var(--md-on-primary);
+  border-radius: 999px;
+}
+
+html[data-theme="material"] .btn-ghost,
+html[data-theme="material"] .soc-btn {
+  background: var(--md-secondary-container);
+  color: var(--md-on-surface);
+  border-color: transparent;
+  border-radius: 999px;
+}
+
+html[data-theme="material"] .soc-input,
+html[data-theme="material"] .field-input,
+html[data-theme="material"] .field-select {
+  border-radius: 12px;
+  background: var(--md-surface-container-highest);
+  border-color: transparent;
+}
+
+html[data-theme="material"] .play-btn,
+html[data-theme="material"] .m-play-btn {
+  border-radius: 18px;
+  transition: border-radius 0.3s var(--md-ease), transform 0.2s var(--md-ease);
+}
+
+/* Paused: the shape opens up into a circle (Material's expressive shape morph). */
+html[data-theme="material"] .play-btn:hover {
+  border-radius: 50%;
+}
+
+html[data-theme="material"] .seg-tab.active {
+  background: var(--md-secondary-container);
+  color: var(--md-on-surface);
+}
+
+html[data-theme="material"] .soc-bubble.mine {
+  background: var(--md-primary-container);
+  color: var(--md-on-primary-container);
+}
+
+html[data-theme="material"] .soc-badge,
+html[data-theme="material"] .nav-badge {
+  background: var(--md-primary);
+  color: var(--md-on-primary);
+}
+
+html[data-theme="material"] button,
+html[data-theme="material"] .theme-card {
+  transition-timing-function: var(--md-ease);
+}
+
+html[data-theme="material"] select,
+html[data-theme="material"] input,
+html[data-theme="material"] textarea {
+  font-family: inherit;
 }
 
 /* ---------- Corners ---------- */
@@ -507,17 +537,10 @@ html[data-corners="soft"] .m-mini {
   }
 }
 
-/* Settings sections become panels in the glass and pixel worlds. */
-html[data-theme="liquid-glass"] .settings-group,
-html[data-theme="pixel"] .settings-group {
+/* Settings sections become panels in the glass world. */
+html[data-theme="liquid-glass"] .settings-group {
   padding: 16px 24px 24px;
   border-radius: 20px;
-}
-
-html[data-theme="pixel"] select,
-html[data-theme="pixel"] input,
-html[data-theme="pixel"] textarea {
-  font-family: inherit;
 }
 
 /* ---------- Sync: own server, folded away ---------- */

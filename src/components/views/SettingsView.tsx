@@ -273,12 +273,12 @@ export const SettingsView: React.FC = () => {
           <span className="setting-label">{t.fontLabel}</span>
           <select
             className="field-select"
-            value={["JetBrains Mono", "Pixelify Sans", "system"].includes(draft.fontFamily) ? draft.fontFamily : "Golos Text"}
+            value={["JetBrains Mono", "Roboto Flex", "system"].includes(draft.fontFamily) ? draft.fontFamily : "Golos Text"}
             onChange={(e) => setDraft({ ...draft, fontFamily: e.target.value })}
           >
             <option value="Golos Text">Golos Text</option>
             <option value="JetBrains Mono">JetBrains Mono</option>
-            <option value="Pixelify Sans">Pixelify Sans</option>
+            <option value="Roboto Flex">Roboto Flex</option>
             <option value="system">{isEn ? "System" : "Системный"}</option>
           </select>
         </div>

@@ -3,7 +3,7 @@
 // can be pasted into a friend's app.
 import type { AppSettings } from "../types/music";
 
-export type BaseTheme = "obsidian-glass" | "midnight-black" | "emerald-classic" | "alabaster-light" | "liquid-glass" | "pixel";
+export type BaseTheme = "obsidian-glass" | "midnight-black" | "emerald-classic" | "alabaster-light" | "liquid-glass" | "material";
 
 export interface CustomTheme {
   base: BaseTheme;
@@ -22,7 +22,7 @@ export interface CustomTheme {
 export const THEMES: { id: BaseTheme | "custom"; name: string; preview: string }[] = [
   { id: "obsidian-glass", name: "Graphite", preview: "linear-gradient(135deg, #0d0c0b, #221c17 60%, #ff8a4c)" },
   { id: "liquid-glass", name: "Liquid Glass", preview: "radial-gradient(circle at 25% 30%, #7aa7ff, transparent 55%), radial-gradient(circle at 75% 70%, #ff7ab6, transparent 55%), #0a0c14" },
-  { id: "pixel", name: "Pixel", preview: "repeating-linear-gradient(90deg, #ffd23f 0 8px, #3be37a 8px 16px, #4cc9f0 16px 24px, #10131f 24px 32px)" },
+  { id: "material", name: "Material You", preview: "linear-gradient(135deg, #1d2024 0 40%, #3b4a63 40% 70%, #d6e3ff 70%)" },
   { id: "midnight-black", name: "OLED Black", preview: "linear-gradient(135deg, #000, #121216, #000)" },
   { id: "emerald-classic", name: "Emerald", preview: "linear-gradient(135deg, #070f0b, #122a1f, #34d399)" },
   { id: "alabaster-light", name: "Alabaster", preview: "linear-gradient(135deg, #f3f4f8, #fff, #e2e8f0)" },
@@ -40,7 +40,9 @@ export const DEFAULT_CUSTOM: CustomTheme = {
 };
 
 const HEX = /^#[0-9a-f]{6}$/i;
-const BASES: BaseTheme[] = ["obsidian-glass", "midnight-black", "emerald-classic", "alabaster-light", "liquid-glass", "pixel"];
+const BASES: BaseTheme[] = ["obsidian-glass", "midnight-black", "emerald-classic", "alabaster-light", "liquid-glass", "material"];
+/** Ids from earlier versions. */
+const RENAMED: Record<string, BaseTheme> = { pixel: "material" };
 
 /** A style from settings or a pasted code, with every field checked and clamped. */
 export function cleanCustom(raw: unknown): CustomTheme {
@@ -50,7 +52,9 @@ export function cleanCustom(raw: unknown): CustomTheme {
     typeof v === "number" && Number.isFinite(v) ? Math.min(hi, Math.max(lo, v)) : d;
   const wallpaper = typeof r.wallpaper === "string" && /^https:\/\/[^\s"'()\\]+$/i.test(r.wallpaper) ? r.wallpaper.slice(0, 500) : "";
   return {
-    base: BASES.includes(r.base as BaseTheme) ? (r.base as BaseTheme) : DEFAULT_CUSTOM.base,
+    base: BASES.includes(r.base as BaseTheme)
+      ? (r.base as BaseTheme)
+      : (RENAMED[String(r.base)] ?? DEFAULT_CUSTOM.base),
     bg: hex(r.bg, DEFAULT_CUSTOM.bg),
     surface: hex(r.surface, DEFAULT_CUSTOM.surface),
     text: hex(r.text, DEFAULT_CUSTOM.text),
@@ -142,9 +146,9 @@ export function applyThemeAttrs(settings: AppSettings) {
     root.setAttribute("data-corners", t.corners);
     for (const [k, v] of Object.entries(customVars(t))) root.style.setProperty(k, v);
   } else {
-    root.setAttribute("data-theme", settings.theme);
+    root.setAttribute("data-theme", RENAMED[settings.theme] ?? settings.theme);
     root.removeAttribute("data-custom");
-    root.setAttribute("data-corners", settings.theme === "pixel" ? "square" : "round");
+    root.setAttribute("data-corners", "round");
   }
 }
 

@@ -147,8 +147,8 @@ function applyThemeToDom(settings: AppSettings, accentRgb: [number, number, numb
   applyThemeAttrs(settings);
   // Only bundled faces (fontsource); fonts picked in older versions fall back to Golos Text.
   const face =
-    settings.fontFamily === "Pixelify Sans" || (settings.fontFamily === "theme" && settings.theme === "pixel")
-      ? '"Pixelify Sans Variable", "Golos Text Variable", system-ui, sans-serif'
+    settings.fontFamily === "Roboto Flex"
+      ? '"Roboto Flex Variable", "Golos Text Variable", system-ui, sans-serif'
       : settings.fontFamily === "JetBrains Mono"
       ? '"JetBrains Mono Variable", ui-monospace, monospace'
       : settings.fontFamily === "system"

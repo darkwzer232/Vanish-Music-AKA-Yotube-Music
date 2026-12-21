@@ -3,7 +3,7 @@ import { DEFAULT_CUSTOM, cleanCustom, customVars, decodeStyle, encodeStyle } fro
 
 describe("own styles", () => {
   it("round-trips through a share code", () => {
-    const t = { ...DEFAULT_CUSTOM, base: "pixel" as const, bg: "#112233", corners: "square" as const, blur: 10 };
+    const t = { ...DEFAULT_CUSTOM, base: "material" as const, bg: "#112233", corners: "square" as const, blur: 10 };
     expect(decodeStyle(encodeStyle(t))).toEqual(t);
   });
 
@@ -24,5 +24,11 @@ describe("own styles", () => {
   it("keeps an https wallpaper and quotes it in CSS", () => {
     const v = customVars(cleanCustom({ wallpaper: "https://example.com/bg.jpg" }));
     expect(v["--wallpaper"]).toBe('url("https://example.com/bg.jpg")');
+  });
+});
+
+describe("renamed themes", () => {
+  it("reads the old Pixel base as Material You", () => {
+    expect(cleanCustom({ base: "pixel" }).base).toBe("material");
   });
 });

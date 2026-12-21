@@ -2,9 +2,8 @@ import { useEffect } from "react";
 import { isMobile } from "../lib/platform";
 import { useAppStore } from "../store/useAppStore";
 
-/** The layer glass and pixel themes draw on: wallpaper, drifting light, pixel grid.
- *  Hidden by CSS in the other themes. data-calm stills the motion on phones and with
- *  memory saver on. */
+/** The layer the glass theme and own styles draw on: wallpaper and a still light.
+ *  Hidden by CSS in the other themes. data-calm (phones, memory saver) lightens the blur. */
 export function FxBackdrop() {
   const calm = useAppStore((s) => isMobile || s.settings.memorySaver);
   useEffect(() => {
@@ -13,10 +12,7 @@ export function FxBackdrop() {
   return (
     <div className="fx-backdrop" aria-hidden="true">
       <div className="fx-wallpaper" />
-      <div className="fx-blob b1" />
-      <div className="fx-blob b2" />
-      <div className="fx-blob b3" />
-      <div className="fx-pixels" />
+      <div className="fx-light" />
     </div>
   );
 }

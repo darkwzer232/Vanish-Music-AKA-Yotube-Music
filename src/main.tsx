@@ -4,7 +4,7 @@ import ReactDOM from "react-dom/client";
 import { App } from "./App";
 import "@fontsource-variable/golos-text";
 import "@fontsource-variable/jetbrains-mono";
-import "@fontsource-variable/pixelify-sans";
+import "@fontsource-variable/roboto-flex";
 import "./styles/globals.css";
 import "./styles/themes.css";
 

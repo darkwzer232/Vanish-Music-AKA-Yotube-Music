@@ -4,7 +4,7 @@ import ReactDOM from "react-dom/client";
 import { DynamicIslandApp } from "./island/DynamicIslandApp";
 import "@fontsource-variable/golos-text";
 import "@fontsource-variable/jetbrains-mono";
-import "@fontsource-variable/pixelify-sans";
+import "@fontsource-variable/roboto-flex";
 import "./styles/island.css";
 
 ReactDOM.createRoot(document.getElementById("island-root")!).render(
