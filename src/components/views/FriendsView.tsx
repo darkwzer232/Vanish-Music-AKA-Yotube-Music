@@ -16,7 +16,7 @@ import {
 import { isMobile } from "../../lib/platform";
 import { useBackLayer } from "../../mobile/backStack";
 import { useAppStore } from "../../store/useAppStore";
-import { isOnline, useFriendLists, useSocial, type Message, type Profile } from "../../social/social";
+import { isOnline, safeTrack, useFriendLists, useSocial, type Message, type Profile } from "../../social/social";
 import { Artwork } from "../Artwork";
 import "../../styles/social.css";
 
@@ -478,6 +478,7 @@ function Chat({ friendId }: { friendId: string }) {
 
 function Bubble({ m, mine, prev, onJoin }: { m: Message; mine: boolean; prev?: Message; onJoin: (code: string) => void }) {
   const playTrack = useAppStore((s) => s.playTrack);
+  const track = safeTrack(m.track);
   const time = new Date(m.created_at);
   const showTime = !prev || time.getTime() - new Date(prev.created_at).getTime() > 10 * 60_000;
   return (
@@ -489,12 +490,12 @@ function Bubble({ m, mine, prev, onJoin }: { m: Message; mine: boolean; prev?: M
       )}
       <div className={`soc-bubble ${mine ? "mine" : ""}`}>
         {m.body && <p>{m.body}</p>}
-        {m.track && (
-          <button className="soc-track" onClick={() => void playTrack(m.track!, [m.track!])}>
-            <Artwork src={m.track.thumbnail} className="soc-track-art" iconSize={16} />
+        {track && (
+          <button className="soc-track" onClick={() => void playTrack(track, [track])}>
+            <Artwork src={track.thumbnail} className="soc-track-art" iconSize={16} />
             <span className="soc-track-text">
-              <span className="soc-track-title">{m.track.title}</span>
-              <span className="soc-track-artist">{m.track.artist}</span>
+              <span className="soc-track-title">{track.title}</span>
+              <span className="soc-track-artist">{track.artist}</span>
             </span>
           </button>
         )}

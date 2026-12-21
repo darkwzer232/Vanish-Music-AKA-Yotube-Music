@@ -155,13 +155,39 @@ function snapshot(): PlayState {
   };
 }
 
+const VIDEO_ID = /^[A-Za-z0-9_-]{11}$/;
+const ART_HOST = /^https:\/\/([a-z0-9-]+\.)*(ytimg\.com|googleusercontent\.com|ggpht\.com|sndcdn\.com)\//i;
+
+/** A track that came from another user (chat, room): only the fields we use, bounded, and a
+ *  cover only from the music CDNs, so a crafted message cannot make us load a tracker image
+ *  (which would show the sender our IP address) or play something that is not a video id. */
+export function safeTrack(raw: unknown): Track | null {
+  if (!raw || typeof raw !== "object") return null;
+  const r = raw as Record<string, unknown>;
+  const text = (v: unknown, max: number) => (typeof v === "string" ? v.slice(0, max) : "");
+  const id = text(r.id, 11);
+  if (!VIDEO_ID.test(id)) return null;
+  const thumb = text(r.thumbnail, 1000);
+  const dur = Number(r.durationSec);
+  return {
+    id,
+    title: text(r.title, 300),
+    artist: text(r.artist, 300),
+    album: text(r.album, 300) || null,
+    durationSec: Number.isFinite(dur) && dur >= 0 && dur < 86_400 ? dur : 0,
+    thumbnail: ART_HOST.test(thumb) ? thumb : "",
+  };
+}
+
 async function applyHostState(state: PlayState) {
   const app = useAppStore.getState();
   const local = useProgressStore.getState();
-  if (!state.track) return;
+  const track = safeTrack(state.track);
+  if (!track) return;
+  state = { ...state, track };
   const want = targetPosition(state, Date.now());
-  if (app.playback.track?.id !== state.track.id) {
-    await app.playTrack(state.track, [state.track], want);
+  if (app.playback.track?.id !== track.id) {
+    await app.playTrack(track, [track], want);
     if (!state.playing) await useAppStore.getState().togglePlay();
     return;
   }

@@ -25,3 +25,19 @@ describe("listen-together rooms", () => {
     expect(targetPosition(sent, 500)).toBe(30);
   });
 });
+
+describe("tracks from other users", () => {
+  it("keeps a real track", async () => {
+    const { safeTrack } = await import("../src/social/social");
+    const t = safeTrack({ id: "dQw4w9WgXcQ", title: "T", artist: "A", durationSec: 200, thumbnail: "https://i.ytimg.com/vi/x/hq.jpg" });
+    expect(t?.id).toBe("dQw4w9WgXcQ");
+    expect(t?.thumbnail).toBe("https://i.ytimg.com/vi/x/hq.jpg");
+  });
+  it("drops a bad id and a cover from an unknown host", async () => {
+    const { safeTrack } = await import("../src/social/social");
+    expect(safeTrack({ id: "../../x" })).toBeNull();
+    expect(safeTrack(null)).toBeNull();
+    expect(safeTrack({ id: "dQw4w9WgXcQ", thumbnail: "https://tracker.example/p.gif" })?.thumbnail).toBe("");
+    expect(safeTrack({ id: "dQw4w9WgXcQ", thumbnail: "https://ytimg.com.evil.io/a.jpg" })?.thumbnail).toBe("");
+  });
+});
