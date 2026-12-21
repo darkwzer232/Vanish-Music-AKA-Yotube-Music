@@ -47,6 +47,8 @@
     "allow-sync-sign-out",
     "allow-sync-now",
     "allow-sync-ready",
+    "allow-social-session",
+    "allow-social-token",
     "allow-handoff-send",
     "allow-handoff-receive",
     "allow-import-account-status",

@@ -38,6 +38,8 @@ const COMMANDS: &[&str] = &[
     "sync_sign_out",
     "sync_now",
     "sync_ready",
+    "social_session",
+    "social_token",
     "handoff_send",
     "handoff_receive",
     "import_account_status",

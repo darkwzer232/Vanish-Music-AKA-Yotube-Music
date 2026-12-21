@@ -185,7 +185,13 @@ export const useSocial = create<SocialState>((set, get) => ({
       set({ status: "off" });
       return;
     }
-    const s = await invoke<Session | null>("social_session").catch(() => null);
+    let s: Session | null;
+    try {
+      s = await invoke<Session | null>("social_session");
+    } catch (e) {
+      set({ status: "error", error: friendlyError(e) });
+      return;
+    }
     if (!s) {
       set({ status: "signed-out" });
       return;
