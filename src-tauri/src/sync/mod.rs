@@ -34,8 +34,8 @@ pub struct Config {
 
 /// The Vanish Sound project. The publishable key is public by design: RLS limits every
 /// signed-in user to their own rows (see supabase/schema.sql).
-const DEFAULT_URL: &str = "https://dgikoritidxnhyivnzts.supabase.co";
-const DEFAULT_KEY: &str = "sb_publishable_pr_0qajvRUGytKCTqYAk7Q_SZ7EO_uw";
+const DEFAULT_URL: &str = "https://mslwspebemzxphvquvva.supabase.co";
+const DEFAULT_KEY: &str = "sb_publishable_D6tGrL60cuBqWFmvmV72Vw_NQMzZ35u";
 
 /// The project URL and publishable key: from settings, else VANISH_SUPABASE_URL /
 /// VANISH_SUPABASE_KEY at build time, else the Vanish Sound project.

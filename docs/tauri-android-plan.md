@@ -82,6 +82,6 @@ Flow:
 
 ## Needs from the user
 
-- Phase 3: done: project `dgikoritidxnhyivnzts` with GitHub sign-in, built into the app.
+- Phase 3: done: project `mslwspebemzxphvquvva` with GitHub sign-in, built into the app.
 - Phase 4: an Android phone with "install unknown apps" allowed, for testing the APK.
 - Phase 4 build tooling: Android SDK + NDK + JDK 17 (installed by the release workflow in CI; locally optional).
