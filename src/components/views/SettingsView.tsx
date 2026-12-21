@@ -20,30 +20,10 @@ import { SyncSettings } from "./SyncSettings";
 import { isMobile } from "../../lib/platform";
 import { isTauri } from "../../lib/tauriVanish";
 import { LoginHandoff } from "./LoginHandoff";
-import type { AppSettings, ThemeId } from "../../types/music";
+import type { AppSettings } from "../../types/music";
+import { THEMES, withThemeReveal } from "../../lib/themes";
+import { CustomStyleEditor } from "./CustomStyleEditor";
 
-const THEMES: { id: ThemeId; name: string; preview: string }[] = [
-  {
-    id: "obsidian-glass",
-    name: "Obsidian",
-    preview: "linear-gradient(135deg, #09090d, #1c1830, #111827)",
-  },
-  {
-    id: "midnight-black",
-    name: "OLED Black",
-    preview: "linear-gradient(135deg, #000000, #121216, #000000)",
-  },
-  {
-    id: "emerald-classic",
-    name: "Emerald",
-    preview: "linear-gradient(135deg, #070f0b, #122a1f, #34d399)",
-  },
-  {
-    id: "alabaster-light",
-    name: "Alabaster",
-    preview: "linear-gradient(135deg, #f3f4f8, #ffffff, #e2e8f0)",
-  },
-];
 
 const ACCENTS = ["#ff8a4c", "#38bdf8", "#4ade94", "#fb7185", "#fbbf24", "#e8e2d9"];
 
@@ -109,6 +89,14 @@ export const SettingsView: React.FC = () => {
       setDiscordStatus
     );
   }, []);
+
+  // Looks apply at once (no Save needed); a theme switch opens as a circle from the click.
+  const applyNow = (next: AppSettings, e?: React.MouseEvent) => {
+    baseRef.current = next;
+    setDraft(next);
+    if (e && next.theme !== draft.theme) withThemeReveal(e.clientX, e.clientY, () => saveSettings(next));
+    else void saveSettings(next);
+  };
 
   const apply = () => {
     // Saved: the draft is clean again and takes the saved settings when they arrive.
@@ -263,23 +251,34 @@ export const SettingsView: React.FC = () => {
             <button
               key={th.id}
               className={`theme-card ${draft.theme === th.id ? "active" : ""}`}
-              onClick={() => setDraft({ ...draft, theme: th.id })}
+              onClick={(e) => applyNow({ ...draft, theme: th.id }, e)}
             >
               <div className="theme-swatch-bar" style={{ background: th.preview }} />
               <span style={{ fontSize: 12.5, fontWeight: 700 }}>{th.name}</span>
             </button>
           ))}
+          <button
+            className={`theme-card ${draft.theme === "custom" ? "active" : ""}`}
+            onClick={(e) => applyNow({ ...draft, theme: "custom" }, e)}
+          >
+            <div className="theme-swatch-bar theme-swatch-custom" />
+            <span style={{ fontSize: 12.5, fontWeight: 700 }}>{isEn ? "My style" : "Свой стиль"}</span>
+          </button>
         </div>
+        {draft.theme === "custom" && (
+          <CustomStyleEditor value={draft.customTheme} isEn={isEn} onChange={(customTheme) => applyNow({ ...draft, customTheme })} />
+        )}
 
         <div className="setting-row">
           <span className="setting-label">{t.fontLabel}</span>
           <select
             className="field-select"
-            value={["JetBrains Mono", "system"].includes(draft.fontFamily) ? draft.fontFamily : "Golos Text"}
+            value={["JetBrains Mono", "Pixelify Sans", "system"].includes(draft.fontFamily) ? draft.fontFamily : "Golos Text"}
             onChange={(e) => setDraft({ ...draft, fontFamily: e.target.value })}
           >
             <option value="Golos Text">Golos Text</option>
             <option value="JetBrains Mono">JetBrains Mono</option>
+            <option value="Pixelify Sans">Pixelify Sans</option>
             <option value="system">{isEn ? "System" : "Системный"}</option>
           </select>
         </div>

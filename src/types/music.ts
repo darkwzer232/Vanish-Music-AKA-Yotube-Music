@@ -105,7 +105,10 @@ export type ThemeId =
   | "obsidian-glass"
   | "midnight-black"
   | "emerald-classic"
-  | "alabaster-light";
+  | "alabaster-light"
+  | "liquid-glass"
+  | "pixel"
+  | "custom";
 
 export interface EqualizerConfig {
   enabled: boolean;
@@ -118,6 +121,8 @@ export interface EqualizerConfig {
 
 export interface AppSettings {
   theme: ThemeId | string;
+  /** The user's own style, used when theme is "custom" (lib/themes.ts). */
+  customTheme?: import("../lib/themes").CustomTheme;
   fontFamily: string;
   accentMode: "dynamic" | "custom" | string;
   accentColor: string;

@@ -9,6 +9,7 @@ import {
 } from "../lib/bridge";
 import { useProgressStore, type PlaybackTick } from "./useProgressStore";
 import { extractDominantRgb } from "../lib/colorExtract";
+import { applyThemeAttrs } from "../lib/themes";
 import { findActiveLyricIndex, hexToRgb } from "../lib/format";
 import type {
   AppSettings,
@@ -143,10 +144,12 @@ let eqFlushTimer: number | null = null;
 
 function applyThemeToDom(settings: AppSettings, accentRgb: [number, number, number]) {
   const root = document.documentElement;
-  root.setAttribute("data-theme", settings.theme);
+  applyThemeAttrs(settings);
   // Only bundled faces (fontsource); fonts picked in older versions fall back to Golos Text.
   const face =
-    settings.fontFamily === "JetBrains Mono"
+    settings.fontFamily === "Pixelify Sans" || (settings.fontFamily === "theme" && settings.theme === "pixel")
+      ? '"Pixelify Sans Variable", "Golos Text Variable", system-ui, sans-serif'
+      : settings.fontFamily === "JetBrains Mono"
       ? '"JetBrains Mono Variable", ui-monospace, monospace'
       : settings.fontFamily === "system"
         ? '"Segoe UI", system-ui, sans-serif'

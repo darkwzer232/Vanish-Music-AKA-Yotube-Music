@@ -1,0 +1,521 @@
+/* Liquid Glass and Pixel worlds, the user's own style (data-custom), corners, and the
+   backdrop layer they draw on. Loaded after globals.css; phone rules (.m-*) are covered by
+   the higher specificity of [data-theme] selectors. */
+
+/* ---------- Backdrop: shared by both trees (components/FxBackdrop.tsx) ---------- */
+
+.fx-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: -1;
+  pointer-events: none;
+  overflow: hidden;
+  display: none;
+  background: var(--bg-base);
+}
+
+.fx-wallpaper {
+  position: absolute;
+  inset: 0;
+  background-image: var(--wallpaper, none);
+  background-size: cover;
+  background-position: center;
+}
+
+.fx-wallpaper::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  background: var(--bg-base);
+  opacity: var(--wallpaper-dim, 0.35);
+}
+
+.fx-blob {
+  position: absolute;
+  width: 70vmax;
+  height: 70vmax;
+  border-radius: 50%;
+  will-change: transform;
+}
+
+.fx-blob.b1 {
+  left: -20vmax;
+  top: -25vmax;
+  background: radial-gradient(circle, rgba(var(--accent-r), var(--accent-g), var(--accent-b), 0.55), transparent 62%);
+  animation: fx-drift-a 38s ease-in-out infinite alternate;
+}
+
+.fx-blob.b2 {
+  right: -25vmax;
+  top: 10vmax;
+  background: radial-gradient(circle, rgba(92, 140, 255, 0.45), transparent 62%);
+  animation: fx-drift-b 46s ease-in-out infinite alternate;
+}
+
+.fx-blob.b3 {
+  left: 10vmax;
+  bottom: -35vmax;
+  background: radial-gradient(circle, rgba(255, 95, 162, 0.38), transparent 62%);
+  animation: fx-drift-c 54s ease-in-out infinite alternate;
+}
+
+@keyframes fx-drift-a {
+  to { transform: translate3d(18vmax, 12vmax, 0) scale(1.15); }
+}
+@keyframes fx-drift-b {
+  to { transform: translate3d(-16vmax, 14vmax, 0) scale(0.9); }
+}
+@keyframes fx-drift-c {
+  to { transform: translate3d(12vmax, -18vmax, 0) scale(1.1); }
+}
+
+.fx-pixels {
+  position: absolute;
+  inset: 0;
+  display: none;
+}
+
+/* Wallpaper or glass: the backdrop shows and the shells let it through. */
+html[data-theme="liquid-glass"] .fx-backdrop,
+html[data-custom] .fx-backdrop,
+html[data-theme="pixel"] .fx-backdrop {
+  display: block;
+}
+
+html[data-theme="liquid-glass"] body,
+html[data-theme="liquid-glass"] #root,
+html[data-custom] body,
+html[data-custom] #root,
+html[data-theme="pixel"] body,
+html[data-theme="pixel"] #root,
+html[data-theme="liquid-glass"] .app-shell,
+html[data-theme="liquid-glass"] .m-app,
+html[data-custom] .app-shell,
+html[data-custom] .m-app,
+html[data-theme="pixel"] .app-shell,
+html[data-theme="pixel"] .m-app {
+  background: transparent;
+}
+
+html[data-theme="liquid-glass"] .ambient-canvas,
+html[data-custom] .ambient-canvas,
+html[data-theme="pixel"] .ambient-canvas {
+  display: none;
+}
+
+.fx-blob,
+html:not([data-theme="liquid-glass"]) .fx-blob {
+  display: none;
+}
+
+html[data-theme="liquid-glass"] .fx-blob {
+  display: block;
+}
+
+/* Phones and memory saver: the blobs hold still (a moving layer under blur costs frames). */
+html[data-calm] .fx-blob {
+  animation: none;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .fx-blob {
+    animation: none;
+  }
+}
+
+/* ---------- Liquid Glass ---------- */
+
+html[data-theme="liquid-glass"] {
+  --bg-base: #080a12;
+  --bg-rail: rgba(255, 255, 255, 0.06);
+  --bg-chrome: rgba(255, 255, 255, 0.07);
+  --bg-elevated: rgba(255, 255, 255, 0.07);
+  --bg-hover: rgba(255, 255, 255, 0.13);
+  --bg-popover: rgba(28, 31, 46, 0.62);
+  --hairline: rgba(255, 255, 255, 0.12);
+  --hairline-strong: rgba(255, 255, 255, 0.24);
+  --text-primary: #f6f8ff;
+  --text-secondary: rgba(236, 241, 255, 0.76);
+  --text-muted: rgba(236, 241, 255, 0.6);
+  --play-bg: #ffffff;
+  --play-fg: #0a0c14;
+  --cover-ambient-opacity: 0.2;
+  --glass-blur: 24px;
+  /* the lit rim: bright top edge, faint bottom edge, soft drop */
+  --glass-rim: inset 0 1px 0 rgba(255, 255, 255, 0.38), inset 0 -1px 0 rgba(255, 255, 255, 0.08),
+    inset 0 0 0 1px rgba(255, 255, 255, 0.1);
+  --glass-drop: 0 12px 40px rgba(0, 0, 0, 0.32);
+  --glass-fill: linear-gradient(160deg, rgba(255, 255, 255, 0.16), rgba(255, 255, 255, 0.04) 45%, rgba(255, 255, 255, 0.08));
+}
+
+/* Chrome floats as glass panes over the backdrop. */
+html[data-theme="liquid-glass"] .sidebar,
+html[data-theme="liquid-glass"] .player-bar,
+html[data-theme="liquid-glass"] .titlebar .search-box,
+html[data-theme="liquid-glass"] .queue-drawer,
+html[data-theme="liquid-glass"] .context-menu,
+html[data-theme="liquid-glass"] .eq-panel,
+html[data-theme="liquid-glass"] .toast-pill,
+html[data-theme="liquid-glass"] .auth-modal,
+html[data-theme="liquid-glass"] .m-mini,
+html[data-theme="liquid-glass"] .m-nav,
+html[data-theme="liquid-glass"] .m-sheet {
+  background: var(--glass-fill);
+  -webkit-backdrop-filter: blur(var(--glass-blur)) saturate(180%);
+  backdrop-filter: blur(var(--glass-blur)) saturate(180%);
+  border: 0;
+  box-shadow: var(--glass-rim), var(--glass-drop);
+}
+
+html[data-theme="liquid-glass"] .sidebar {
+  margin: 8px 0 8px 8px;
+  border-radius: 24px;
+}
+
+html[data-theme="liquid-glass"] .player-bar {
+  margin: 0 8px 8px;
+  border-radius: 24px;
+}
+
+html[data-theme="liquid-glass"] .m-mini {
+  border-radius: 20px;
+}
+
+html[data-theme="liquid-glass"] .m-nav {
+  margin: 0 8px calc(8px + var(--m-safe-bottom));
+  padding-bottom: 0;
+  height: var(--m-nav-h);
+  border-radius: 24px;
+}
+
+/* Cards: tinted glass without their own blur (dozens of blurred cards would cost frames). */
+html[data-theme="liquid-glass"] .settings-group,
+html[data-theme="liquid-glass"] .import-card,
+html[data-theme="liquid-glass"] .soc-room,
+html[data-theme="liquid-glass"] .soc-main,
+html[data-theme="liquid-glass"] .compact-row,
+html[data-theme="liquid-glass"] .theme-card,
+html[data-theme="liquid-glass"] .seg-tabs,
+html[data-theme="liquid-glass"] .chrome-pill {
+  background: var(--glass-fill);
+  border-color: transparent;
+  box-shadow: var(--glass-rim);
+}
+
+html[data-theme="liquid-glass"] .btn-primary,
+html[data-theme="liquid-glass"] .soc-btn.primary {
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.45), 0 6px 20px rgba(var(--accent-r), var(--accent-g), var(--accent-b), 0.35);
+}
+
+/* Phones: lighter blur keeps scrolling smooth. */
+html[data-calm][data-theme="liquid-glass"] {
+  --glass-blur: 14px;
+}
+
+/* ---------- Pixel ---------- */
+
+html[data-theme="pixel"] {
+  --bg-base: #10131f;
+  --bg-rail: #151a2b;
+  --bg-chrome: #151a2b;
+  --bg-elevated: #1c2238;
+  --bg-hover: #262e4a;
+  --bg-popover: #1c2238;
+  --hairline: #2c355a;
+  --hairline-strong: #4a5687;
+  --text-primary: #f2f4ff;
+  --text-secondary: #b7bfe6;
+  --text-muted: #8d97c7;
+  --play-bg: #ffd23f;
+  --play-fg: #10131f;
+  --cover-ambient-opacity: 0;
+  --px-shadow: 4px 4px 0 #05070d;
+  --font-main: "Pixelify Sans Variable", "Golos Text Variable", system-ui, sans-serif !important;
+}
+
+html[data-theme="pixel"]:not([data-custom]) {
+  --accent-r: 255 !important;
+  --accent-g: 210 !important;
+  --accent-b: 63 !important;
+}
+
+/* An 8px grid with a faint scanline: the screen it lives on. */
+html[data-theme="pixel"] .fx-pixels {
+  display: block;
+  background-image:
+    linear-gradient(rgba(255, 255, 255, 0.035) 1px, transparent 1px),
+    linear-gradient(90deg, rgba(255, 255, 255, 0.035) 1px, transparent 1px),
+    repeating-linear-gradient(0deg, rgba(0, 0, 0, 0.18) 0 1px, transparent 1px 3px);
+  background-size: 8px 8px, 8px 8px, 100% 3px;
+}
+
+html[data-theme="pixel"] .sidebar,
+html[data-theme="pixel"] .player-bar,
+html[data-theme="pixel"] .titlebar,
+html[data-theme="pixel"] .m-nav {
+  border-color: var(--hairline-strong);
+  border-width: 2px;
+}
+
+html[data-theme="pixel"] .settings-group,
+html[data-theme="pixel"] .import-card,
+html[data-theme="pixel"] .soc-room,
+html[data-theme="pixel"] .soc-main,
+html[data-theme="pixel"] .compact-row,
+html[data-theme="pixel"] .theme-card,
+html[data-theme="pixel"] .context-menu,
+html[data-theme="pixel"] .queue-drawer,
+html[data-theme="pixel"] .eq-panel,
+html[data-theme="pixel"] .toast-pill,
+html[data-theme="pixel"] .m-mini,
+html[data-theme="pixel"] .m-sheet {
+  border: 2px solid var(--hairline-strong);
+  box-shadow: var(--px-shadow);
+}
+
+/* Buttons press down into their shadow, in steps. */
+html[data-theme="pixel"] button {
+  transition-timing-function: steps(3, end) !important;
+}
+
+html[data-theme="pixel"] .btn-primary,
+html[data-theme="pixel"] .btn-ghost,
+html[data-theme="pixel"] .soc-btn,
+html[data-theme="pixel"] .play-main,
+html[data-theme="pixel"] .m-pill {
+  box-shadow: var(--px-shadow);
+  border: 2px solid #05070d;
+}
+
+html[data-theme="pixel"] .btn-primary:active,
+html[data-theme="pixel"] .btn-ghost:active,
+html[data-theme="pixel"] .soc-btn:active:not(:disabled),
+html[data-theme="pixel"] .m-pill:active {
+  transform: translate(4px, 4px) !important;
+  box-shadow: none;
+}
+
+html[data-theme="pixel"] img {
+  image-rendering: pixelated;
+}
+
+html[data-theme="pixel"] .soc-title,
+html[data-theme="pixel"] h1,
+html[data-theme="pixel"] h2 {
+  letter-spacing: 0.02em;
+}
+
+/* ---------- Corners ---------- */
+
+html[data-corners="square"] *,
+html[data-corners="square"] *::before,
+html[data-corners="square"] *::after {
+  border-radius: 0 !important;
+}
+
+/* Round avatars and the online dot stay round: they are faces, not panels. */
+html[data-corners="square"] .soc-avatar,
+html[data-corners="square"] .soc-online {
+  border-radius: 0 !important;
+}
+
+html[data-corners="soft"] .sidebar,
+html[data-corners="soft"] .player-bar,
+html[data-corners="soft"] .m-nav,
+html[data-corners="soft"] .m-mini {
+  border-radius: 10px !important;
+}
+
+/* ---------- Theme switch: the new look opens as a circle from the tap ---------- */
+
+::view-transition-old(root),
+::view-transition-new(root) {
+  animation: none;
+  mix-blend-mode: normal;
+}
+
+/* ---------- Motion: press feedback everywhere, one easing ---------- */
+
+:root {
+  --ease-out: cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+.btn-ghost,
+.theme-card,
+.seg-tab,
+.chrome-pill,
+.m-pill,
+.soc-friend-open {
+  transition: transform 0.16s var(--ease-out), background-color 0.16s, border-color 0.16s, box-shadow 0.16s;
+}
+
+.btn-ghost:active,
+.theme-card:active,
+.seg-tab:active,
+.chrome-pill:active,
+.soc-friend-open:active {
+  transform: scale(0.97);
+}
+
+.theme-card:hover {
+  transform: translateY(-2px);
+}
+
+.theme-card.active .theme-swatch-bar {
+  box-shadow: 0 0 0 2px var(--bg-base), 0 0 0 4px var(--accent);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .btn-ghost:active,
+  .theme-card:active,
+  .theme-card:hover,
+  .seg-tab:active,
+  .chrome-pill:active,
+  .soc-friend-open:active {
+    transform: none;
+  }
+}
+
+/* ---------- Own style editor ---------- */
+
+.theme-grid {
+  grid-template-columns: repeat(auto-fill, minmax(132px, 1fr));
+}
+
+.theme-swatch-custom {
+  background:
+    conic-gradient(from 90deg at 50% 50%, #ff8a4c, #ffd23f, #3be37a, #4cc9f0, #7aa7ff, #ff7ab6, #ff8a4c);
+}
+
+.custom-style {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin-top: 16px;
+  padding: 16px;
+  border-radius: 16px;
+  border: 1px solid var(--hairline);
+}
+
+.custom-colors {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 8px;
+}
+
+.custom-color {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  height: 48px;
+  padding: 0 12px;
+  border-radius: 12px;
+  background: var(--bg-elevated);
+  font-size: 13px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.custom-color input[type="color"] {
+  width: 24px;
+  height: 24px;
+  flex: none;
+  border: 1px solid var(--hairline-strong);
+  border-radius: 8px;
+  padding: 0;
+  background: none;
+  cursor: pointer;
+}
+
+.custom-color input[type="color"]::-webkit-color-swatch-wrapper {
+  padding: 0;
+}
+
+.custom-color input[type="color"]::-webkit-color-swatch {
+  border: 0;
+  border-radius: 7px;
+}
+
+.custom-hex,
+.custom-num {
+  margin-left: auto;
+  font-family: var(--font-mono);
+  font-size: 12px;
+  color: var(--text-muted);
+  font-variant-numeric: tabular-nums;
+}
+
+.custom-range {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  width: 260px;
+  max-width: 60%;
+}
+
+.custom-range input {
+  flex: 1;
+  accent-color: var(--accent);
+}
+
+.custom-wall {
+  width: 260px;
+  max-width: 60%;
+}
+
+.custom-seg .seg-tab {
+  flex: none;
+}
+
+.custom-share {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  margin-top: 8px;
+}
+
+.custom-code {
+  flex: 1;
+  min-width: 140px;
+  font-family: var(--font-mono);
+  font-size: 12px;
+}
+
+.custom-note {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-size: 13px;
+  color: var(--accent);
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+@media (max-width: 600px) {
+  .custom-colors {
+    grid-template-columns: 1fr;
+  }
+
+  .custom-range,
+  .custom-wall {
+    width: 100%;
+    max-width: none;
+  }
+}
+
+/* Settings sections become panels in the glass and pixel worlds. */
+html[data-theme="liquid-glass"] .settings-group,
+html[data-theme="pixel"] .settings-group {
+  padding: 16px 24px 24px;
+  border-radius: 20px;
+}
+
+html[data-theme="pixel"] select,
+html[data-theme="pixel"] input,
+html[data-theme="pixel"] textarea {
+  font-family: inherit;
+}

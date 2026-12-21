@@ -23,6 +23,7 @@ import { SettingsView } from "./components/views/SettingsView";
 import { ImportView } from "./components/views/ImportView";
 import { FriendsView } from "./components/views/FriendsView";
 import { SocialBoot } from "./social/SocialBoot";
+import { FxBackdrop } from "./components/FxBackdrop";
 import { KaraokeMode } from "./components/KaraokeMode";
 import type { NavTab } from "./types/music";
 
@@ -31,6 +32,7 @@ const MobileApp = lazy(() => import("./mobile/MobileApp"));
 
 export const App: React.FC = () => (
   <>
+    <FxBackdrop />
     {isMobile ? (
       <Suspense fallback={null}>
         <MobileApp />
@@ -142,10 +144,10 @@ const DesktopApp: React.FC = () => {
         {/* No exit animation: the new tab shows at once (mode="wait" added ~200 ms per switch). */}
         <motion.div
           key={activeTab}
-          style={{ height: activeTab === "now-playing" ? "100%" : "auto" }}
-          initial={{ opacity: 0 }}
-          animate={{ opacity: 1 }}
-          transition={{ duration: 0.12, ease: "easeOut" }}
+          style={{ height: activeTab === "now-playing" || activeTab === "friends" ? "100%" : "auto" }}
+          initial={{ opacity: 0, y: 8 }}
+          animate={{ opacity: 1, y: 0 }}
+          transition={{ duration: 0.22, ease: [0.16, 1, 0.3, 1] }}
         >
           {activeTab === "home" && <HomeView />}
           {activeTab === "search" && <SearchView />}
