@@ -15,7 +15,7 @@ body.island-body,
   overflow: hidden;
   user-select: none;
   -webkit-user-select: none;
-  font-family: "Manrope", "Inter", -apple-system, BlinkMacSystemFont, sans-serif;
+  font-family: "Golos Text Variable", "Segoe UI", system-ui, sans-serif;
   -webkit-font-smoothing: antialiased;
 }
 

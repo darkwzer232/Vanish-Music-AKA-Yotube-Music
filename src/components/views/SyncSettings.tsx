@@ -62,7 +62,7 @@ export function SyncSettings({ draft, setDraft, saveSettings, isEn }: Props) {
         </div>
         <input
           className="field-input"
-          style={{ width: 260, fontFamily: "JetBrains Mono, monospace", fontSize: 12 }}
+          style={{ width: 260, fontFamily: "var(--font-mono)", fontSize: 12 }}
           placeholder="https://xxxx.supabase.co"
           value={draft.syncUrl || ""}
           onChange={(e) => setDraft({ ...draft, syncUrl: e.target.value })}
@@ -75,7 +75,7 @@ export function SyncSettings({ draft, setDraft, saveSettings, isEn }: Props) {
         </div>
         <input
           className="field-input"
-          style={{ width: 260, fontFamily: "JetBrains Mono, monospace", fontSize: 12 }}
+          style={{ width: 260, fontFamily: "var(--font-mono)", fontSize: 12 }}
           placeholder="sb_publishable_…"
           value={draft.syncKey || ""}
           onChange={(e) => setDraft({ ...draft, syncKey: e.target.value })}

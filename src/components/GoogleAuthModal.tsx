@@ -405,7 +405,7 @@ export const GoogleAuthModal: React.FC = () => {
                     height: 90,
                     padding: 10,
                     resize: "none",
-                    fontFamily: "JetBrains Mono, monospace",
+                    fontFamily: "var(--font-mono)",
                     fontSize: 11.5,
                   }}
                   placeholder="curl / Copy as PowerShell / Copy as fetch / Cookie-Editor JSON / cookies.txt / Cookie:"

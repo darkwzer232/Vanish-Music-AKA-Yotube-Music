@@ -26,7 +26,7 @@ pub fn run() {
     let builder = tauri::Builder::default().plugin(tauri_plugin_opener::init());
     // Android: the hidden YouTube Music view behind the app (ytm/host.rs).
     #[cfg(mobile)]
-    let builder = builder.plugin(ytm::host::plugin());
+    let builder = builder.plugin(ytm::host::plugin()).plugin(tauri_plugin_deep_link::init());
     builder
         .setup(|app| {
             let dir = app.path().app_data_dir()?;
@@ -36,6 +36,15 @@ pub fn run() {
             app.manage(lyrics::Lyrics::default());
             app.manage(island::Island::default());
             app.manage(import::Import::default());
+            #[cfg(mobile)]
+            {
+                use tauri_plugin_deep_link::DeepLinkExt;
+                app.deep_link().on_open_url(|event| {
+                    for url in event.urls() {
+                        sync::auth::on_deep_link(url);
+                    }
+                });
+            }
             #[cfg(desktop)]
             {
                 app.handle().plugin(tauri_plugin_global_shortcut::Builder::new().build())?;
@@ -107,6 +116,8 @@ pub fn run() {
             sync::sync_sign_in,
             sync::sync_sign_out,
             sync::sync_now,
+            sync::social_session,
+            sync::social_token,
             sync::sync_ready,
             import::import_account_status,
             import::import_spotify_redirect_uri,

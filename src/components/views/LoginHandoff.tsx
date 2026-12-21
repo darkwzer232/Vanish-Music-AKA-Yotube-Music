@@ -63,7 +63,7 @@ export const LoginHandoff: React.FC<{ isEn: boolean; loggedIn: boolean }> = ({ i
         <div style={{ display: "flex", gap: 8, flexWrap: "wrap" }}>
           <input
             className="field-input"
-            style={{ flex: "1 1 160px", fontFamily: "JetBrains Mono, monospace", letterSpacing: 2, textTransform: "uppercase" }}
+            style={{ flex: "1 1 160px", fontFamily: "var(--font-mono)", letterSpacing: 2, textTransform: "uppercase" }}
             placeholder="XXXXX-XXXXX"
             autoCapitalize="characters"
             autoCorrect="off"
@@ -89,7 +89,7 @@ export const LoginHandoff: React.FC<{ isEn: boolean; loggedIn: boolean }> = ({ i
       </button>
       {code && left > 0 && (
         <div style={{ marginTop: 10 }}>
-          <div style={{ fontFamily: "JetBrains Mono, monospace", fontSize: 26, fontWeight: 700, letterSpacing: 3 }}>{code}</div>
+          <div style={{ fontFamily: "var(--font-mono)", fontSize: 26, fontWeight: 700, letterSpacing: 3 }}>{code}</div>
           <div className="setting-desc">
             {isEn
               ? `Type it on the phone: Settings → Google Account. Valid ${Math.ceil(left / 60)} min, once.`

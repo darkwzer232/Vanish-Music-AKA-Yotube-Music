@@ -219,7 +219,8 @@ export type NavTab =
   | "library"
   | "collection"
   | "settings"
-  | "import";
+  | "import"
+  | "friends";
 
 export interface ContextMenuState {
   x: number;

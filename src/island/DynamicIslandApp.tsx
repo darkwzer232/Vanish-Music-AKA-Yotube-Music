@@ -221,7 +221,7 @@ export const DynamicIslandApp: React.FC = () => {
     void api.setVolume(nextVol);
   };
 
-  const [r, g, b] = playback.accentRgb || [167, 139, 250];
+  const [r, g, b] = playback.accentRgb || [255, 138, 76];
   const track = playback.track;
   const duration = playback.duration || track?.durationSec || 0;
   const spectrum = playback.spectrum?.length

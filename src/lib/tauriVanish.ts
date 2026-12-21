@@ -47,7 +47,7 @@ const IDLE_PLAYBACK: PlaybackState = {
   shuffle: false,
   repeatMode: "off",
   playbackRate: 1,
-  accentRgb: [167, 139, 250],
+  accentRgb: [255, 138, 76],
   currentLyric: null,
   loggedIn: false,
   accountName: null,

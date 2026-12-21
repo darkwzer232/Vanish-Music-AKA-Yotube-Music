@@ -63,7 +63,7 @@ impl Default for Playback {
             shuffle: false,
             repeat_mode: "off".into(),
             playback_rate: 1.0,
-            accent_rgb: json!([167, 139, 250]),
+            accent_rgb: json!([255, 138, 76]),
             current_lyric: Value::Null,
             logged_in: false,
             account_name: None,

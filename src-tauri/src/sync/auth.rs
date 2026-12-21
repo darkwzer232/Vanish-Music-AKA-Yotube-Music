@@ -16,6 +16,22 @@ use tokio::sync::oneshot;
 
 pub const REDIRECT_PORT: u16 = 43822;
 pub const REDIRECT_URI: &str = "http://127.0.0.1:43822/callback";
+/// Phones: the browser hands the sign-in back to the app through this link (tauri.conf.json
+/// plugins.deep-link). It must be listed in Supabase → Authentication → URL Configuration.
+pub const MOBILE_REDIRECT_URI: &str = "vanishsound://auth-callback";
+
+/// The sign-in waiting for its vanishsound:// redirect (phones).
+static PENDING_LINK: std::sync::Mutex<Option<oneshot::Sender<Url>>> = std::sync::Mutex::new(None);
+
+/// A vanishsound:// link opened the app: hand it to the sign-in waiting for it.
+#[cfg_attr(not(mobile), allow(dead_code))]
+pub fn on_deep_link(url: Url) {
+    if url.scheme() == "vanishsound" && url.host_str() == Some("auth-callback") {
+        if let Some(tx) = PENDING_LINK.lock().unwrap_or_else(|e| e.into_inner()).take() {
+            let _ = tx.send(url);
+        }
+    }
+}
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 pub struct Saved {
@@ -102,6 +118,10 @@ pub async fn sign_in(app: &AppHandle, cfg: &Config, cancel: oneshot::Receiver<()
     let verifier = base64url(&raw);
     let challenge = base64url(&Sha256::digest(verifier.as_bytes()));
 
+    if cfg!(any(target_os = "android", target_os = "ios")) {
+        return sign_in_by_link(app, cfg, cancel, &verifier, &challenge).await;
+    }
+
     // A sign-in that was just cancelled may still hold the port for a moment.
     let mut listener = None;
     for _ in 0..20 {
@@ -137,6 +157,53 @@ pub async fn sign_in(app: &AppHandle, cfg: &Config, cancel: oneshot::Receiver<()
     let url = tokio::select! {
         r = tokio::time::timeout(Duration::from_secs(300), wait) => r.map_err(|_| "Время ожидания входа истекло".to_string())??,
         _ = cancel => return Err("Вход отменён".into()),
+    };
+    let Some(code) = crate::loopback::param(&url, "code") else {
+        let why = crate::loopback::param(&url, "error_description").or_else(|| crate::loopback::param(&url, "error"));
+        return Err(why.unwrap_or_else(|| "Вход отменён".into()));
+    };
+    token_request(cfg, "pkce", json!({ "auth_code": code, "code_verifier": verifier })).await.map_err(|(_, e)| e)
+}
+
+#[cfg_attr(not(mobile), allow(dead_code))]
+fn authorize_url(cfg: &Config, redirect: &str, challenge: &str) -> Result<Url, String> {
+    let mut auth = Url::parse(&format!("{}/auth/v1/authorize", cfg.url)).map_err(|e| e.to_string())?;
+    auth.query_pairs_mut()
+        .append_pair("provider", "github")
+        .append_pair("redirect_to", redirect)
+        .append_pair("code_challenge", challenge)
+        .append_pair("code_challenge_method", "s256")
+        .append_pair("prompt", "select_account");
+    Ok(auth)
+}
+
+/// Phones: the same PKCE sign-in, redirected back to the app as vanishsound://auth-callback.
+#[cfg_attr(not(mobile), allow(dead_code))]
+async fn sign_in_by_link(
+    app: &AppHandle,
+    cfg: &Config,
+    cancel: oneshot::Receiver<()>,
+    verifier: &str,
+    challenge: &str,
+) -> Result<Tokens, String> {
+    use tauri_plugin_opener::OpenerExt;
+    let (tx, rx) = oneshot::channel();
+    *PENDING_LINK.lock().unwrap_or_else(|e| e.into_inner()) = Some(tx);
+    let auth = authorize_url(cfg, MOBILE_REDIRECT_URI, challenge)?;
+    app.opener().open_url(auth.as_str(), None::<&str>).map_err(|e| e.to_string())?;
+    let url = tokio::select! {
+        r = tokio::time::timeout(Duration::from_secs(300), rx) => match r {
+            Ok(Ok(url)) => url,
+            Ok(Err(_)) => return Err("Вход отменён".into()),
+            Err(_) => {
+                PENDING_LINK.lock().unwrap_or_else(|e| e.into_inner()).take();
+                return Err("Время ожидания входа истекло".into());
+            }
+        },
+        _ = cancel => {
+            PENDING_LINK.lock().unwrap_or_else(|e| e.into_inner()).take();
+            return Err("Вход отменён".into());
+        }
     };
     let Some(code) = crate::loopback::param(&url, "code") else {
         let why = crate::loopback::param(&url, "error_description").or_else(|| crate::loopback::param(&url, "error"));

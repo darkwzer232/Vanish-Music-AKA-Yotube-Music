@@ -47,6 +47,11 @@ strip = true
 [target.'cfg(not(any(target_os = "android", target_os = "ios")))'.dependencies]
 tauri-plugin-global-shortcut = "2"
 
+# Phones: sign-in redirects come back as vanishsound:// links (a loopback port does not
+# survive Android freezing the app while the browser is in front).
+[target.'cfg(any(target_os = "android", target_os = "ios"))'.dependencies]
+tauri-plugin-deep-link = "2"
+
 # Key derivation for the sign-in handoff: slow without optimization even in debug builds.
 [profile.dev.package.pbkdf2]
 opt-level = 3

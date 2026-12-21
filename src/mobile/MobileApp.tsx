@@ -1,5 +1,7 @@
 import React, { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
-import { House, Library, Search, Settings } from "lucide-react";
+import { House, Library, Search, Settings, Users } from "lucide-react";
+import { FriendsView } from "../components/views/FriendsView";
+import { useSocial } from "../social/social";
 import { useAppStore } from "../store/useAppStore";
 import type { CollectionDetail, NavTab } from "../types/music";
 import { pushLayer, removeLayers } from "./backStack";
@@ -17,8 +19,8 @@ import {
 import { useStrings } from "./strings";
 import "./mobile.css";
 
-type RootTab = "home" | "search" | "library" | "settings";
-const ROOT_TABS: RootTab[] = ["home", "search", "library", "settings"];
+type RootTab = "home" | "search" | "library" | "friends" | "settings";
+const ROOT_TABS: RootTab[] = ["home", "search", "library", "friends", "settings"];
 const isRoot = (t: NavTab): t is RootTab => (ROOT_TABS as string[]).includes(t);
 const pageKeyOf = (tab: NavTab, colId: string) => (tab === "collection" ? `collection:${colId}` : tab);
 
@@ -161,9 +163,11 @@ const MobileApp: React.FC = () => {
     { id: "home", label: t.navHome, icon: <House size={22} /> },
     { id: "search", label: m.navSearch, icon: <Search size={22} /> },
     { id: "library", label: t.navLibrary, icon: <Library size={22} /> },
+    { id: "friends", label: t.navFriends, icon: <Users size={22} /> },
     { id: "settings", label: t.navSettings, icon: <Settings size={22} /> },
   ];
   // Sub-pages keep the tab they were opened from highlighted.
+  const unreadTotal = useSocial((s) => Object.values(s.unread).reduce((a, b) => a + b, 0));
   const navActive: RootTab = isRoot(page) ? page : lastRoot.current;
 
   return (
@@ -181,6 +185,11 @@ const MobileApp: React.FC = () => {
         {page === "settings" && <SettingsPage />}
         {page === "collection" && <CollectionPage />}
         {page === "import" && <ImportPage />}
+        {page === "friends" && (
+          <div className="m-page m-friends">
+            <FriendsView />
+          </div>
+        )}
       </main>
 
       <div className="m-dock">
@@ -199,7 +208,10 @@ const MobileApp: React.FC = () => {
                 }
               }}
             >
-              <span className="m-nav-icon">{n.icon}</span>
+              <span className="m-nav-icon">
+                {n.icon}
+                {n.id === "friends" && unreadTotal > 0 && <span className="m-nav-dot" aria-label="Новые сообщения" />}
+              </span>
               <span className="m-nav-label">{n.label}</span>
             </button>
           ))}

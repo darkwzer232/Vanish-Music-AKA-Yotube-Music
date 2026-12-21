@@ -19,14 +19,16 @@
 1. Создайте проект на https://supabase.com/dashboard (бесплатного тарифа хватает).
 2. **SQL Editor**: вставьте [`supabase/schema.sql`](../supabase/schema.sql) и нажмите **Run**.
    Скрипт создаёт таблицу `sync_documents` с RLS: каждый пользователь видит и меняет только
-   свои строки. Запускать повторно безопасно.
+   свои строки. Запускать повторно безопасно. Затем так же выполните
+   [`supabase/social.sql`](../supabase/social.sql): профили, друзья, чат и комнаты
+   «Слушать вместе» (Realtime).
 3. GitHub → Settings → Developer settings → **OAuth Apps** → New OAuth App
    (https://github.com/settings/applications/new). Redirect URI:
    `https://<ref>.supabase.co/auth/v1/callback`. Создайте client secret.
 4. Supabase → **Authentication → Sign In / Providers → GitHub**: включите, вставьте
    Client ID и Client Secret.
 5. **Authentication → URL Configuration → Redirect URLs**: добавьте
-   `http://127.0.0.1:43822/callback`. Без этого после входа Supabase отправит браузер на
+   `http://127.0.0.1:43822/callback` (компьютер) и `vanishsound://auth-callback` (телефон). Без этого после входа Supabase отправит браузер на
    Site URL, и приложение не получит вход.
 6. Адрес `https://<ref>.supabase.co` и **publishable key** (`sb_publishable_…`, Project
    Settings → API Keys) впишите в настройках синхронизации или встройте в сборку:

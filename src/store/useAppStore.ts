@@ -144,7 +144,14 @@ let eqFlushTimer: number | null = null;
 function applyThemeToDom(settings: AppSettings, accentRgb: [number, number, number]) {
   const root = document.documentElement;
   root.setAttribute("data-theme", settings.theme);
-  root.style.setProperty("--font-main", `"${settings.fontFamily}", Inter, system-ui, sans-serif`);
+  // Only bundled faces (fontsource); fonts picked in older versions fall back to Golos Text.
+  const face =
+    settings.fontFamily === "JetBrains Mono"
+      ? '"JetBrains Mono Variable", ui-monospace, monospace'
+      : settings.fontFamily === "system"
+        ? '"Segoe UI", system-ui, sans-serif'
+        : '"Golos Text Variable", "Segoe UI", system-ui, sans-serif';
+  root.style.setProperty("--font-main", face);
   const rgb = settings.accentMode === "custom" ? hexToRgb(settings.accentColor) : accentRgb;
   root.style.setProperty("--accent-r", String(rgb[0]));
   root.style.setProperty("--accent-g", String(rgb[1]));

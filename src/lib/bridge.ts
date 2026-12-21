@@ -270,9 +270,9 @@ const PREVIEW_SHELVES: HomeShelf[] = [
 
 export const DEFAULT_SETTINGS: AppSettings = {
   theme: "obsidian-glass",
-  fontFamily: "Manrope",
+  fontFamily: "Golos Text",
   accentMode: "dynamic",
-  accentColor: "#a78bfa",
+  accentColor: "#ff8a4c",
   language: "ru",
   discordRpc: true,
   discordClientId: "1177081335727267940",
@@ -322,7 +322,7 @@ export const DEFAULT_PLAYBACK: PlaybackState = {
   shuffle: false,
   repeatMode: "off",
   playbackRate: 1.0,
-  accentRgb: [167, 139, 250],
+  accentRgb: [255, 138, 76],
   currentLyric: isElectronEnv() ? null : "Сквозь ночное стекло сияет ритм города...",
   loggedIn: false,
   accountName: null,

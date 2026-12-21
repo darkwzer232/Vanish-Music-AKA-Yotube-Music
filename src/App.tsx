@@ -21,6 +21,8 @@ import { LibraryView } from "./components/views/LibraryView";
 import { CollectionView } from "./components/views/CollectionView";
 import { SettingsView } from "./components/views/SettingsView";
 import { ImportView } from "./components/views/ImportView";
+import { FriendsView } from "./components/views/FriendsView";
+import { SocialBoot } from "./social/SocialBoot";
 import { KaraokeMode } from "./components/KaraokeMode";
 import type { NavTab } from "./types/music";
 
@@ -37,6 +39,7 @@ export const App: React.FC = () => (
       <DesktopApp />
     )}
     <KaraokeMode />
+    <SocialBoot />
   </>
 );
 
@@ -152,6 +155,7 @@ const DesktopApp: React.FC = () => {
           {activeTab === "collection" && <CollectionView />}
           {activeTab === "settings" && <SettingsView />}
           {activeTab === "import" && <ImportView />}
+          {activeTab === "friends" && <FriendsView />}
         </motion.div>
       </main>
 

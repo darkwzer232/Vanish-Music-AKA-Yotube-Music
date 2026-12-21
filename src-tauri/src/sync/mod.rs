@@ -152,6 +152,30 @@ pub async fn access_token(app: &AppHandle) -> Result<String, String> {
     rx.await.map_err(|e| e.to_string())?
 }
 
+/// Where the social features (supabase/social.sql) talk to: the sync project and the signed-in
+/// user. None until the user signs in to sync.
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SocialSession {
+    url: String,
+    key: String,
+    user_id: String,
+    email: String,
+}
+
+#[tauri::command]
+pub fn social_session(app: AppHandle) -> Option<SocialSession> {
+    let cfg = config(&app)?;
+    let saved = auth::load(&app)?;
+    Some(SocialSession { url: cfg.url, key: cfg.key, user_id: saved.user_id, email: saved.email })
+}
+
+/// A fresh access token for the social client (refreshed here, never stored in the page).
+#[tauri::command]
+pub async fn social_token(app: AppHandle) -> Result<String, String> {
+    access_token(&app).await
+}
+
 #[tauri::command]
 pub async fn sync_now(s: tauri::State<'_, Sync>) -> Result<Status, String> {
     let (tx, rx) = oneshot::channel();

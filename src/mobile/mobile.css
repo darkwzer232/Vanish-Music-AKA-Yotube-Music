@@ -730,6 +730,30 @@
 .m-nav-item.active {
   color: var(--text-primary);
 }
+.m-nav-icon {
+  position: relative;
+}
+
+.m-nav-dot {
+  position: absolute;
+  top: 4px;
+  right: 16px;
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--accent);
+}
+
+/* Friends fills the page; its chat scrolls inside. */
+.m-friends {
+  height: 100%;
+  min-height: 0;
+}
+
+.m-friends .soc-page {
+  padding-bottom: 16px;
+}
+
 .m-nav-item.active .m-nav-icon {
   background: var(--accent-30);
 }

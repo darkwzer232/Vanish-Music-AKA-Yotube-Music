@@ -45,7 +45,7 @@ const THEMES: { id: ThemeId; name: string; preview: string }[] = [
   },
 ];
 
-const ACCENTS = ["#a78bfa", "#38bdf8", "#4ade94", "#fb7185", "#fbbf24", "#f472b6"];
+const ACCENTS = ["#ff8a4c", "#38bdf8", "#4ade94", "#fb7185", "#fbbf24", "#e8e2d9"];
 
 // Module scope: declared inside render it was a new component type on every render, so React
 // remounted every switch (lost focus, restarted the CSS transition).
@@ -275,13 +275,12 @@ export const SettingsView: React.FC = () => {
           <span className="setting-label">{t.fontLabel}</span>
           <select
             className="field-select"
-            value={draft.fontFamily}
+            value={["JetBrains Mono", "system"].includes(draft.fontFamily) ? draft.fontFamily : "Golos Text"}
             onChange={(e) => setDraft({ ...draft, fontFamily: e.target.value })}
           >
-            <option value="Manrope">Manrope</option>
-            <option value="Inter">Inter</option>
-            <option value="Space Grotesk">Space Grotesk</option>
+            <option value="Golos Text">Golos Text</option>
             <option value="JetBrains Mono">JetBrains Mono</option>
+            <option value="system">{isEn ? "System" : "Системный"}</option>
           </select>
         </div>
 
@@ -451,7 +450,7 @@ export const SettingsView: React.FC = () => {
           <div style={{ display: "flex", gap: 8 }}>
             <input
               className="field-input"
-              style={{ width: 210, fontFamily: "JetBrains Mono, monospace", fontSize: 12 }}
+              style={{ width: 210, fontFamily: "var(--font-mono)", fontSize: 12 }}
               value={draft.discordClientId}
               onChange={(e) => setDraft({ ...draft, discordClientId: e.target.value })}
             />
@@ -494,7 +493,7 @@ export const SettingsView: React.FC = () => {
             <span className="setting-label">{label}</span>
             <input
               className="field-input"
-              style={{ width: 210, fontFamily: "JetBrains Mono, monospace", fontSize: 12 }}
+              style={{ width: 210, fontFamily: "var(--font-mono)", fontSize: 12 }}
               value={draft.hotkeys[key]}
               onChange={(e) =>
                 setDraft({
