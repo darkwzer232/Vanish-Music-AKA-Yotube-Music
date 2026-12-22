@@ -1,3 +1,4 @@
+import { useAlerts } from "../social/alerts";
 import { isMobile } from "../lib/platform";
 import { create } from "zustand";
 import {
@@ -63,6 +64,8 @@ interface AppStoreState {
   sleepAtTrackEnd: boolean;
 
   updateInfo: UpdateInfo | null;
+  /** 0..1 while an update downloads. */
+  updateProgress: number | null;
   contextMenu: ContextMenuState | null;
   toasts: ToastItem[];
 
@@ -115,7 +118,8 @@ interface AppStoreState {
   openGoogleLogin: (route?: "ytm-first" | "direct") => Promise<void>;
   logoutGoogle: () => Promise<void>;
   importGoogleCookies: (raw: string) => Promise<boolean>;
-  checkUpdates: () => Promise<void>;
+  checkUpdates: (quiet?: boolean) => Promise<void>;
+  installUpdate: () => Promise<void>;
 
   setSleepTimer: (minutes: number | "end" | null) => void;
   openContextMenu: (x: number, y: number, track: Track) => void;
@@ -220,6 +224,7 @@ export const useAppStore = create<AppStoreState>((rawSet, get) => {
   sleepAtTrackEnd: false,
 
   updateInfo: null,
+  updateProgress: null,
   contextMenu: null,
   toasts: [],
 
@@ -805,21 +810,35 @@ export const useAppStore = create<AppStoreState>((rawSet, get) => {
     return ok;
   },
 
-  checkUpdates: async () => {
+  checkUpdates: async (quiet = false) => {
+    const known = get().updateInfo?.latestVersion;
     try {
       const info = await api.checkUpdates();
       set({ updateInfo: info });
-      if (info.hasUpdate) {
-        get().pushToast(
-          get().settings.language === "en"
-            ? `Update v${info.latestVersion} available`
-            : `Доступно обновление v${info.latestVersion}`,
-          "accent"
-        );
+      if (info.hasUpdate && !(quiet && known === info.latestVersion)) {
+        useAlerts.getState().show({
+          id: "update",
+          kind: "update",
+          who: "",
+          title: `Vanish Sound ${info.latestVersion}`,
+          body: "Вышла новая версия",
+        });
       }
+    } catch (err) {
+      if (!quiet) get().pushToast(String(err), "error");
+    }
+  },
+
+  installUpdate: async () => {
+    if (get().updateProgress !== null) return;
+    set({ updateProgress: 0 });
+    try {
+      await api.installUpdate();
+      // Windows restarts here; on Android the system installer takes over.
     } catch (err) {
       get().pushToast(String(err), "error");
     }
+    set({ updateProgress: null });
   },
 
   setSleepTimer: (mode) => {
@@ -934,7 +953,8 @@ async function runBootstrap(get: StoreGet, set: StoreSet): Promise<void> {
   void get().loadHome("all");
 
   if (settings.autoCheckUpdates && settings.githubRepo.includes("/")) {
-    void get().checkUpdates();
+    void get().checkUpdates(true);
+    window.setInterval(() => void get().checkUpdates(true), 6 * 3600_000);
   }
 
   api.listenEvent<PlaybackState>("playback-state", (pb) => {
@@ -977,6 +997,13 @@ async function runBootstrap(get: StoreGet, set: StoreSet): Promise<void> {
       void get().loadHome("all");
       void get().syncYtmPlaylists();
     }
+  });
+
+  api.listenEvent<number>("update-progress", (share) => {
+    if (get().updateProgress !== null) set({ updateProgress: share });
+  });
+  api.listenEvent<string>("update-error", (error) => {
+    if (error) get().pushToast(error, "error");
   });
 
   api.listenEvent<void>("track-ended", () => {

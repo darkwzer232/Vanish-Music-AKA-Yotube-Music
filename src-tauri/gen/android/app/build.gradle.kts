@@ -14,7 +14,19 @@ val tauriProperties = Properties().apply {
     }
 }
 
+// The project's own key (scripts/signing.md). The same key for every release: Android installs an
+// update only over an app signed with it.
+val keystore = System.getenv("VANISH_KEYSTORE")?.let { file(it) }?.takeIf { it.exists() }
+
 android {
+    if (keystore != null) {
+        signingConfigs.create("vanish") {
+            storeFile = keystore
+            storePassword = System.getenv("VANISH_KEYSTORE_PASSWORD")
+            keyAlias = "vanish"
+            keyPassword = System.getenv("VANISH_KEYSTORE_PASSWORD")
+        }
+    }
     compileSdk = 37
     namespace = "com.vanishsound.app"
     defaultConfig {
@@ -40,8 +52,11 @@ android {
             }
         }
         getByName("release") {
+            if (keystore != null) signingConfig = signingConfigs.getByName("vanish")
+            // Code shrinking would save little (the native library is most of the APK) and can
+            // break what is found by name: plugin commands and their arguments.
             optimization {
-               enable = true
+               enable = false
             }
             proguardFiles(
                 *fileTree(".") {

@@ -83,6 +83,7 @@ declare global {
       logoutGoogle: () => Promise<PlaybackState>;
       importGoogleCookies: (raw: string) => Promise<boolean>;
       checkUpdates: () => Promise<UpdateInfo>;
+      installUpdate?: () => Promise<void>;
       openExternal: (url: string) => Promise<void>;
       importAccountStatus: () => Promise<ImportResult<ImportAccountStatus>>;
       importSpotifyRedirectUri: () => Promise<string>;
@@ -676,6 +677,11 @@ export const api = {
   async importGoogleCookies(raw: string): Promise<boolean> {
     if (!window.vanish) return false;
     return window.vanish.importGoogleCookies(raw);
+  },
+
+  async installUpdate(): Promise<void> {
+    if (!window.vanish?.installUpdate) throw new Error("Обновление работает только в приложении");
+    return window.vanish.installUpdate();
   },
 
   async checkUpdates(): Promise<UpdateInfo> {

@@ -12,6 +12,8 @@ import { setTrackEndGuard, useAppStore } from "../store/useAppStore";
 import { useProgressStore } from "../store/useProgressStore";
 import type { Track } from "../types/music";
 import { DRIFT_SEC, guestStep, HOST_LOST_MS, HostClock, nextLead, PositionClock, SETTLE_MS } from "./roomSync";
+import { inFront, notify, useAlerts } from "./alerts";
+import { countUnread, loadSeen, markSeen } from "./seen";
 
 interface Session {
   url: string;
@@ -271,6 +273,10 @@ export const useSocial = create<SocialState>((set, get) => ({
         friendships: (fr.data ?? []) as Friendship[],
         messages: ((ms.data ?? []) as Message[]).reverse(),
       });
+      const all = get().messages;
+      seen = loadSeen(s.userId, Math.max(0, ...all.map((m) => m.id)));
+      set({ unread: countUnread(seen, all) });
+      for (const f of get().friendships) if (!f.accepted && f.addressee === s.userId) announceRequest(f.requester);
     } catch (e) {
       const error = friendlyError(e);
       set({ status: /social\.sql/.test(error) ? "no-schema" : "error", error });
@@ -280,19 +286,18 @@ export const useSocial = create<SocialState>((set, get) => ({
     rowsChannel = sb
       .channel("social-rows")
       .on("postgres_changes", { event: "INSERT", schema: "public", table: "messages" }, ({ new: row }) => {
-        const m = row as Message;
-        set((st) => {
-          if (st.messages.some((x) => x.id === m.id)) return st;
-          const unread = { ...st.unread };
-          if (m.sender !== session?.userId && st.openChat !== m.sender) unread[m.sender] = (unread[m.sender] ?? 0) + 1;
-          return { messages: [...st.messages, m].slice(-500), unread };
-        });
-        if (m.sender !== session?.userId) {
-          const who = get().profiles[m.sender]?.name || "Друг";
-          if (get().openChat !== m.sender) useAppStore.getState().pushToast(`${who}: ${m.body || (m.room ? "зовёт слушать вместе" : m.track?.title ?? "")}`);
-        }
+        receive(row as Message);
       })
-      .on("postgres_changes", { event: "*", schema: "public", table: "friendships" }, () => void refreshLinks())
+      .on("postgres_changes", { event: "*", schema: "public", table: "friendships" }, ({ eventType, new: row }) => {
+        const f = row as Partial<Friendship>;
+        void refreshLinks().then(() => {
+          const me = session?.userId;
+          if (eventType === "INSERT" && !f.accepted && f.addressee === me && f.requester) announceRequest(f.requester);
+          if (eventType === "UPDATE" && f.accepted && f.requester === me && f.addressee) {
+            notify({ id: `info:${f.addressee}`, kind: "info", who: f.addressee, title: nameOf(f.addressee), body: "Заявка принята, теперь вы друзья" });
+          }
+        });
+      })
       .on("postgres_changes", { event: "UPDATE", schema: "public", table: "profiles" }, ({ new: row }) => {
         const p = row as Profile;
         set((st) => ({
@@ -300,7 +305,10 @@ export const useSocial = create<SocialState>((set, get) => ({
           me: p.id === session?.userId ? p : st.me,
         }));
       })
-      .subscribe();
+      .subscribe((state) => {
+        // Also after a lost connection: fetch what arrived meanwhile.
+        if (state === "SUBSCRIBED") void catchUp();
+      });
 
     stopPresence = startNowPlaying();
   },
@@ -354,6 +362,9 @@ export const useSocial = create<SocialState>((set, get) => ({
       if (!id) return { openChat: null };
       const unread = { ...st.unread };
       delete unread[id];
+      const last = st.messages.filter((m) => m.sender === id).pop();
+      if (seen && last) seen = markSeen(seen, id, last.id);
+      useAlerts.getState().close(`message:${id}`);
       return { openChat: id, unread };
     }),
 
@@ -400,6 +411,46 @@ export const useSocial = create<SocialState>((set, get) => ({
     void publishNowPlaying();
   },
 }));
+
+let seen: ReturnType<typeof loadSeen> | null = null;
+
+const nameOf = (id: string) => cleanName(useSocial.getState().profiles[id]?.name) || "Друг";
+
+function announceRequest(who: string) {
+  notify({ id: `request:${who}`, kind: "request", who, title: nameOf(who), body: "Хочет добавить вас в друзья" });
+}
+
+/** A new message: into the chat, and to the user unless they are looking at that chat. */
+function receive(m: Message) {
+  const st = useSocial.getState();
+  if (st.messages.some((x) => x.id === m.id)) return;
+  const messages = [...st.messages, m].slice(-500);
+  if (m.sender === session?.userId) {
+    useSocial.setState({ messages });
+    return;
+  }
+  const reading = st.openChat === m.sender && useAppStore.getState().activeTab === "friends" && inFront();
+  if (reading) {
+    if (seen) seen = markSeen(seen, m.sender, m.id);
+    useSocial.setState({ messages });
+    return;
+  }
+  useSocial.setState({ messages, unread: { ...st.unread, [m.sender]: (st.unread[m.sender] ?? 0) + 1 } });
+  const body = m.body || (m.room ? "Зовёт слушать вместе" : m.track ? `Трек: ${m.track.title}` : "");
+  notify({ id: `message:${m.sender}`, kind: "message", who: m.sender, title: nameOf(m.sender), body });
+}
+
+async function catchUp() {
+  if (!client) return;
+  const newest = Math.max(0, ...useSocial.getState().messages.map((m) => m.id));
+  const r = await client.from("messages").select("*").gt("id", newest).order("id").limit(100);
+  for (const m of (r.data ?? []) as Message[]) receive(m);
+  const known = new Set(useSocial.getState().friendships.map((f) => f.requester));
+  await refreshLinks();
+  for (const f of useSocial.getState().friendships) {
+    if (!f.accepted && f.addressee === session?.userId && !known.has(f.requester)) announceRequest(f.requester);
+  }
+}
 
 async function refreshLinks() {
   if (!client) return;

@@ -1,5 +1,6 @@
-//! "Is there a newer release?" from the GitHub API. Port of checkGithubUpdates in electron/main.ts:
-//! it only reports the release; the user downloads it from the release page.
+//! "Is there a newer release?" from the GitHub API, and installing it.
+//! Windows: the Tauri updater (latest.json in the release, signed with the project's key).
+//! Android: the APK of the release; Android itself refuses one signed with another key.
 
 use serde::Serialize;
 use serde_json::Value;
@@ -77,6 +78,106 @@ pub async fn check_updates(app: AppHandle, repo: String) -> Result<UpdateInfo, S
     Ok(from_release(&current, &rel))
 }
 
+fn progress(app: &AppHandle, done: u64, total: u64) {
+    use tauri::Emitter;
+    let share = if total > 0 { (done as f64 / total as f64).min(1.0) } else { 0.0 };
+    let _ = app.emit_to("main", "update-progress", share);
+}
+
+/// Downloads and installs the newest release. On success the app is replaced and restarts.
+#[cfg(desktop)]
+#[tauri::command]
+pub async fn update_install(app: AppHandle) -> Result<(), String> {
+    use tauri_plugin_updater::UpdaterExt;
+    let update = app.updater().map_err(|e| e.to_string())?.check().await.map_err(|e| e.to_string())?;
+    let update = update.ok_or("Уже установлена последняя версия")?;
+    let (handle, mut done) = (app.clone(), 0u64);
+    update
+        .download_and_install(
+            move |chunk, total| {
+                done += chunk as u64;
+                progress(&handle, done, total.unwrap_or(0));
+            },
+            || {},
+        )
+        .await
+        .map_err(|e| e.to_string())?;
+    app.restart()
+}
+
+#[cfg(mobile)]
+#[tauri::command]
+pub async fn update_install(app: AppHandle) -> Result<(), String> {
+    use sha2::{Digest, Sha256};
+    use std::io::Write;
+    use tauri::Manager;
+    let http = reqwest::Client::builder()
+        .user_agent("VanishSound-Updater/1.1")
+        .connect_timeout(Duration::from_secs(15))
+        .build()
+        .map_err(|e| e.to_string())?;
+    let rel: Value = http
+        .get(format!("https://api.github.com/repos/{REPO}/releases/latest"))
+        .send()
+        .await
+        .and_then(|r| r.error_for_status())
+        .map_err(|e| format!("GitHub недоступен: {e}"))?
+        .json()
+        .await
+        .map_err(|e| e.to_string())?;
+    if !from_release(&app.package_info().version.to_string(), &rel).has_update {
+        return Err("Уже установлена последняя версия".into());
+    }
+    let apk = android_asset(&rel).ok_or("В этом выпуске нет APK")?;
+    let mut res = http.get(&apk.url).send().await.and_then(|r| r.error_for_status()).map_err(|e| e.to_string())?;
+    let dir = app.path().app_cache_dir().map_err(|e| e.to_string())?;
+    std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
+    let path = dir.join("update.apk");
+    let mut file = std::fs::File::create(&path).map_err(|e| e.to_string())?;
+    let (mut hash, mut done) = (Sha256::new(), 0u64);
+    while let Some(chunk) = res.chunk().await.map_err(|e| e.to_string())? {
+        hash.update(&chunk);
+        file.write_all(&chunk).map_err(|e| e.to_string())?;
+        done += chunk.len() as u64;
+        progress(&app, done, apk.size);
+    }
+    drop(file);
+    let got: String = hash.finalize().iter().map(|b| format!("{b:02x}")).collect();
+    if done != apk.size || apk.sha256.is_some_and(|want| want != got) {
+        let _ = std::fs::remove_file(&path);
+        return Err("Файл скачался с ошибкой, попробуйте ещё раз".into());
+    }
+    crate::ytm::host::install_apk(&app, &path.to_string_lossy());
+    Ok(())
+}
+
+/// Updates come from here only, whatever repository the settings name.
+#[cfg_attr(desktop, allow(dead_code))]
+const REPO: &str = "darkwzer232/Vanish-Music-AKA-Yotube-Music";
+
+#[derive(Debug, PartialEq)]
+#[cfg_attr(desktop, allow(dead_code))]
+struct Asset {
+    url: String,
+    size: u64,
+    sha256: Option<String>,
+}
+
+#[cfg_attr(desktop, allow(dead_code))]
+fn android_asset(rel: &Value) -> Option<Asset> {
+    let prefix = format!("https://github.com/{REPO}/releases/download/");
+    rel.get("assets")?.as_array()?.iter().find_map(|a| {
+        let s = |k: &str| a.get(k).and_then(Value::as_str);
+        let url = s("browser_download_url").filter(|u| u.starts_with(&prefix))?;
+        s("name").filter(|n| n.ends_with("-android.apk"))?;
+        Some(Asset {
+            url: url.into(),
+            size: a.get("size")?.as_u64()?,
+            sha256: s("digest").and_then(|d| d.strip_prefix("sha256:")).map(str::to_ascii_lowercase),
+        })
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -88,6 +189,18 @@ mod tests {
         assert!(compare_semver("1.2.3", "1.2.3").is_eq());
         assert!(compare_semver("1.2", "1.2.1").is_lt());
         assert!(compare_semver("2.0.0-beta", "1.9.9").is_gt());
+    }
+
+    #[test]
+    fn picks_the_apk_of_this_project_only() {
+        let base = format!("https://github.com/{REPO}/releases/download/v2.0.16/");
+        let rel = json!({ "assets": [
+            { "name": "latest.json", "size": 1, "browser_download_url": format!("{base}latest.json") },
+            { "name": "Vanish-Sound-2.0.16-android.apk", "size": 9, "digest": "sha256:AB", "browser_download_url": format!("{base}Vanish-Sound-2.0.16-android.apk") },
+        ]});
+        assert_eq!(android_asset(&rel).unwrap(), Asset { url: format!("{base}Vanish-Sound-2.0.16-android.apk"), size: 9, sha256: Some("ab".into()) });
+        let other = json!({ "assets": [{ "name": "x-android.apk", "size": 9, "browser_download_url": "https://evil.example/x-android.apk" }] });
+        assert_eq!(android_asset(&other), None);
     }
 
     #[test]

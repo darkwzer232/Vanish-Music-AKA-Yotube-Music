@@ -431,9 +431,13 @@ function createApi(): VanishApi {
       const pb = await invoke<PlaybackState>("player_state").catch(() => null);
       await changeLibrary(
         (lib) => {
+          // The queue knows the track first: right after a track change the player still
+          // reports the previous one, and other devices were shown a song behind.
+          const track = queue[queueIndex] ?? pb?.track ?? lib.lastSession.track;
+          const saved = lib.lastSession.track?.id === track?.id ? lib.lastSession.positionSec : 0;
           lib.lastSession = {
-            track: pb?.track ?? queue[queueIndex] ?? lib.lastSession.track,
-            positionSec: pb?.currentTime ?? lib.lastSession.positionSec,
+            track,
+            positionSec: pb && pb.track?.id === track?.id ? pb.currentTime : saved,
             volume: pb?.volume ?? lib.lastSession.volume,
             queue,
             queueIndex,
@@ -496,6 +500,7 @@ function createApi(): VanishApi {
     syncSignOut: () => invoke<SyncStatus>("sync_sign_out"),
     syncNow: () => invoke<SyncStatus>("sync_now"),
 
+    installUpdate: () => invoke<void>("update_install"),
     checkUpdates: async () => invoke("check_updates", { repo: (await readSettings()).githubRepo || "" }),
     openExternal: async (url) => {
       if (/^https?:\/\//i.test(url)) await openUrl(url);

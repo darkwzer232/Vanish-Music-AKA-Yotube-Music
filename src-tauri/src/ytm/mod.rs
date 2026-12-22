@@ -362,6 +362,14 @@ fn on_media(app: &AppHandle, m: &str) {
         seek_to(app, &player, sec);
         return;
     }
+    if let Some(action) = m.strip_prefix("social:") {
+        crate::notify::on_action(app, action);
+        return;
+    }
+    if let Some(error) = m.strip_prefix("update:") {
+        let _ = app.emit_to("main", "update-error", error);
+        return;
+    }
     if let Some(other) = m.strip_prefix("audio:") {
         let other = match other {
             "call" => control::OtherAudio::Call,

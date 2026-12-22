@@ -134,7 +134,7 @@ export const TitleBar: React.FC = () => {
         {updateInfo?.hasUpdate && (
           <button
             className="chrome-pill on"
-            onClick={() => setTab("settings")}
+            onClick={() => void useAppStore.getState().installUpdate()}
             title={`${t.updateAvailable}: v${updateInfo.latestVersion}`}
           >
             <Download size={13} />

@@ -33,6 +33,8 @@ const COMMANDS: &[&str] = &[
     "discord_status",
     "discord_reconnect",
     "check_updates",
+    "update_install",
+    "social_notify",
     "sync_status",
     "sync_sign_in",
     "sync_sign_out",

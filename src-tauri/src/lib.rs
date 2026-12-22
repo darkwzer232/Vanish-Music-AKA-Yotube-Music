@@ -11,6 +11,7 @@ mod innertube;
 mod island;
 mod loopback;
 mod lyrics;
+mod notify;
 mod store;
 mod sync;
 mod updates;
@@ -48,6 +49,7 @@ pub fn run() {
             #[cfg(desktop)]
             {
                 app.handle().plugin(tauri_plugin_global_shortcut::Builder::new().build())?;
+                app.handle().plugin(tauri_plugin_updater::Builder::new().build())?;
                 app.manage(desktop::Desktop::default());
                 app.manage(discord::Discord::start(app.handle()));
                 desktop::setup_tray(app.handle())?;
@@ -110,6 +112,8 @@ pub fn run() {
             #[cfg(desktop)]
             discord::discord_reconnect,
             updates::check_updates,
+            updates::update_install,
+            notify::social_notify,
             sync::sync_status,
             handoff::handoff_send,
             handoff::handoff_receive,

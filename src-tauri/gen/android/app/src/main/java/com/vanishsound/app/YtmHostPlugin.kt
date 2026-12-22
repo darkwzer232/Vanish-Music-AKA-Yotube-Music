@@ -2,6 +2,7 @@ package com.vanishsound.app
 
 import android.annotation.SuppressLint
 import android.app.Activity
+import android.content.Intent
 import android.graphics.Bitmap
 import android.media.AudioManager
 import android.view.View
@@ -22,6 +23,8 @@ import app.tauri.plugin.Invoke
 import app.tauri.plugin.JSArray
 import app.tauri.plugin.JSObject
 import app.tauri.plugin.Plugin
+import java.io.File
+import kotlin.concurrent.thread
 
 @InvokeArg
 class CreateArgs {
@@ -48,6 +51,20 @@ class MediaArgs {
   var playing: Boolean = false
   var positionMs: Long = 0
   var durationMs: Long = 0
+}
+
+@InvokeArg
+class NoticeArgs {
+  lateinit var who: String
+  var title: String = ""
+  var body: String = ""
+  var accept: String? = null
+  var decline: String? = null
+}
+
+@InvokeArg
+class PathArgs {
+  lateinit var path: String
 }
 
 @InvokeArg
@@ -264,6 +281,32 @@ class YtmHostPlugin(private val activity: Activity) : Plugin(activity) {
     MediaService.update(activity, NowPlaying(a.title, a.artist, a.art, a.playing, a.positionMs, a.durationMs))
     invoke.resolve()
   }
+
+  @Command
+  fun notice(invoke: Invoke) {
+    Notices.show(activity, invoke.parseArgs(NoticeArgs::class.java))
+    invoke.resolve()
+  }
+
+  @Command
+  fun installApk(invoke: Invoke) {
+    val apk = File(invoke.parseArgs(PathArgs::class.java).path)
+    thread {
+      runCatching { Updater.install(activity.applicationContext, apk) }
+        .onFailure { MediaService.actions.add("update:${it.message}") }
+      invoke.resolve()
+    }
+  }
+
+  /** A tap on a friend's notification, with the app closed (load) or open (onNewIntent). */
+  private fun takeNotice(intent: Intent?) {
+    val action = intent?.getStringExtra(Notices.EXTRA) ?: return
+    intent.removeExtra(Notices.EXTRA)
+    MediaService.actions.add(action)
+  }
+
+  override fun load(webView: WebView) = takeNotice(activity.intent)
+  override fun onNewIntent(intent: Intent) = takeNotice(intent)
 
   @Command
   fun cookies(invoke: Invoke) {

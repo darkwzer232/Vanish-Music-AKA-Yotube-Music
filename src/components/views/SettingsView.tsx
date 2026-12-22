@@ -6,6 +6,7 @@ import {
   Keyboard,
   Cpu,
   Check,
+  Download,
   RefreshCw,
   UserCheck,
   LogIn,
@@ -40,6 +41,7 @@ const Switch = ({ value, onChange }: { value: boolean; onChange: (v: boolean) =>
 );
 
 export const SettingsView: React.FC = () => {
+  const updateProgress = useAppStore((s) => s.updateProgress);
   const {
     settings,
     playback,
@@ -556,7 +558,7 @@ export const SettingsView: React.FC = () => {
           />
         </div>
 
-        {!isMobile && (<>
+        {!isMobile && (
         <div className="setting-row">
           <span className="setting-label">{t.updatesRepoLabel}</span>
           <input
@@ -567,6 +569,7 @@ export const SettingsView: React.FC = () => {
             onChange={(e) => setDraft({ ...draft, githubRepo: e.target.value })}
           />
         </div>
+        )}
 
         <div className="setting-row">
           <span className="setting-label">
@@ -577,8 +580,12 @@ export const SettingsView: React.FC = () => {
           <button className="btn-ghost" onClick={() => void checkUpdates()}>
             <RefreshCw size={14} /> {t.checkUpdatesBtn}
           </button>
+          {updateInfo?.hasUpdate && (
+            <button className="btn-ghost" disabled={updateProgress !== null} onClick={() => void useAppStore.getState().installUpdate()}>
+              <Download size={14} /> {updateProgress === null ? "Обновить" : `${Math.round(updateProgress * 100)}%`}
+            </button>
+          )}
         </div>
-        </>)}
       </section>
     </div>
   );

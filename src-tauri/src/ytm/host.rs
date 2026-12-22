@@ -297,6 +297,16 @@ mod imp {
         );
     }
 
+    /// A notification about a friend (notify.rs).
+    pub fn notice(app: &AppHandle, notice: Value) {
+        fire(app, "notice", notice);
+    }
+
+    /// Hands a downloaded update to Android's installer (updates.rs).
+    pub fn install_apk(app: &AppHandle, path: &str) {
+        fire(app, "installApk", json!({ "path": path }));
+    }
+
     pub fn create(app: &AppHandle, spec: Spec<'_>) -> tauri::Result<()> {
         let Some(h) = host(app) else { return Ok(()) };
         {

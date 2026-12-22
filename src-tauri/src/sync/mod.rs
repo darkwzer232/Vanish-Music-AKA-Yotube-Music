@@ -23,6 +23,8 @@ use tokio::sync::{mpsc, oneshot, watch};
 use tokio::time::Instant;
 
 const POLL: Duration = Duration::from_secs(60);
+/// While this device is in use and not playing, look for another device's changes this often.
+const PEEK: Duration = Duration::from_secs(5);
 const DEBOUNCE: Duration = Duration::from_secs(3);
 const SESSION_EVERY: Duration = Duration::from_secs(20);
 const MAX_QUEUE: usize = 200;
@@ -226,6 +228,11 @@ fn device_name() -> String {
     std::env::var("COMPUTERNAME").ok().filter(|s| !s.is_empty()).unwrap_or_else(|| "PC".into()).chars().take(60).collect()
 }
 
+/// The user is looking at this device. Android freezes a silent app in the background anyway.
+fn in_use(app: &AppHandle) -> bool {
+    cfg!(mobile) || app.get_webview_window("main").and_then(|w| w.is_focused().ok()).unwrap_or(false)
+}
+
 /// What decides "the same session": the track and the queue, not the position.
 fn session_key(doc: &Value) -> Value {
     let ids = |v: Option<&Value>| -> Vec<Value> {
@@ -289,6 +296,7 @@ struct Actor {
     started: bool,
     dirty_at: Option<Instant>,
     next_poll: Instant,
+    next_peek: Instant,
     playback: (Option<String>, f64, bool),
     last_session_push: Option<Instant>,
 }
@@ -316,6 +324,7 @@ impl Actor {
             started: false,
             dirty_at: None,
             next_poll: Instant::now(),
+            next_peek: Instant::now() + PEEK,
             playback: (None, 0.0, false),
             last_session_push: None,
         }
@@ -328,12 +337,14 @@ impl Actor {
         let _ = self.ready.send(true);
         loop {
             let wake = self.dirty_at.map_or(self.next_poll, |d| (d + DEBOUNCE).min(self.next_poll));
+            let peek = self.next_peek;
             tokio::select! {
                 msg = rx.recv() => match msg {
                     Some(m) => self.handle(m).await,
                     None => return,
                 },
                 _ = tokio::time::sleep_until(wake) => self.tick().await,
+                _ = tokio::time::sleep_until(peek) => self.peek().await,
             }
         }
     }
@@ -472,6 +483,41 @@ impl Actor {
             }
         });
         self.refresh_status();
+    }
+
+    /// A cheap look at the versions only: a full round when another device wrote something.
+    async fn peek(&mut self) {
+        self.next_peek = Instant::now() + PEEK;
+        if self.saved.is_none() || self.dirty_at.is_some() || self.playback.2 || !in_use(&self.app) {
+            return;
+        }
+        let Some(cfg) = config(&self.app) else { return };
+        let changed = match self.token(&cfg).await {
+            Ok(token) => self.changed_elsewhere(&cfg, &token).await,
+            Err(_) => None,
+        };
+        match changed {
+            Some(true) => {
+                self.tick().await;
+                if self.status.error.is_some() {
+                    self.next_peek = Instant::now() + POLL;
+                }
+            }
+            Some(false) => {}
+            None => self.next_peek = Instant::now() + POLL, // offline or refused: the round reports it
+        }
+    }
+
+    async fn changed_elsewhere(&self, cfg: &Config, token: &str) -> Option<bool> {
+        let res = self.rest(cfg, token, reqwest::Method::GET, "?select=kind,version").send().await.ok()?;
+        if !res.status().is_success() {
+            return None;
+        }
+        let rows: Vec<Value> = res.json().await.ok()?;
+        Some(rows.iter().any(|r| {
+            let base = r.get("kind").and_then(Value::as_str).and_then(|k| self.state.docs.get(k));
+            base.map(|b| b.version) != r.get("version").and_then(Value::as_i64)
+        }))
     }
 
     fn drop_session(&mut self) {
