@@ -551,6 +551,17 @@ export const SettingsView: React.FC = () => {
         </div>
 
         <div className="setting-row">
+          <div className="setting-text">
+            <span className="setting-label">{t.uncensoredLabel}</span>
+            <span className="setting-desc">{t.uncensoredDesc}</span>
+          </div>
+          <Switch
+            value={draft.uncensored !== false}
+            onChange={(uncensored) => setDraft({ ...draft, uncensored })}
+          />
+        </div>
+
+        <div className="setting-row">
           <span className="setting-label">{t.autoplayLabel}</span>
           <Switch
             value={draft.autoplayRadio}

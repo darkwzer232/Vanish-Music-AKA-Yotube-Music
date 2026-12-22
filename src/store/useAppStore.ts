@@ -8,6 +8,7 @@ import {
   DEFAULT_SETTINGS,
   isElectronEnv,
 } from "../lib/bridge";
+import { chooseOriginal, knownOriginal } from "../lib/originals";
 import { useProgressStore, type PlaybackTick } from "./useProgressStore";
 import { extractDominantRgb } from "../lib/colorExtract";
 import { applyThemeAttrs } from "../lib/themes";
@@ -98,6 +99,8 @@ interface AppStoreState {
   reorderQueue: (fromIndex: number, toIndex: number) => void;
   clearQueue: () => void;
   startRadioFromTrack: (track: Track) => Promise<void>;
+  /** Finds the uncensored version of a song, or goes back to its own. */
+  toggleOriginal: (track: Track) => Promise<void>;
   setQueueOpen: (open: boolean) => void;
   setEqOpen: (open: boolean) => void;
   setKaraokeOpen: (open: boolean) => void;
@@ -863,6 +866,34 @@ export const useAppStore = create<AppStoreState>((rawSet, get) => {
         : `Таймер сна: ${mode} мин`,
       "accent"
     );
+  },
+
+  toggleOriginal: async (track) => {
+    const isEn = get().settings.language === "en";
+    const say = get().pushToast;
+    const auto = get().settings.uncensored !== false;
+    if (knownOriginal(track.id, auto)) {
+      chooseOriginal(track.id, null);
+      say(isEn ? "Back to the regular version" : "Вернул обычную версию");
+    } else {
+      say(isEn ? "Looking for the uncensored version..." : "Ищу версию без цензуры...", "accent");
+      try {
+        const found = await api.findOriginal(track);
+        if (!found) {
+          say(isEn ? "No uncensored version found" : "Версия без цензуры не нашлась", "error");
+          return;
+        }
+        chooseOriginal(track.id, found.id);
+        say(isEn ? `Found: ${found.title}` : `Нашёл: ${found.title}`);
+      } catch (err) {
+        say(String(err), "error");
+        return;
+      }
+    }
+    // Playing now: go on from the same second in the other version.
+    if (get().playback.track?.id === track.id && get().playback.isPlaying) {
+      void api.playTrack(track, useProgressStore.getState().currentTime, true);
+    }
   },
 
   openContextMenu: (x, y, track) => set({ contextMenu: { x, y, track } }),

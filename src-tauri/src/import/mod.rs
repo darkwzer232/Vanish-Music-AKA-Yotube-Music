@@ -4,7 +4,7 @@
 //! SoundCloud: public tracks and sets by link, from the data their pages are rendered with (no
 //! sign-in). Spotify sign-in needs a developer Client ID (Spotify's rule for third-party apps).
 
-mod matcher;
+pub mod matcher;
 mod parsers;
 mod sources;
 pub(crate) mod tokens;

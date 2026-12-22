@@ -138,6 +138,8 @@ export interface AppSettings {
   syncKey?: string;
   autoplayRadio: boolean;
   normalizeVolume: boolean;
+  /** Play the explicit version of a song that has a clean one. On unless false. */
+  uncensored?: boolean;
   playbackRate: number;
   island: DynamicIslandConfig;
   hotkeys: HotkeysConfig;

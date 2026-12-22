@@ -29,6 +29,8 @@
     "allow-yt-search",
     "allow-yt-collection",
     "allow-yt-radio",
+    "allow-yt-explicit",
+    "allow-yt-original",
     "allow-yt-synced-playlists",
     "allow-yt-account",
     "allow-lyrics-fetch",

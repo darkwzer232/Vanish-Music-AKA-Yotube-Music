@@ -30,6 +30,8 @@ declare global {
       searchMusic: (query: string) => Promise<SearchResponse>;
       fetchCollection: (browseId: string, kind: string) => Promise<CollectionDetail>;
       fetchRadioMix: (videoId: string) => Promise<Track[]>;
+      /** The uncensored version of a song (explicit release or an old upload). */
+      findOriginal?: (track: Track) => Promise<Track | null>;
       syncYtmPlaylists: () => Promise<CustomPlaylist[]>;
       playTrack: (track: Track, startSec?: number, autoplay?: boolean) => Promise<void>;
       togglePlay: (wantPlaying?: boolean) => Promise<void>;
@@ -283,6 +285,7 @@ export const DEFAULT_SETTINGS: AppSettings = {
   githubRepo: "darkwzer232/Vanish-Music-AKA-Yotube-Music",
   autoplayRadio: true,
   normalizeVolume: true,
+  uncensored: true,
   playbackRate: 1.0,
   island: {
     enabled: true,
@@ -462,6 +465,10 @@ export const api = {
   async fetchRadioMix(videoId: string): Promise<Track[]> {
     if (!window.vanish) return PREVIEW_TRACKS;
     return window.vanish.fetchRadioMix(videoId);
+  },
+
+  async findOriginal(track: Track): Promise<Track | null> {
+    return (await window.vanish?.findOriginal?.(track)) ?? null;
   },
 
   async syncYtmPlaylists(): Promise<CustomPlaylist[]> {

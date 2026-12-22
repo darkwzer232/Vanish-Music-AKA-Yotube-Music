@@ -12,6 +12,7 @@
  * loads, and must load after window.vanish is set. Types only.
  */
 import { isMobile } from "./platform";
+import { knownOriginal, lookUp, videoFor } from "./originals";
 import { invoke } from "@tauri-apps/api/core";
 import { emit, emitTo, listen, type UnlistenFn } from "@tauri-apps/api/event";
 import { getCurrentWindow } from "@tauri-apps/api/window";
@@ -170,6 +171,7 @@ function initPlayer(): Promise<PlaybackState> {
       }
       return invoke<PlaybackState>("player_init", {
         track: last.track ?? null,
+        videoId: last.track ? knownOriginal(last.track.id, s.uncensored !== false) : null,
         positionSec: last.positionSec || 0,
         volume: last.volume || 75,
         rate: s.playbackRate || 1,
@@ -182,6 +184,11 @@ function initPlayer(): Promise<PlaybackState> {
   }
   return playerReady;
 }
+
+/** The explicit release of a song that has a clean one (originals.ts). */
+const findExplicit = async (track: Track) =>
+  invoke<Track | null>("yt_explicit", { language: (await readSettings()).language, track });
+let playSeq = 0;
 
 async function playerCall(cmd: string, args?: Record<string, unknown>): Promise<void> {
   await initPlayer();
@@ -382,7 +389,9 @@ function createApi(): VanishApi {
       return lib.playlists;
     },
 
+    findOriginal: async (track) => invoke("yt_original", { language: (await readSettings()).language, track }),
     async playTrack(track, startSec = 0, autoplay = true) {
+      const seq = ++playSeq;
       // History is shown in the Library, so it is broadcast; the disk write is coalesced with
       // the saveSession() that follows every track change.
       const lib = await changeLibrary(
@@ -395,7 +404,9 @@ function createApi(): VanishApi {
         { lazy: true }
       );
       const isFavorite = lib.favorites.some((f) => f.id === track.id);
-      await playerCall("player_play_track", { track, startSec, autoplay, isFavorite });
+      const videoId = await videoFor(track, (await readSettings()).uncensored !== false, findExplicit);
+      if (seq !== playSeq) return; // another song was started while this one was looked up
+      await playerCall("player_play_track", { track, videoId, startSec, autoplay, isFavorite });
     },
     togglePlay: (wantPlaying) => playerCall("player_toggle", { wantPlaying: wantPlaying ?? null }),
     seekTo: (seconds) => playerCall("player_seek", { seconds }),
@@ -428,6 +439,11 @@ function createApi(): VanishApi {
     syncUiMetadata: (meta) => playerCall("player_sync_meta", { meta }),
 
     async saveSession(queue: Track[], queueIndex: number) {
+      // Looked up ahead, so the next song starts without waiting.
+      const next = queue[queueIndex + 1];
+      if (next && isMainWindow()) {
+        void readSettings().then((s) => (s.uncensored !== false ? lookUp(next, findExplicit) : null));
+      }
       const pb = await invoke<PlaybackState>("player_state").catch(() => null);
       await changeLibrary(
         (lib) => {

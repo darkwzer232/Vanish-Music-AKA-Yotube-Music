@@ -5,8 +5,8 @@
 use serde::Serialize;
 use serde_json::Value;
 
-#[derive(Debug, Clone, Default, Serialize, PartialEq)]
-#[serde(rename_all = "camelCase")]
+#[derive(Debug, Clone, Default, Serialize, serde::Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase", default)]
 pub struct Track {
     pub id: String,
     pub title: String,
@@ -17,6 +17,9 @@ pub struct Track {
     pub year: Option<String>,
     pub duration_sec: u32,
     pub thumbnail: String,
+    /// Marked "E". Left out of the JSON when false: "not marked" is not "not explicit".
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub explicit: bool,
 }
 
 #[derive(Debug, Clone, Default, Serialize, PartialEq)]
@@ -191,6 +194,13 @@ fn menu_artist_id(r: &Value) -> Option<String> {
 
 // ───────────── items ─────────────
 
+/// The "E" badge.
+fn is_explicit(r: &Value) -> bool {
+    r.get("badges").and_then(Value::as_array).into_iter().flatten().any(|b| {
+        at(b, "/musicInlineBadgeRenderer/icon/iconType").as_str() == Some("MUSIC_EXPLICIT_BADGE")
+    })
+}
+
 pub fn parse_responsive_item(item: &Value) -> Option<ShelfItem> {
     let r = item.get("musicResponsiveListItemRenderer").unwrap_or(item);
     if r.get("musicItemRendererDisplayPolicy").and_then(Value::as_str) == Some("MUSIC_ITEM_RENDERER_DISPLAY_POLICY_GREY_OUT") {
@@ -264,7 +274,7 @@ pub fn parse_responsive_item(item: &Value) -> Option<ShelfItem> {
     if let Some(id) = video_id {
         let track = Track {
             id: id.clone(), title: title.clone(), artist, artist_id, album, album_id, year, duration_sec,
-            thumbnail: thumbnail.clone(),
+            thumbnail: thumbnail.clone(), explicit: is_explicit(r),
         };
         return Some(ShelfItem { id, item_type: "track".into(), title, subtitle, thumbnail, track: Some(track), ..Default::default() });
     }
@@ -533,6 +543,7 @@ pub fn parse_next_tracks(raw: &Value) -> Vec<Track> {
                                 artist,
                                 duration_sec: parse_duration(&runs_text(at(r, "/lengthText"))),
                                 thumbnail: best_thumbnail(r),
+                                explicit: is_explicit(r),
                                 ..Default::default()
                             });
                         }

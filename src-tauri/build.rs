@@ -20,6 +20,8 @@ const COMMANDS: &[&str] = &[
     "yt_search",
     "yt_collection",
     "yt_radio",
+    "yt_explicit",
+    "yt_original",
     "yt_synced_playlists",
     "yt_account",
     "lyrics_fetch",

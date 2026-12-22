@@ -5,12 +5,14 @@ import {
   ListEnd,
   ListPlus,
   Radio,
+  Mic,
   Heart,
   Link2,
   User,
   FolderPlus,
 } from "lucide-react";
 import { useAppStore } from "../store/useAppStore";
+import { knownOriginal } from "../lib/originals";
 import { useShallow } from "zustand/react/shallow";
 import { useT } from "../i18n/translations";
 
@@ -23,6 +25,7 @@ export const ContextMenu: React.FC = () => {
     playTrack,
     addToQueue,
     startRadioFromTrack,
+    toggleOriginal,
     toggleFavorite,
     addToPlaylist,
     openCollection,
@@ -36,6 +39,7 @@ export const ContextMenu: React.FC = () => {
       playTrack: s.playTrack,
       addToQueue: s.addToQueue,
       startRadioFromTrack: s.startRadioFromTrack,
+      toggleOriginal: s.toggleOriginal,
       toggleFavorite: s.toggleFavorite,
       addToPlaylist: s.addToPlaylist,
       openCollection: s.openCollection,
@@ -108,6 +112,16 @@ export const ContextMenu: React.FC = () => {
             }}
           >
             <Radio size={14} /> {t.startRadio}
+          </button>
+          <button
+            className="context-item"
+            onClick={() => {
+              void toggleOriginal(track);
+              closeContextMenu();
+            }}
+          >
+            <Mic size={14} />
+            {knownOriginal(track.id, settings.uncensored !== false) ? t.regularVersion : t.findUncensored}
           </button>
 
           <div className="context-sep" />

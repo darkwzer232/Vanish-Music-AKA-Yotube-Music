@@ -45,7 +45,7 @@ fn auth_header(cookies: &[(String, String)], now: u64) -> Option<String> {
     Some(parts.join(" "))
 }
 
-struct Api {
+pub struct Api {
     english: bool,
     cookies: Vec<(String, String)>,
 }
@@ -72,7 +72,7 @@ pub fn forget_cookies() {
 }
 
 impl Api {
-    fn new(app: &AppHandle, language: &str) -> Self {
+    pub fn new(app: &AppHandle, language: &str) -> Self {
         Self { english: language == "en", cookies: cached_cookies(app) }
     }
 
@@ -151,16 +151,46 @@ pub async fn search_tracks(app: &AppHandle, language: &str, query: &str) -> Resu
 
 /// YouTube Music's "Songs" search filter: official audio tracks only, no music videos or
 /// uploads, so titles and artists come clean ("Title", "Artist") instead of "Artist - Title (Video)".
-const SONGS_FILTER: &str = "EgWKAQIIAWoKEAkQBRAKEAMQBA==";
+pub const SONGS_FILTER: &str = "EgWKAQIIAWoKEAkQBRAKEAMQBA==";
+
+/// The "Videos" filter: music videos and listeners' uploads.
+pub const VIDEOS_FILTER: &str = "EgWKAQIQAWoKEAkQBRAKEAMQBA==";
 
 /// Songs-only search, for import matching.
 pub async fn search_songs(app: &AppHandle, language: &str, query: &str) -> Result<Vec<Track>, String> {
-    let q = query.trim();
-    if q.is_empty() {
-        return Ok(Vec::new());
+    Api::new(app, language).search_filtered(query, SONGS_FILTER).await
+}
+
+impl Api {
+    pub async fn search_filtered(&self, query: &str, filter: &str) -> Result<Vec<Track>, String> {
+        let q = query.trim();
+        if q.is_empty() {
+            return Ok(Vec::new());
+        }
+        Ok(parse::parse_search(q, &self.post("search", json!({ "query": q, "params": filter })).await?).tracks)
     }
-    let api = Api::new(app, language);
-    Ok(parse::parse_search(q, &api.post("search", json!({ "query": q, "params": SONGS_FILTER })).await?).tracks)
+
+    /// What the player endpoint says about a video.
+    pub async fn video_info(&self, video_id: &str) -> Result<Option<VideoInfo>, String> {
+        let raw = self.post("player", json!({ "videoId": video_id })).await?;
+        let text = |p: &str| raw.pointer(p).and_then(Value::as_str);
+        Ok(text("/microformat/microformatDataRenderer/uploadDate").map(|d| VideoInfo {
+            uploaded: d.to_string(),
+            by_listener: text("/videoDetails/musicVideoType") == Some("MUSIC_VIDEO_TYPE_UGC"),
+        }))
+    }
+
+    #[cfg(test)]
+    pub fn anonymous() -> Self {
+        Self { english: false, cookies: Vec::new() }
+    }
+}
+
+pub struct VideoInfo {
+    /// YYYY-MM-DD…
+    pub uploaded: String,
+    /// Uploaded by a listener, not by the artist or label.
+    pub by_listener: bool,
 }
 
 #[tauri::command]

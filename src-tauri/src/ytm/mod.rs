@@ -525,6 +525,7 @@ pub async fn player_init(
     app: AppHandle,
     player: State<'_, Player>,
     track: Option<Value>,
+    video_id: Option<String>,
     position_sec: f64,
     volume: f64,
     rate: f64,
@@ -543,7 +544,7 @@ pub async fn player_init(
         s.ctl.normalize = normalize;
         s.eq = equalizer;
         s.english = language == "en";
-        let id = track.as_ref().and_then(|t| t.get("id")).and_then(Value::as_str).map(str::to_owned);
+        let id = video_id.or_else(|| track.as_ref().and_then(|t| t.get("id")).and_then(Value::as_str).map(str::to_owned));
         if let Some(id) = &id {
             s.ctl.pending = Some(control::PendingTrack { video_id: id.clone(), start_sec: position_sec, autoplay: false });
         }
@@ -580,11 +581,16 @@ pub async fn player_play_track(
     app: AppHandle,
     player: State<'_, Player>,
     track: Value,
+    // The uncensored version to play instead; the track stays the one in the library.
+    video_id: Option<String>,
     start_sec: f64,
     autoplay: bool,
     is_favorite: bool,
 ) -> Result<(), String> {
-    let id = track.get("id").and_then(Value::as_str).ok_or("track without id")?.to_owned();
+    let id = match video_id {
+        Some(v) => v,
+        None => track.get("id").and_then(Value::as_str).ok_or("track without id")?.to_owned(),
+    };
     let start = if start_sec.is_finite() { start_sec.max(0.0) } else { 0.0 };
     let call = {
         let mut s = player.lock();

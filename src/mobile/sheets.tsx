@@ -10,11 +10,13 @@ import {
   ListPlus,
   ListX,
   Radio,
+  Mic,
   Share2,
   RotateCcw,
   User,
   X,
 } from "lucide-react";
+import { knownOriginal } from "../lib/originals";
 import { useAppStore } from "../store/useAppStore";
 import type { AppSettings, Track } from "../types/music";
 import { BottomSheet, SheetItem } from "./BottomSheet";
@@ -108,6 +110,11 @@ export const TrackActionsSheet: React.FC = () => {
           <SheetItem icon={<ListPlus size={20} />} label={t.playNext} onClick={run(() => st().addToQueue(track, true))} />
           <SheetItem icon={<ListEnd size={20} />} label={t.addToQueue} onClick={run(() => st().addToQueue(track, false))} />
           <SheetItem icon={<Radio size={20} />} label={t.startRadio} onClick={run(() => void st().startRadioFromTrack(track))} />
+          <SheetItem
+            icon={<Mic size={20} />}
+            label={knownOriginal(track.id, st().settings.uncensored !== false) ? t.regularVersion : t.findUncensored}
+            onClick={run(() => void st().toggleOriginal(track))}
+          />
           <SheetItem
             icon={<Heart size={20} fill={isFav ? "currentColor" : "none"} />}
             label={isFav ? t.removeFavorite : t.toggleFavorite}

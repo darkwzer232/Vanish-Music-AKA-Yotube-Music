@@ -12,6 +12,7 @@ mod island;
 mod loopback;
 mod lyrics;
 mod notify;
+mod originals;
 #[cfg(windows)]
 mod smtc;
 mod store;
@@ -103,6 +104,8 @@ pub fn run() {
             innertube::yt_search,
             innertube::yt_collection,
             innertube::yt_radio,
+            originals::yt_explicit,
+            originals::yt_original,
             innertube::yt_synced_playlists,
             innertube::yt_account,
             lyrics::lyrics_fetch,
