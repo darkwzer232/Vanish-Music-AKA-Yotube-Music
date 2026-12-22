@@ -4,6 +4,8 @@ import { useAppStore } from "../store/useAppStore";
 import { useProgressStore } from "../store/useProgressStore";
 import { Img } from "./components";
 import { useSmoothProgress } from "./progress";
+import { RoomChip } from "../social/RoomChip";
+import { useSocial } from "../social/social";
 
 /** Docked above the bottom nav. Tap or swipe up opens the full player. */
 export const MiniPlayer: React.FC<{ onOpen: () => void }> = ({ onOpen }) => {
@@ -12,6 +14,7 @@ export const MiniPlayer: React.FC<{ onOpen: () => void }> = ({ onOpen }) => {
   const nextTrack = useAppStore((s) => s.nextTrack);
   const isPlaying = useProgressStore((s) => s.isPlaying);
   const isBuffering = useProgressStore((s) => s.isBuffering);
+  const inRoom = useSocial((s) => Boolean(s.room));
   const barRef = useRef<HTMLDivElement | null>(null);
   const startY = useRef<number | null>(null);
 
@@ -20,7 +23,13 @@ export const MiniPlayer: React.FC<{ onOpen: () => void }> = ({ onOpen }) => {
     if (el) el.style.transform = `scaleX(${duration > 0 ? Math.min(1, time / duration) : 0})`;
   }, !!track);
 
-  if (!track) return null;
+  if (!track) {
+    return inRoom ? (
+      <div className="m-mini">
+        <RoomChip />
+      </div>
+    ) : null;
+  }
 
   return (
     <div
@@ -44,6 +53,7 @@ export const MiniPlayer: React.FC<{ onOpen: () => void }> = ({ onOpen }) => {
       <div className="m-mini-text">
         <div className="m-mini-title">{track.title}</div>
         <div className="m-mini-sub">{track.artist}</div>
+        <RoomChip />
       </div>
       <button
         className="m-icon-btn"

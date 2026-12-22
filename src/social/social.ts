@@ -8,9 +8,10 @@ import { createClient, type RealtimeChannel, type SupabaseClient } from "@supaba
 import { invoke } from "@tauri-apps/api/core";
 import { create } from "zustand";
 import { isTauri } from "../lib/tauriVanish";
-import { useAppStore } from "../store/useAppStore";
+import { setTrackEndGuard, useAppStore } from "../store/useAppStore";
 import { useProgressStore } from "../store/useProgressStore";
 import type { Track } from "../types/music";
+import { DRIFT_SEC, guestStep, HOST_LOST_MS, HostClock, nextLead, PositionClock, SETTLE_MS } from "./roomSync";
 
 interface Session {
   url: string;
@@ -62,6 +63,11 @@ interface RoomState {
   code: string;
   host: boolean;
   members: RoomMember[];
+  /** Who leads the room; kept after the host drops out. */
+  hostName: string;
+  hostOnline: boolean;
+  /** This guest paused on its own: the room goes on without it until it plays again. */
+  held: boolean;
 }
 
 /** What the host broadcasts: enough for a guest to land on the same second. */
@@ -70,6 +76,9 @@ interface PlayState {
   positionSec: number;
   playing: boolean;
   sentAt: number;
+  /** Since 2.0.15. */
+  rate?: number;
+  name?: string;
 }
 
 type Status = "off" | "signed-out" | "loading" | "ready" | "no-schema" | "error";
@@ -117,20 +126,18 @@ export function normalizeRoomCode(typed: string): string | null {
   return ROOM_CODE.test(code) ? code : null;
 }
 
-/** Seconds a guest may drift from the host before it seeks. */
-export const DRIFT_SEC = 2.5;
 
 /** Where a guest should be, given the host's state and when it was sent. */
 export function targetPosition(state: PlayState, now: number): number {
   if (!state.playing) return state.positionSec;
-  return state.positionSec + Math.max(0, now - state.sentAt) / 1000;
+  return state.positionSec + (Math.max(0, now - state.sentAt) / 1000) * (state.rate ?? 1);
 }
 
 let client: SupabaseClient | null = null;
 let session: Session | null = null;
 let rowsChannel: RealtimeChannel | null = null;
 let roomChannel: RealtimeChannel | null = null;
-let stopHostSync: (() => void) | null = null;
+let stopRoomSync: (() => void) | null = null;
 let stopPresence: (() => void) | null = null;
 
 const friendlyError = (e: unknown): string => {
@@ -144,16 +151,30 @@ const friendlyError = (e: unknown): string => {
   return msg;
 };
 
+const position = new PositionClock();
+useProgressStore.subscribe((p, prev) => {
+  if (p.currentTime !== prev.currentTime) position.report(p.currentTime, Date.now());
+});
+
+function livePosition(): number {
+  const p = useProgressStore.getState();
+  return position.now(Date.now(), p.isPlaying && !p.isBuffering, useAppStore.getState().playback.playbackRate || 1);
+}
+
 function snapshot(): PlayState {
   const app = useAppStore.getState();
-  const progress = useProgressStore.getState();
   return {
     track: app.playback.track ?? null,
-    positionSec: progress.currentTime,
-    playing: progress.isPlaying,
+    positionSec: livePosition(),
+    playing: useProgressStore.getState().isPlaying,
     sentAt: Date.now(),
+    rate: app.playback.playbackRate || 1,
+    name: myName(),
   };
 }
+
+const myName = () => useSocial.getState().me?.name || session?.email.split("@")[0] || "Я";
+const cleanName = (v: unknown) => (typeof v === "string" ? v.trim().slice(0, 40) : "");
 
 const VIDEO_ID = /^[A-Za-z0-9_-]{11}$/;
 const ART_HOST = /^https:\/\/([a-z0-9-]+\.)*(ytimg\.com|googleusercontent\.com|ggpht\.com|sndcdn\.com)\//i;
@@ -179,20 +200,22 @@ export function safeTrack(raw: unknown): Track | null {
   };
 }
 
-async function applyHostState(state: PlayState) {
-  const app = useAppStore.getState();
-  const local = useProgressStore.getState();
-  const track = safeTrack(state.track);
-  if (!track) return;
-  state = { ...state, track };
-  const want = targetPosition(state, Date.now());
-  if (app.playback.track?.id !== track.id) {
-    await app.playTrack(track, [track], want);
-    if (!state.playing) await useAppStore.getState().togglePlay();
-    return;
-  }
-  if (Math.abs(local.currentTime - want) > DRIFT_SEC) await app.seekTo(want);
-  if (local.isPlaying !== state.playing) await app.togglePlay();
+/** A broadcast from the host, checked: another client may send anything. */
+function cleanState(raw: unknown): PlayState | null {
+  if (!raw || typeof raw !== "object") return null;
+  const r = raw as Record<string, unknown>;
+  const positionSec = Number(r.positionSec);
+  const sentAt = Number(r.sentAt);
+  if (!Number.isFinite(positionSec) || positionSec < 0 || !Number.isFinite(sentAt)) return null;
+  const rate = Number(r.rate);
+  return {
+    track: safeTrack(r.track),
+    positionSec,
+    playing: r.playing === true,
+    sentAt,
+    rate: rate >= 0.5 && rate <= 2 ? rate : 1,
+    name: cleanName(r.name),
+  };
 }
 
 export const useSocial = create<SocialState>((set, get) => ({
@@ -369,8 +392,8 @@ export const useSocial = create<SocialState>((set, get) => ({
   },
 
   leaveRoom: async () => {
-    stopHostSync?.();
-    stopHostSync = null;
+    stopRoomSync?.();
+    stopRoomSync = null;
     if (roomChannel && client) await client.removeChannel(roomChannel);
     roomChannel = null;
     if (get().room) set({ room: null });
@@ -395,14 +418,18 @@ async function enterRoom(code: string, host: boolean) {
   if (!client || !session) throw new Error("Сначала войдите в синхронизацию");
   await st.leaveRoom();
   const me = session.userId;
-  const name = st.me?.name || session.email.split("@")[0] || "Я";
+  const name = myName();
   const ch = client.channel(`room:${code}`, {
     config: { private: true, broadcast: { self: false }, presence: { key: me } },
   });
   roomChannel = ch;
-  ch.on("broadcast", { event: "state" }, ({ payload }) => {
-    if (!useSocial.getState().room?.host) void applyHostState(payload as PlayState);
-  })
+  const guest = host ? null : guestSync(ch, me);
+  ch.on("broadcast", { event: "state" }, ({ payload }) => guest?.state(payload))
+    .on("broadcast", { event: "pong" }, ({ payload }) => guest?.pong(payload))
+    .on("broadcast", { event: "ping" }, ({ payload }) => {
+      const p = payload as { from?: unknown; at?: unknown };
+      if (host) void ch.send({ type: "broadcast", event: "pong", payload: { to: p?.from, at: p?.at, hostAt: Date.now() } });
+    })
     .on("broadcast", { event: "hello" }, () => {
       if (useSocial.getState().room?.host) void ch.send({ type: "broadcast", event: "state", payload: snapshot() });
     })
@@ -410,9 +437,12 @@ async function enterRoom(code: string, host: boolean) {
       const members: RoomMember[] = [];
       for (const [id, metas] of Object.entries(ch.presenceState<{ name: string; host: boolean }>())) {
         const meta = metas[0];
-        if (meta) members.push({ id, name: meta.name, host: meta.host });
+        if (meta) members.push({ id, name: cleanName(meta.name) || "Без имени", host: meta.host === true });
       }
-      useSocial.setState((s) => (s.room ? { room: { ...s.room, members } } : s));
+      const lead = members.find((m) => m.host);
+      useSocial.setState((s) =>
+        s.room ? { room: { ...s.room, members, hostName: lead?.name || s.room.hostName, hostOnline: Boolean(lead) } } : s
+      );
     });
 
   await new Promise<void>((resolve, reject) => {
@@ -428,9 +458,13 @@ async function enterRoom(code: string, host: boolean) {
     });
   });
   await ch.track({ name, host });
-  useSocial.setState({ room: { code, host, members: [] } });
-  if (host) stopHostSync = startHostSync(ch);
-  else await ch.send({ type: "broadcast", event: "hello", payload: {} });
+  useSocial.setState({ room: { code, host, members: [], hostName: host ? name : "", hostOnline: host, held: false } });
+  if (guest) {
+    stopRoomSync = guest.start();
+    await ch.send({ type: "broadcast", event: "hello", payload: {} });
+  } else {
+    stopRoomSync = startHostSync(ch);
+  }
   void publishNowPlaying();
 }
 
@@ -440,8 +474,8 @@ function startHostSync(ch: RealtimeChannel): () => void {
   let last = snapshot();
   const unsub = useProgressStore.subscribe((p) => {
     const now = snapshot();
-    const jumped = Math.abs(p.currentTime - targetPosition(last, Date.now())) > DRIFT_SEC;
-    if (now.track?.id !== last.track?.id || now.playing !== last.playing || jumped) {
+    const jumped = !p.isBuffering && Math.abs(now.positionSec - targetPosition(last, Date.now())) > DRIFT_SEC;
+    if (now.track?.id !== last.track?.id || now.playing !== last.playing || now.rate !== last.rate || jumped) {
       last = now;
       send();
     }
@@ -454,6 +488,107 @@ function startHostSync(ch: RealtimeChannel): () => void {
   return () => {
     unsub();
     clearInterval(timer);
+  };
+}
+
+/**
+ * Guest: keep our player where the host is. The host's state says where it was at a moment of
+ * its own clock; once a second we work out where it is now and correct only a real difference.
+ */
+export function guestSync(ch: Pick<RealtimeChannel, "send">, me: string) {
+  const clock = new HostClock();
+  let host: PlayState | null = null;
+  let heardAt = 0;
+  let movedAt = 0;
+  let touchedAt = 0;
+  let lead = 0.3;
+  let learn = false;
+
+  const want = () => (host ? targetPosition(host, Date.now() + clock.offset) : 0);
+  const fresh = () => Date.now() - heardAt < HOST_LOST_MS;
+  const setHeld = (held: boolean) =>
+    useSocial.setState((s) => (s.room && s.room.held !== held ? { room: { ...s.room, held } } : s));
+
+  const step = () => {
+    const room = useSocial.getState().room;
+    if (!room || !host?.track || !fresh()) return;
+    const app = useAppStore.getState();
+    const p = useProgressStore.getState();
+    const track = host.track;
+    const since = Date.now() - movedAt;
+    if (learn && since >= SETTLE_MS && p.isPlaying && !p.isBuffering && host.playing) {
+      learn = false;
+      lead = nextLead(lead, livePosition(), want());
+    }
+    const act = guestStep({
+      sameTrack: app.playback.track?.id === track.id,
+      hostPlaying: host.playing,
+      want: want(),
+      duration: p.duration,
+      playing: p.isPlaying,
+      buffering: p.isBuffering,
+      position: livePosition(),
+      held: room.held,
+      sinceMoveMs: since,
+      lead,
+    });
+    if (act.do === "none") return;
+    touchedAt = Date.now();
+    if (act.do === "load" || act.do === "seek") {
+      movedAt = touchedAt;
+      learn = host.playing;
+    }
+    if (act.do === "load") {
+      const paused = !host.playing;
+      void app.playTrack(track, [track], act.at).then(() => (paused ? useAppStore.getState().togglePlay() : undefined));
+    } else if (act.do === "seek") void app.seekTo(act.at);
+    else void app.togglePlay();
+    const rate = host.rate ?? 1;
+    if (Math.abs((app.playback.playbackRate || 1) - rate) > 0.01) void app.setPlaybackRate(rate);
+  };
+
+  return {
+    state(raw: unknown) {
+      const next = cleanState(raw);
+      if (!next) return;
+      heardAt = Date.now();
+      clock.message(next.sentAt, heardAt);
+      host = next;
+      if (next.name) {
+        const hostName = next.name;
+        useSocial.setState((s) => (s.room && s.room.hostName !== hostName ? { room: { ...s.room, hostName } } : s));
+      }
+      step();
+    },
+    pong(raw: unknown) {
+      const p = raw as { to?: unknown; at?: unknown; hostAt?: unknown } | null;
+      if (p?.to === me) clock.pong(Number(p.at), Number(p.hostAt), Date.now());
+    },
+    start(): () => void {
+      const ping = () => void ch.send({ type: "broadcast", event: "ping", payload: { from: me, at: Date.now() } });
+      const first = [0, 400, 800, 1200, 1600].map((ms) => setTimeout(ping, ms));
+      const pings = setInterval(ping, 20_000);
+      const steps = setInterval(step, 1000);
+      // The guest (or a phone call) paused: do not start the music again behind their back.
+      const unsub = useProgressStore.subscribe((p, prev) => {
+        if (p.isPlaying === prev.isPlaying || !host) return;
+        if (p.isPlaying) {
+          setHeld(false);
+          return;
+        }
+        const ended = p.duration > 0 && p.currentTime > p.duration - 2;
+        if (host.playing && !ended && !p.isBuffering && Date.now() - touchedAt > 1500) setHeld(true);
+      });
+      // The host picks the next track: our own queue and radio stay out of it.
+      setTrackEndGuard(() => Boolean(host) && fresh());
+      return () => {
+        first.forEach(clearTimeout);
+        clearInterval(pings);
+        clearInterval(steps);
+        unsub();
+        setTrackEndGuard(null);
+      };
+    },
   };
 }
 

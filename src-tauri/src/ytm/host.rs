@@ -258,6 +258,9 @@ mod imp {
         loads: u64,
         #[serde(default)]
         actions: Vec<String>,
+        /// What else uses the sound: "call", "music" or "".
+        #[serde(default)]
+        audio: String,
     }
 
     /// Updates the media notification when something it shows changed: track, play/pause,
@@ -309,6 +312,7 @@ mod imp {
         let (app, on_ready, on_media) = (app.clone(), spec.on_ready, spec.on_media);
         std::thread::spawn(move || {
             let mut seen = 0;
+            let mut audio = String::new();
             loop {
                 // Fast while playing (notification buttons, page loads), slower when paused.
                 let playing = host(&app)
@@ -318,6 +322,10 @@ mod imp {
                 let Some(st) = call::<PageState>(&app, "state", json!({})) else { continue };
                 for a in &st.actions {
                     on_media(&app, a);
+                }
+                if st.audio != audio {
+                    on_media(&app, &format!("audio:{}", st.audio));
+                    audio = st.audio.clone();
                 }
                 let Ok(url) = Url::parse(&st.url) else { continue };
                 if let Some(h) = host(&app) {

@@ -19,6 +19,8 @@ pub struct Snapshot {
     pub is_playing: bool,
     pub is_buffering: bool,
     pub paused: bool,
+    /// Paused by the system (a call, another app's sound), not by a script on the page.
+    pub system_pause: bool,
     pub ended: bool,
     pub ad_skipped: bool,
     pub ads_hit: u32,
@@ -44,6 +46,8 @@ pub enum Action {
     Pause,
     /// The page paused on its own while the user wants music: resume.
     Resume,
+    /// The system took the sound away: release the audio output and wait.
+    Release,
     /// The Web Audio graph is missing (new <video> element): attach the EQ.
     ApplyEq,
     /// The expected track finished (or YTM autoplayed another one): go to the next track.
@@ -53,6 +57,33 @@ pub enum Action {
     /// Ads stripped or skipped since the last tick.
     AdsBlocked(u32),
 }
+
+/// What else uses the phone's sound (Android; see YtmHostPlugin.state).
+#[derive(Debug, Clone, Copy, PartialEq, Default)]
+pub enum OtherAudio {
+    #[default]
+    None,
+    Music,
+    Call,
+}
+
+/// The system paused us. Pressing play again right away would take the sound back from the
+/// call or the video, they would take it back from us, and so on.
+#[derive(Debug, Clone, Copy)]
+struct Interruption {
+    since_ms: u64,
+    call: bool,
+    other: bool,
+}
+
+/// Quiet for this long after a call: it is over.
+const CALL_OVER_MS: u64 = 2000;
+/// Our own sound may still be reported as playing for this long after the pause.
+const OWN_TAIL_MS: u64 = 4000;
+/// Nobody else made a sound for this long: the pause was not about another app.
+const NOBODY_MS: u64 = 8000;
+/// Such a guess is made at most this often.
+const GUESS_EVERY_MS: u64 = 600_000;
 
 pub struct Controller {
     pub volume: u8,
@@ -70,6 +101,12 @@ pub struct Controller {
     last_seek_target: f64,
     last_ended_key: String,
     last_switch_ms: u64,
+    /// Android: the system may pause us (audio focus). Desktop has no such thing.
+    pub interruptible: bool,
+    interruption: Option<Interruption>,
+    other_audio: OtherAudio,
+    other_since_ms: u64,
+    last_guess_ms: Option<u64>,
 }
 
 impl Default for Controller {
@@ -89,12 +126,18 @@ impl Default for Controller {
             last_seek_target: 0.0,
             last_ended_key: String::new(),
             last_switch_ms: 0,
+            interruptible: cfg!(mobile),
+            interruption: None,
+            other_audio: OtherAudio::None,
+            other_since_ms: 0,
+            last_guess_ms: None,
         }
     }
 }
 
 impl Controller {
     pub fn on_play_track(&mut self, video_id: &str, start_sec: f64, autoplay: bool, now: u64) {
+        self.interruption = None;
         self.confirmed.clear();
         self.last_ended_key.clear();
         self.unexpected_pause_ticks = 0;
@@ -103,7 +146,46 @@ impl Controller {
         self.pending = Some(PendingTrack { video_id: video_id.to_string(), start_sec, autoplay });
     }
 
+    pub fn on_other_audio(&mut self, other: OtherAudio, now: u64) {
+        if other != self.other_audio {
+            self.other_audio = other;
+            self.other_since_ms = now;
+        }
+    }
+
+    /// While interrupted: wait. The page starts again by itself when the system gives the sound
+    /// back; after a call we also do it, in case it did not. After another app's music or video
+    /// the user presses play.
+    fn wait_out(&mut self, now: u64) -> Option<Action> {
+        let mut i = self.interruption?;
+        match self.other_audio {
+            OtherAudio::Call => i.call = true,
+            // Our own sound counts as "music" until its output has run dry.
+            OtherAudio::Music if now.saturating_sub(i.since_ms) >= OWN_TAIL_MS => i.other = true,
+            _ => {}
+        }
+        self.interruption = Some(i);
+        if self.other_audio != OtherAudio::None {
+            return None;
+        }
+        let quiet = now.saturating_sub(self.other_since_ms.max(i.since_ms));
+        let guess = !i.call
+            && !i.other
+            && quiet >= NOBODY_MS
+            && self.last_guess_ms.is_none_or(|t| now.saturating_sub(t) > GUESS_EVERY_MS);
+        if guess {
+            self.last_guess_ms = Some(now);
+        }
+        if guess || (i.call && quiet >= CALL_OVER_MS) {
+            self.interruption = None;
+            self.last_toggle_ms = now;
+            return Some(Action::Resume);
+        }
+        None
+    }
+
     pub fn on_play(&mut self, now: u64) {
+        self.interruption = None;
         self.playing = true;
         self.last_toggle_ms = now;
         self.unexpected_pause_ticks = 0;
@@ -113,6 +195,7 @@ impl Controller {
     }
 
     pub fn on_pause(&mut self, now: u64) {
+        self.interruption = None;
         self.playing = false;
         self.last_toggle_ms = now;
         self.unexpected_pause_ticks = 0;
@@ -168,7 +251,17 @@ impl Controller {
 
         // Watchdog: the user wants music, the track has not ended, yet the page paused.
         let switching = now.saturating_sub(self.last_switch_ms) < 2500;
-        if self.playing
+        let settled = !switching && now.saturating_sub(self.last_toggle_ms) >= 1100;
+        if !snap.paused || snap.ended {
+            self.interruption = None;
+        }
+        if self.interruption.is_some() {
+            actions.extend(self.wait_out(now));
+        } else if self.interruptible && self.playing && snap.system_pause && snap.paused && !snap.ended && settled {
+            self.interruption = Some(Interruption { since_ms: now, call: false, other: false });
+            self.unexpected_pause_ticks = 0;
+            actions.push(Action::Release);
+        } else if self.playing
             && !snap.ended
             && !snap.ad_skipped
             && snap.paused
@@ -191,7 +284,9 @@ impl Controller {
             snap.current_time
         };
         let is_buffering = snap.is_buffering || (self.playing && !snap.ended && snap.paused && switching);
-        let is_playing = if just_toggled {
+        let is_playing = if self.interruption.is_some() {
+            false
+        } else if just_toggled {
             self.playing
         } else {
             self.playing && (snap.is_playing || (!snap.ended && snap.paused && self.unexpected_pause_ticks < 3))
@@ -308,6 +403,82 @@ mod tests {
         let paused = Snapshot { paused: true, ..snap("abc") };
         assert!(!c.on_snapshot(&paused, 5000).1.contains(&Action::Resume));
         assert!(c.on_snapshot(&paused, 5450).1.contains(&Action::Resume));
+    }
+
+    /// Plays "abc", then the system pauses it at 10 000 ms.
+    fn interrupted() -> (Controller, Snapshot) {
+        let mut c = Controller { interruptible: true, ..Default::default() };
+        c.on_play_track("abc", 0.0, true, 0);
+        c.on_snapshot(&Snapshot { is_playing: true, ..snap("abc") }, 5000);
+        let taken = Snapshot { paused: true, system_pause: true, ..snap("abc") };
+        let (t, actions) = c.on_snapshot(&taken, 10_000);
+        assert_eq!(actions, vec![Action::Release]);
+        assert!(!t.is_playing);
+        (c, taken)
+    }
+
+    fn resumes(c: &mut Controller, s: &Snapshot, from: u64, to: u64) -> bool {
+        (from..to).step_by(450).any(|t| c.on_snapshot(s, t).1.contains(&Action::Resume))
+    }
+
+    #[test]
+    fn a_video_in_another_app_keeps_the_sound() {
+        let (mut c, taken) = interrupted();
+        c.on_other_audio(OtherAudio::Music, 12_000);
+        assert!(!resumes(&mut c, &taken, 12_000, 60_000));
+        c.on_other_audio(OtherAudio::None, 60_000);
+        assert!(!resumes(&mut c, &taken, 60_000, 200_000));
+        c.on_play(200_000);
+        assert!(c.on_snapshot(&Snapshot { is_playing: true, ..snap("abc") }, 201_000).0.is_playing);
+    }
+
+    #[test]
+    fn music_returns_once_after_a_call() {
+        let (mut c, taken) = interrupted();
+        c.on_other_audio(OtherAudio::Call, 10_500);
+        assert!(!resumes(&mut c, &taken, 10_500, 90_000));
+        c.on_other_audio(OtherAudio::None, 90_000);
+        assert!(!resumes(&mut c, &taken, 90_000, 91_900));
+        assert!(resumes(&mut c, &taken, 92_000, 93_000));
+    }
+
+    #[test]
+    fn our_own_fading_sound_is_not_another_app() {
+        let mut c = Controller { interruptible: true, ..Default::default() };
+        c.on_other_audio(OtherAudio::Music, 1000);
+        c.on_play_track("abc", 0.0, true, 0);
+        c.on_snapshot(&Snapshot { is_playing: true, ..snap("abc") }, 5000);
+        let taken = Snapshot { paused: true, system_pause: true, ..snap("abc") };
+        c.on_snapshot(&taken, 10_000);
+        assert!(!resumes(&mut c, &taken, 10_450, 11_500));
+        c.on_other_audio(OtherAudio::None, 11_500);
+        assert!(resumes(&mut c, &taken, 19_500, 20_500));
+    }
+
+    #[test]
+    fn the_system_giving_the_sound_back_is_not_fought() {
+        let (mut c, _) = interrupted();
+        let (t, actions) = c.on_snapshot(&Snapshot { is_playing: true, ..snap("abc") }, 13_000);
+        assert!(t.is_playing);
+        assert!(actions.is_empty());
+    }
+
+    #[test]
+    fn a_pause_by_the_user_during_a_call_stays() {
+        let (mut c, taken) = interrupted();
+        c.on_other_audio(OtherAudio::Call, 10_500);
+        c.on_pause(20_000);
+        c.on_other_audio(OtherAudio::None, 30_000);
+        assert!(!resumes(&mut c, &taken, 30_000, 60_000));
+    }
+
+    #[test]
+    fn a_system_pause_with_nobody_else_playing_is_retried_only_once() {
+        let (mut c, taken) = interrupted();
+        assert!(!resumes(&mut c, &taken, 10_450, 17_900));
+        assert!(resumes(&mut c, &taken, 18_000, 19_000));
+        c.on_snapshot(&Snapshot { is_playing: true, ..snap("abc") }, 20_000);
+        assert!(!resumes(&mut c, &taken, 22_000, 120_000));
     }
 
     #[test]

@@ -56,6 +56,25 @@
     return r;
   };
 
+  // Who paused the video? The page (our pause(), its own dialogs) calls pause(); the system
+  // (Android: a phone call, another app's sound) stops the element without any call.
+  const nativePause = HTMLMediaElement.prototype.pause;
+  HTMLMediaElement.prototype.pause = function () {
+    if (!this.paused) this.__vanishPagePause = true;
+    return nativePause.call(this);
+  };
+  document.addEventListener(
+    "pause",
+    (e) => {
+      const el = e.target;
+      const byPage = el.__vanishPagePause;
+      el.__vanishPagePause = false;
+      window.__VANISH_SYS_PAUSE__ = !byPage && !el.ended && el.isConnected && el.paused;
+    },
+    true
+  );
+  document.addEventListener("play", () => (window.__VANISH_SYS_PAUSE__ = false), true);
+
   const player = () => document.querySelector("#movie_player");
   const video = () => document.querySelector("video.html5-main-video") || document.querySelector("video");
   const isAd = () => {
@@ -199,6 +218,12 @@
       if (!v || v.ended) return;
       youThere();
       api.play(vol, muted);
+    },
+
+    /** Interrupted by another app: let go of the sound output, so it is silent for real. */
+    release() {
+      const ctx = window.__vanishAudioCtx;
+      if (ctx && ctx.state === "running") ctx.suspend().catch(() => {});
     },
 
     seek(target, wantPlaying) {
@@ -494,6 +519,7 @@
       return {
         currentTime, duration, isPlaying, isBuffering, paused: Boolean(v.paused), ended, adSkipped, adsHit,
         videoId, hasEq: Boolean(g), liveSpectrum, mediaActions,
+        systemPause: Boolean(window.__VANISH_SYS_PAUSE__) && Boolean(v.paused),
       };
     },
   };

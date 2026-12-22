@@ -5,12 +5,15 @@ import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.PendingIntent
 import android.app.Service
+import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
+import android.content.IntentFilter
 import android.content.pm.ServiceInfo
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.graphics.drawable.Icon
+import android.media.AudioManager
 import android.media.MediaMetadata
 import android.media.session.MediaSession
 import android.media.session.PlaybackState
@@ -216,13 +219,20 @@ class MediaService : Service() {
 
   override fun onBind(intent: Intent?): IBinder? = null
 
+  /** Headphones unplugged or Bluetooth gone: pause instead of playing out loud. */
+  private val noisy = object : BroadcastReceiver() {
+    override fun onReceive(ctx: Context, intent: Intent) { actions.add("pause") }
+  }
+
   override fun onCreate() {
     super.onCreate()
     running = true
+    registerReceiver(noisy, IntentFilter(AudioManager.ACTION_AUDIO_BECOMING_NOISY))
   }
 
   override fun onDestroy() {
     running = false
+    runCatching { unregisterReceiver(noisy) }
     super.onDestroy()
   }
 

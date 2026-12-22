@@ -3,6 +3,7 @@ package com.vanishsound.app
 import android.annotation.SuppressLint
 import android.app.Activity
 import android.graphics.Bitmap
+import android.media.AudioManager
 import android.view.View
 import android.view.ViewGroup
 import android.webkit.CookieManager
@@ -239,7 +240,21 @@ class YtmHostPlugin(private val activity: Activity) : Plugin(activity) {
       val pressed = JSArray()
       while (true) pressed.put(MediaService.actions.poll() ?: break)
       put("actions", pressed)
+      put("audio", otherAudio())
     })
+  }
+
+  /**
+   * What else uses the sound right now. "music" counts our own sound too, so Rust looks at it only
+   * while the system holds us paused (control.rs, Interruption). Needs no permission.
+   */
+  private fun otherAudio(): String {
+    val am = activity.getSystemService(AudioManager::class.java) ?: return ""
+    return when {
+      am.mode != AudioManager.MODE_NORMAL -> "call"
+      am.isMusicActive -> "music"
+      else -> ""
+    }
   }
 
   /** The media notification; it also keeps the app playing with the screen off. */

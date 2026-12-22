@@ -31,6 +31,7 @@ import { Artwork } from "./Artwork";
 import { ScrubBar } from "./ScrubBar";
 import { isMobile } from "../lib/platform";
 import { useDismiss } from "../lib/useDismiss";
+import { RoomChip } from "../social/RoomChip";
 
 export const PlayerBar: React.FC = () => {
   const {
@@ -163,6 +164,7 @@ export const PlayerBar: React.FC = () => {
                 {track.artist}
                 {track.year ? ` · ${track.year}` : ""}
               </div>
+              <RoomChip />
             </div>
             <motion.button
               whileTap={{ scale: 0.78 }}
@@ -183,6 +185,7 @@ export const PlayerBar: React.FC = () => {
                 {t.nothingPlaying}
               </div>
               <div className="item-sub">{t.nothingPlayingSub}</div>
+              <RoomChip />
             </div>
           </div>
         )}

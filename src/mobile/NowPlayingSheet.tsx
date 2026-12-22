@@ -25,6 +25,7 @@ import { Img } from "./components";
 import { useSmoothProgress } from "./progress";
 import { useBackLayer } from "./backStack";
 import { useStrings } from "./strings";
+import { RoomChip } from "../social/RoomChip";
 
 interface Props {
   open: boolean;
@@ -128,6 +129,7 @@ const PlayerBody: React.FC<Props> = ({ onClose, lyricsMode, setLyricsMode, onQue
           >
             {track?.artist ?? t.nothingPlayingSub}
           </div>
+          <RoomChip />
         </div>
         <button
           className={`m-icon-btn m-like ${isFav ? "on" : ""}`}

@@ -173,16 +173,20 @@ function RoomPanel() {
       <section className="soc-room live" aria-label="Комната">
         <div className="soc-room-top">
           <Radio size={16} />
-          <span className="soc-room-title">{room.host ? "Вы ведёте комнату" : "Вы в комнате"}</span>
+          <span className="soc-room-title">{room.host ? `Ведёте вы: ${room.hostName}` : `Ведёт: ${room.hostName || "подключение…"}`}</span>
           <span className="soc-mono soc-room-code">{room.code}</span>
         </div>
         <p className="soc-room-members">
-          {room.members.length ? room.members.map((m) => (m.host ? `${m.name} (ведущий)` : m.name)).join(", ") : "Подключение…"}
+          {room.members.length ? `Слушают: ${room.members.map((m) => (m.host ? `${m.name} (ведущий)` : m.name)).join(", ")}` : "Подключение…"}
         </p>
         <p className="soc-hint">
           {room.host
             ? "Все слышат ваш трек и позицию. Пригласите друга из чата или продиктуйте код."
-            : "Трек, пауза и перемотка идут от ведущего."}
+            : !room.hostOnline
+              ? "Ведущий сейчас не в сети."
+              : room.held
+                ? "У вас пауза. Нажмите «Играть», чтобы вернуться к ведущему."
+                : "Трек, пауза и перемотка идут от ведущего."}
         </p>
         <button className="soc-btn" onClick={() => void leaveRoom()}>
           <LogOut size={14} /> Выйти из комнаты

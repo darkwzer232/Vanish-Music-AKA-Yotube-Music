@@ -137,6 +137,11 @@ let searchRequestSeq = 0;
 // double-invokes effects in dev) both registered every IPC listener -> e.g. "track-ended"
 // handled twice = two tracks skipped. Share one in-flight promise instead.
 let bootstrapPromise: Promise<void> | null = null;
+/** Guests of a listen-together room: the host picks the next track, not our queue. */
+let trackEndGuard: (() => boolean) | null = null;
+export const setTrackEndGuard = (guard: (() => boolean) | null) => {
+  trackEndGuard = guard;
+};
 // Track ids already played in the current shuffle cycle (true shuffle instead of random-with-repeats)
 const shufflePlayed = new Set<string>();
 let pendingEq: AppSettings["equalizer"] | null = null;
@@ -977,6 +982,7 @@ async function runBootstrap(get: StoreGet, set: StoreSet): Promise<void> {
   api.listenEvent<void>("track-ended", () => {
     // Guard against stale track-ended events arriving right after user manually starts a new track/playlist
     if (Date.now() - lastPlayStartedAt < 2000) return;
+    if (trackEndGuard?.() && !get().sleepAtTrackEnd) return;
     if (get().sleepAtTrackEnd) {
       set({ sleepAtTrackEnd: false });
       // The track already ended, so togglePlay() would flip the (already false) state and resume.

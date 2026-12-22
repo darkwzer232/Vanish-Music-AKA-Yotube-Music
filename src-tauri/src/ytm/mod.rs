@@ -323,6 +323,7 @@ fn on_snapshot(app: &AppHandle, raw: &str) {
         match a {
             Action::Pause => agent(app, "pause()"),
             Action::Resume => agent(app, &format!("resume({vol}, {muted})")),
+            Action::Release => agent(app, "release()"),
             Action::ApplyEq => agent(app, &format!("eq({eq})")),
             Action::Ended => {
                 if let Some(pb) = &ended_state {
@@ -359,6 +360,15 @@ fn on_media(app: &AppHandle, m: &str) {
     let player = app.state::<Player>();
     if let Some(sec) = m.strip_prefix("seek:").and_then(|v| v.parse::<f64>().ok()) {
         seek_to(app, &player, sec);
+        return;
+    }
+    if let Some(other) = m.strip_prefix("audio:") {
+        let other = match other {
+            "call" => control::OtherAudio::Call,
+            "music" => control::OtherAudio::Music,
+            _ => control::OtherAudio::None,
+        };
+        player.lock().ctl.on_other_audio(other, now_ms());
         return;
     }
     match m {

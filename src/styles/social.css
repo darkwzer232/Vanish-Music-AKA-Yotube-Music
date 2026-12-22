@@ -637,3 +637,24 @@
     font-size: 16px; /* below 16px Android zooms in on focus */
   }
 }
+
+.room-chip {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  min-width: 0;
+  max-width: 100%;
+  font-size: 11px;
+  line-height: 1.3;
+  color: var(--accent);
+}
+
+.room-chip svg {
+  flex: none;
+}
+
+.room-chip span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
