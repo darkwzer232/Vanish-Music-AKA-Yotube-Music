@@ -12,6 +12,8 @@ mod island;
 mod loopback;
 mod lyrics;
 mod notify;
+#[cfg(windows)]
+mod smtc;
 mod store;
 mod sync;
 mod updates;
@@ -24,6 +26,8 @@ use tauri::WindowEvent;
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
+    #[cfg(all(windows, not(debug_assertions)))]
+    smtc::set_app_id("com.vanishsound.app");
     let builder = tauri::Builder::default().plugin(tauri_plugin_opener::init());
     // Android: the hidden YouTube Music view behind the app (ytm/host.rs).
     #[cfg(mobile)]
@@ -53,6 +57,10 @@ pub fn run() {
                 app.manage(desktop::Desktop::default());
                 app.manage(discord::Discord::start(app.handle()));
                 desktop::setup_tray(app.handle())?;
+                #[cfg(windows)]
+                if let Err(e) = smtc::setup(app.handle()) {
+                    eprintln!("media controls: {e}");
+                }
             }
             Ok(())
         })

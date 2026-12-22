@@ -81,7 +81,12 @@ mod imp {
         Ok(())
     }
 
-    pub fn now_playing(_app: &AppHandle, _np: super::NowPlaying<'_>) {}
+    pub fn now_playing(app: &AppHandle, np: super::NowPlaying<'_>) {
+        #[cfg(windows)]
+        crate::smtc::update(app, np);
+        #[cfg(not(windows))]
+        let _ = (app, np);
+    }
 
     impl Page {
         pub fn eval(&self, js: String) {

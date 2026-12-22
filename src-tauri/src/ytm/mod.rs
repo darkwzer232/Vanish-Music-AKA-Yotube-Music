@@ -18,7 +18,7 @@ const AGENT: &str = include_str!("agent.js");
 const HOME: &str = "https://music.youtube.com/";
 const LOGIN_URL: &str = "https://accounts.google.com/ServiceLogin?ltmpl=music&service=youtube&continue=https%3A%2F%2Fwww.youtube.com%2Fsignin%3Faction_handle_signin%3Dtrue%26next%3Dhttps%253A%252F%252Fmusic.youtube.com%252F";
 /// Own WebView2 profile, so these flags do not have to match the main window's.
-const BROWSER_ARGS: &str = "--disable-features=msWebOOUI,msPdfOOUI,msSmartScreenProtection \
+const BROWSER_ARGS: &str = "--disable-features=msWebOOUI,msPdfOOUI,msSmartScreenProtection,HardwareMediaKeyHandling \
 --autoplay-policy=no-user-gesture-required --disable-background-timer-throttling \
 --disable-renderer-backgrounding --disable-backgrounding-occluded-windows";
 
@@ -356,7 +356,7 @@ fn media_key(app: &AppHandle, m: &str, is_playing: bool) {
 
 /// Android notification buttons. Play, pause and seek run here, so they work while the app's
 /// page sleeps in the background; next and previous need the UI's queue.
-fn on_media(app: &AppHandle, m: &str) {
+pub(crate) fn on_media(app: &AppHandle, m: &str) {
     let player = app.state::<Player>();
     if let Some(sec) = m.strip_prefix("seek:").and_then(|v| v.parse::<f64>().ok()) {
         seek_to(app, &player, sec);

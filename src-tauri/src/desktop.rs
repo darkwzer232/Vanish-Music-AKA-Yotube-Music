@@ -1,7 +1,6 @@
 //! Desktop-only parts (Windows): global hotkeys, the tray icon and "close to tray".
 //! Ported from electron/main.ts (registerHotkeys, setupTray, rebuildTrayMenu).
-//! Media keys need nothing here: they reach the YouTube Music page's media session and come
-//! back through the player's poll (see ytm::Action::Media).
+//! Media keys need nothing here: they come through Windows' media controls (smtc.rs).
 
 use serde::Deserialize;
 use std::sync::Mutex;
