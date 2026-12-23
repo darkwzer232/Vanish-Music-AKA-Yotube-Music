@@ -28,6 +28,8 @@ struct Revs {
     now: u64,
     /// What the UI last had under a number, newest at the end.
     seen: Vec<(u64, Value)>,
+    /// The last save: copy number, page, and its count of saves.
+    last: (u64, u64, u64),
 }
 
 impl Revs {
@@ -104,12 +106,18 @@ impl Store {
     }
 
     /// A save from the UI, made from copy number `rev`. Returns the merged document and its new
-    /// number when that copy was out of date: the UI has to show it.
-    pub fn save(&self, name: &str, value: &Value, rev: u64) -> Result<Option<(Value, u64)>, String> {
+    /// number when that copy was out of date: the UI has to show it. `order` is the page and its
+    /// count of saves: they run on several threads, and one overtaken by a later save of the same
+    /// copy is dropped, because the later one holds its changes too.
+    pub fn save(&self, name: &str, value: &Value, rev: u64, order: (u64, u64)) -> Result<Option<(Value, u64)>, String> {
         let path = self.path(name)?;
         let mut cache = self.lock.lock().map_err(|e| e.to_string())?;
         let mut revs = self.revs.lock().map_err(|e| e.to_string())?;
         let revs = revs.entry(name.to_owned()).or_default();
+        let (last_rev, page, count) = revs.last;
+        if last_rev == rev && page == order.0 && order.1 < count {
+            return Ok(None);
+        }
         let merged = if rev == revs.now {
             None
         } else {
@@ -124,6 +132,7 @@ impl Store {
         write(&path, next)?;
         cache.insert(name.to_owned(), Some(next.clone()));
         revs.note(rev, value);
+        revs.last = (rev, order.0, order.1);
         Ok(merged.map(|m| {
             revs.now += 1;
             revs.note(revs.now, &m);
@@ -189,11 +198,11 @@ pub async fn store_get(app: tauri::AppHandle, name: String) -> Result<Value, Str
 /// Async, file work on a blocking thread: serialising and syncing a large library must not
 /// stall the main thread.
 #[tauri::command]
-pub async fn store_set(app: tauri::AppHandle, name: String, value: Value, rev: u64) -> Result<(), String> {
+pub async fn store_set(app: tauri::AppHandle, name: String, value: Value, rev: u64, order: (u64, u64)) -> Result<(), String> {
     use tauri::{Emitter, Manager};
     let handle = app.clone();
     let name2 = name.clone();
-    let merged = tauri::async_runtime::spawn_blocking(move || handle.state::<Store>().save(&name2, &value, rev))
+    let merged = tauri::async_runtime::spawn_blocking(move || handle.state::<Store>().save(&name2, &value, rev, order))
         .await
         .map_err(|e| e.to_string())??;
     if let Some((data, rev)) = merged {
@@ -210,7 +219,7 @@ mod tests {
     impl Store {
         fn set(&self, name: &str, value: &Value) -> Result<(), String> {
             let rev = self.get_numbered(name)?.1;
-            self.save(name, value, rev).map(|_| ())
+            self.save(name, value, rev, (0, 0)).map(|_| ())
         }
     }
 
@@ -225,18 +234,27 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let s = Store::new(dir.path().to_path_buf()).unwrap();
         // The file was lost: the UI saved defaults, then sync brought the library back.
-        assert!(s.save("library", &j(&[]), 0).unwrap().is_none());
+        assert!(s.save("library", &j(&[]), 0, (0, 0)).unwrap().is_none());
         assert_eq!(s.update("library", |_| Some(j(&["a", "b"]))).unwrap(), Some(1));
         // Saved before the UI heard of it, with one new song.
-        let (merged, rev) = s.save("library", &j(&["c"]), 0).unwrap().unwrap();
+        let (merged, rev) = s.save("library", &j(&["c"]), 0, (0, 0)).unwrap().unwrap();
         assert_eq!((ids(&merged), rev), (vec!["a".into(), "b".into(), "c".into()], 2));
         // From the current copy a removal is a removal.
-        assert!(s.save("library", &j(&["a"]), 2).unwrap().is_none());
+        assert!(s.save("library", &j(&["a"]), 2, (0, 0)).unwrap().is_none());
         assert_eq!(ids(&s.get("library").unwrap().unwrap()), vec!["a"]);
+        // Two saves that change places: the later one stays.
+        s.save("library", &j(&["a", "x"]), 2, (0, 5)).unwrap();
+        s.save("library", &j(&["a"]), 2, (0, 4)).unwrap();
+        assert_eq!(ids(&s.get("library").unwrap().unwrap()), vec!["a", "x"]);
+        s.save("library", &j(&["a"]), 2, (0, 6)).unwrap();
         // A removal made from an old copy still counts, and keeps what sync added.
         s.update("library", |_| Some(j(&["a", "d"]))).unwrap();
-        let (merged, _) = s.save("library", &j(&[]), 2).unwrap().unwrap();
+        let (merged, _) = s.save("library", &j(&[]), 2, (0, 7)).unwrap().unwrap();
         assert_eq!(ids(&merged), vec!["d"]);
+        // Lost settings: the UI's defaults do not win over the ones sync brought back.
+        s.update("settings", |_| Some(serde_json::json!({ "language": "en" }))).unwrap();
+        let (merged, _) = s.save("settings", &serde_json::json!({ "language": "ru" }), 0, (0, 0)).unwrap().unwrap();
+        assert_eq!(merged["language"], "en");
     }
 
     #[test]

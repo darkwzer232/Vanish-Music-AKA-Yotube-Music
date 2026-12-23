@@ -411,6 +411,10 @@ fn media_key(app: &AppHandle, m: &str, is_playing: bool) {
 /// page sleeps in the background; next and previous need the UI's queue.
 pub(crate) fn on_media(app: &AppHandle, m: &str) {
     let player = app.state::<Player>();
+    if m == "play" || m == "pause" || m.starts_with("seek:") {
+        // The UI may be looking up the next song: then this is meant for that one.
+        let _ = app.emit_to("main", "media-button", m);
+    }
     if let Some(sec) = m.strip_prefix("seek:").and_then(|v| v.parse::<f64>().ok()) {
         seek_to(app, &player, sec);
         return;

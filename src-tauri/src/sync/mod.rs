@@ -107,6 +107,8 @@ impl Sync {
 pub fn rebase(kind: &str, base: Option<&Value>, ui: &Value, cur: &Value) -> Value {
     if kind != "library" {
         let doc = merge::settings_doc;
+        // There was no file: what the UI has are the defaults, not the user's choices.
+        let base = base.filter(|b| b.as_object().is_some_and(|o| !o.is_empty())).or(Some(ui));
         return merge::apply_settings(ui, &merge::merge_settings(base.map(doc).as_ref(), &doc(ui), &doc(cur)));
     }
     let doc = merge::library_doc;

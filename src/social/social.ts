@@ -673,6 +673,7 @@ export function guestSync(ch: Pick<RealtimeChannel, "send">, me: string) {
   let touchedAt = 0;
   let lead = 0.3;
   let learn = false;
+  let asked = { id: "", at: 0 };
 
   const want = () => (host ? targetPosition(host, Date.now() + clock.offset) : 0);
   const fresh = () => Date.now() - heardAt < HOST_LOST_MS;
@@ -705,12 +706,15 @@ export function guestSync(ch: Pick<RealtimeChannel, "send">, me: string) {
     const rate = host.rate ?? 1;
     if (!room.held && Math.abs((app.playback.playbackRate || 1) - rate) > 0.01) void app.setPlaybackRate(rate);
     if (act.do === "none") return;
+    // Its version is still being looked up: asking again would start the wait over.
+    if (act.do === "load" && asked.id === track.id && Date.now() - asked.at < 5000) return;
     touchedAt = Date.now();
     if (act.do === "load" || act.do === "seek") {
       movedAt = touchedAt;
       learn = host.playing;
     }
     if (act.do === "load") {
+      asked = { id: track.id, at: touchedAt };
       void app.playTrack(track, [track], act.at, { paused: !host.playing });
     } else if (act.do === "seek") void app.seekTo(act.at);
     else void app.togglePlay();

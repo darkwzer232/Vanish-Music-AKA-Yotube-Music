@@ -154,6 +154,10 @@ begin
   end if;
   insert into public.friend_attempts (who) values (me);
   select id into target from public.profiles where friend_code = upper(trim(code));
+  if target is not null then
+    -- The same lock as in social_block, so a request cannot slip past a block made meanwhile.
+    perform pg_advisory_xact_lock(hashtextextended(least(me, target)::text || greatest(me, target)::text, 0));
+  end if;
   if target is null or exists (select 1 from public.blocks b where b.blocker = target and b.blocked = me) then
     return null;
   end if;
@@ -183,6 +187,7 @@ begin
   if me is null then
     raise exception 'sign in first';
   end if;
+  perform pg_advisory_xact_lock(hashtextextended(least(me, other)::text || greatest(me, other)::text, 0));
   insert into public.blocks (blocker, blocked) values (me, other) on conflict do nothing;
   delete from public.friendships
     where (requester = me and addressee = other) or (requester = other and addressee = me);

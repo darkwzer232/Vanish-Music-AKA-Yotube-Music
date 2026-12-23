@@ -67,7 +67,10 @@ const IDLE_PLAYBACK: PlaybackState = {
 /** The number of the copy each document was loaded or synced as. Sent with every save: the store
  *  merges a save made from a copy that sync has replaced meanwhile, instead of writing it over. */
 const revs: Record<string, number> = {};
-const saveDoc = (name: string, value: unknown) => invoke("store_set", { name, value, rev: revs[name] ?? 0 });
+const page = Date.now();
+let saves = 0;
+const saveDoc = (name: string, value: unknown) =>
+  invoke("store_set", { name, value, rev: revs[name] ?? 0, order: [page, ++saves] });
 
 async function loadDoc<T>(name: string): Promise<Partial<T>> {
   const { value, rev } = await invoke<{ value: Partial<T> | null; rev: number }>("store_get", { name });
@@ -327,6 +330,11 @@ export function createTauriVanish(): VanishApi {
   // The island hotkey and the tray's island item: the main window toggles and saves the setting.
   if (isMainWindow()) {
     void listen("island-toggle-request", () => void api.toggleIsland());
+    void listen<string>("media-button", ({ payload: m }) => {
+      if (!starting) return;
+      if (m.startsWith("seek:")) starting.startSec = Number(m.slice(5)) || 0;
+      else starting.autoplay = m === "play";
+    });
     void listen<{ kind: string; data: unknown; rev: number }>("sync-apply", ({ payload: p }) => void applySynced(p.kind, p.data, p.rev));
   }
   return api;
@@ -359,8 +367,17 @@ function createApi(): VanishApi {
   return {
     getSettings: async () => structuredClone(await readSettings()),
     async saveSettings(settings) {
-      await saveDoc("settings", settings);
-      settingsCache = structuredClone(settings);
+      const before = settingsCache;
+      const mine = structuredClone(settings);
+      settingsCache = mine;
+      try {
+        await saveDoc("settings", settings);
+      } catch (e) {
+        if (settingsCache === mine) settingsCache = before;
+        throw e;
+      }
+      // Sync may have merged another device's change into it meanwhile.
+      settings = structuredClone(settingsCache ?? mine);
       await invoke("player_set_options", { normalize: Boolean(settings.normalizeVolume), language: settings.language });
       // Phones have no Dynamic Island, hotkeys or tray: those calls fail there and would
       // stop the theme and font from being applied.
@@ -459,8 +476,8 @@ function createApi(): VanishApi {
     async setPlaybackRate(rate) {
       await playerCall("player_set_rate", { rate });
       const s = await readSettings();
-      await saveDoc("settings", { ...s, playbackRate: rate });
       settingsCache = { ...s, playbackRate: rate };
+      await saveDoc("settings", settingsCache);
     },
     async setEqualizer(eq) {
       await playerCall("player_set_eq", { equalizer: eq });
