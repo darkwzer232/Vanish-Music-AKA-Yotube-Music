@@ -290,6 +290,9 @@ create table if not exists public.rooms (
   host uuid not null references auth.users (id) on delete cascade,
   opened_at timestamptz not null default now()
 );
+-- From the first draft of this table: one room per host and no date.
+alter table public.rooms add column if not exists opened_at timestamptz not null default now();
+alter table public.rooms drop constraint if exists rooms_host_key;
 create index if not exists rooms_host on public.rooms (host);
 alter table public.rooms enable row level security;
 revoke all on public.rooms from anon, authenticated;

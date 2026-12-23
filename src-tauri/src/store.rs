@@ -16,6 +16,31 @@ pub struct Store {
     /// Serialises access and caches each parsed document: sync and the UI read them often,
     /// and every write goes through here, so the cache never goes stale.
     lock: Mutex<HashMap<String, Option<Value>>>,
+    /// Taken only while `lock` is held.
+    revs: Mutex<HashMap<String, Revs>>,
+}
+
+/// The UI keeps whole documents in memory and saves them whole. When sync changes one, a save
+/// made from the copy before that would undo it, so each copy has a number: a save from an older
+/// copy is merged instead of written over.
+#[derive(Default)]
+struct Revs {
+    now: u64,
+    /// What the UI last had under a number, newest at the end.
+    seen: Vec<(u64, Value)>,
+}
+
+impl Revs {
+    fn note(&mut self, rev: u64, value: &Value) {
+        self.seen.retain(|(r, _)| *r != rev);
+        self.seen.push((rev, value.clone()));
+        if self.seen.len() > 4 {
+            self.seen.remove(0);
+        }
+    }
+    fn get(&self, rev: u64) -> Option<&Value> {
+        self.seen.iter().find(|(r, _)| *r == rev).map(|(_, v)| v)
+    }
 }
 
 impl Store {
@@ -31,7 +56,7 @@ impl Store {
                 }
             }
         }
-        Ok(Self { dir, lock: Mutex::new(HashMap::new()) })
+        Ok(Self { dir, lock: Mutex::default(), revs: Mutex::default() })
     }
 
     /// The document was missing or damaged at some start and has not been restored since. The UI
@@ -65,33 +90,69 @@ impl Store {
         Ok(v)
     }
 
-    pub fn set(&self, name: &str, value: &Value) -> Result<(), String> {
+    /// The document and its number, for the UI.
+    pub fn get_numbered(&self, name: &str) -> Result<(Option<Value>, u64), String> {
         let path = self.path(name)?;
         let mut cache = self.lock.lock().map_err(|e| e.to_string())?;
+        let v = match cache.get(name) {
+            Some(v) => v.clone(),
+            None => read(&path)?,
+        };
+        cache.insert(name.to_owned(), v.clone());
+        let revs = self.revs.lock().map_err(|e| e.to_string())?;
+        Ok((v, revs.get(name).map_or(0, |r| r.now)))
+    }
+
+    /// A save from the UI, made from copy number `rev`. Returns the merged document and its new
+    /// number when that copy was out of date: the UI has to show it.
+    pub fn save(&self, name: &str, value: &Value, rev: u64) -> Result<Option<(Value, u64)>, String> {
+        let path = self.path(name)?;
+        let mut cache = self.lock.lock().map_err(|e| e.to_string())?;
+        let mut revs = self.revs.lock().map_err(|e| e.to_string())?;
+        let revs = revs.entry(name.to_owned()).or_default();
+        let merged = if rev == revs.now {
+            None
+        } else {
+            let cur = match cache.get(name) {
+                Some(v) => v.clone(),
+                None => read(&path)?,
+            };
+            cur.map(|cur| crate::sync::rebase(name, revs.get(rev), value, &cur))
+        };
+        let next = merged.as_ref().unwrap_or(value);
         cache.remove(name);
-        write(&path, value)?;
-        cache.insert(name.to_owned(), Some(value.clone()));
-        Ok(())
+        write(&path, next)?;
+        cache.insert(name.to_owned(), Some(next.clone()));
+        revs.note(rev, value);
+        Ok(merged.map(|m| {
+            revs.now += 1;
+            revs.note(revs.now, &m);
+            (m, revs.now)
+        }))
     }
 
     /// Read, change and write one document with no other write in between (sync merges
     /// remote changes this way). `change` returns None to leave the document as it is.
-    pub fn update(&self, name: &str, change: impl FnOnce(Option<Value>) -> Option<Value>) -> Result<(), String> {
+    /// Returns the number of the new copy, which the UI must be given with it.
+    pub fn update(&self, name: &str, change: impl FnOnce(Option<Value>) -> Option<Value>) -> Result<Option<u64>, String> {
         let path = self.path(name)?;
         let mut cache = self.lock.lock().map_err(|e| e.to_string())?;
         let cur = match cache.get(name) {
             Some(v) => v.clone(),
             None => read(&path)?,
         };
-        match change(cur) {
-            Some(next) => {
-                cache.remove(name);
-                write(&path, &next)?;
-                cache.insert(name.to_owned(), Some(next));
-                Ok(())
-            }
-            None => Ok(()),
+        let Some(next) = change(cur.clone()) else { return Ok(None) };
+        cache.remove(name);
+        write(&path, &next)?;
+        let mut revs = self.revs.lock().map_err(|e| e.to_string())?;
+        let revs = revs.entry(name.to_owned()).or_default();
+        if revs.get(revs.now).is_none() {
+            revs.note(revs.now, &cur.unwrap_or_else(|| serde_json::json!({})));
         }
+        revs.now += 1;
+        revs.note(revs.now, &next);
+        cache.insert(name.to_owned(), Some(next));
+        Ok(Some(revs.now))
     }
 }
 
@@ -115,22 +176,29 @@ pub fn write(path: &std::path::Path, value: &Value) -> Result<(), String> {
     fs::rename(&tmp, path).map_err(|e| e.to_string())
 }
 
+/// `{ value, rev }`: `rev` goes back with every save made from this copy.
 #[tauri::command]
-pub async fn store_get(app: tauri::AppHandle, name: String) -> Result<Option<Value>, String> {
+pub async fn store_get(app: tauri::AppHandle, name: String) -> Result<Value, String> {
     use tauri::Manager;
-    tauri::async_runtime::spawn_blocking(move || app.state::<Store>().get(&name)).await.map_err(|e| e.to_string())?
+    let (value, rev) = tauri::async_runtime::spawn_blocking(move || app.state::<Store>().get_numbered(&name))
+        .await
+        .map_err(|e| e.to_string())??;
+    Ok(serde_json::json!({ "value": value, "rev": rev }))
 }
 
 /// Async, file work on a blocking thread: serialising and syncing a large library must not
 /// stall the main thread.
 #[tauri::command]
-pub async fn store_set(app: tauri::AppHandle, name: String, value: Value) -> Result<(), String> {
-    use tauri::Manager;
+pub async fn store_set(app: tauri::AppHandle, name: String, value: Value, rev: u64) -> Result<(), String> {
+    use tauri::{Emitter, Manager};
     let handle = app.clone();
     let name2 = name.clone();
-    tauri::async_runtime::spawn_blocking(move || handle.state::<Store>().set(&name2, &value))
+    let merged = tauri::async_runtime::spawn_blocking(move || handle.state::<Store>().save(&name2, &value, rev))
         .await
         .map_err(|e| e.to_string())??;
+    if let Some((data, rev)) = merged {
+        let _ = app.emit_to("main", "sync-apply", serde_json::json!({ "kind": name, "data": data, "rev": rev }));
+    }
     crate::sync::local_changed(&app, &name);
     Ok(())
 }
@@ -138,6 +206,38 @@ pub async fn store_set(app: tauri::AppHandle, name: String, value: Value) -> Res
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    impl Store {
+        fn set(&self, name: &str, value: &Value) -> Result<(), String> {
+            let rev = self.get_numbered(name)?.1;
+            self.save(name, value, rev).map(|_| ())
+        }
+    }
+
+    #[test]
+    fn a_save_from_an_old_copy_does_not_undo_sync() {
+        let j = |ids: &[&str]| serde_json::json!({ "favorites": ids.iter().map(|i| serde_json::json!({ "id": i })).collect::<Vec<_>>() });
+        let ids = |v: &Value| {
+            let mut l: Vec<String> = v["favorites"].as_array().unwrap().iter().map(|t| t["id"].as_str().unwrap().into()).collect();
+            l.sort();
+            l
+        };
+        let dir = tempfile::tempdir().unwrap();
+        let s = Store::new(dir.path().to_path_buf()).unwrap();
+        // The file was lost: the UI saved defaults, then sync brought the library back.
+        assert!(s.save("library", &j(&[]), 0).unwrap().is_none());
+        assert_eq!(s.update("library", |_| Some(j(&["a", "b"]))).unwrap(), Some(1));
+        // Saved before the UI heard of it, with one new song.
+        let (merged, rev) = s.save("library", &j(&["c"]), 0).unwrap().unwrap();
+        assert_eq!((ids(&merged), rev), (vec!["a".into(), "b".into(), "c".into()], 2));
+        // From the current copy a removal is a removal.
+        assert!(s.save("library", &j(&["a"]), 2).unwrap().is_none());
+        assert_eq!(ids(&s.get("library").unwrap().unwrap()), vec!["a"]);
+        // A removal made from an old copy still counts, and keeps what sync added.
+        s.update("library", |_| Some(j(&["a", "d"]))).unwrap();
+        let (merged, _) = s.save("library", &j(&[]), 2).unwrap().unwrap();
+        assert_eq!(ids(&merged), vec!["d"]);
+    }
 
     #[test]
     fn roundtrip_and_overwrite() {

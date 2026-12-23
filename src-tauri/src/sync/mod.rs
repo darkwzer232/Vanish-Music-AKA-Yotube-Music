@@ -103,6 +103,22 @@ impl Sync {
 }
 
 /// The UI saved the library or the settings.
+/// A document the UI saved from a copy older than `cur`: its changes since `base`, put on top.
+pub fn rebase(kind: &str, base: Option<&Value>, ui: &Value, cur: &Value) -> Value {
+    if kind != "library" {
+        let doc = merge::settings_doc;
+        return merge::apply_settings(ui, &merge::merge_settings(base.map(doc).as_ref(), &doc(ui), &doc(cur)));
+    }
+    let doc = merge::library_doc;
+    let mut out = merge::merge_library(base.map(doc).as_ref(), &doc(ui), &doc(cur));
+    let session = |v: &Value| v.get("lastSession").cloned();
+    let same = base.is_some_and(|b| session(b) == session(ui));
+    if let (Some(o), Some(ls)) = (out.as_object_mut(), if same { session(cur) } else { session(ui) }) {
+        o.insert("lastSession".into(), ls);
+    }
+    out
+}
+
 pub fn local_changed(app: &AppHandle, name: &str) {
     if let (Some(s), true) = (app.try_state::<Sync>(), matches!(name, "library" | "settings")) {
         let _ = s.tx.send(Msg::Changed);
@@ -651,7 +667,7 @@ impl Actor {
         let remote_unchanged = matches!((remote, &base), (Some(r), Some(b)) if r.version == b.version);
         let mut merged = Value::Null;
         let mut applied = None;
-        self.app.state::<Store>().update(kind, |cur| {
+        let rev = self.app.state::<Store>().update(kind, |cur| {
             let cur = cur.unwrap_or_else(|| json!({}));
             let local = if kind == "library" { merge::library_doc(&cur) } else { merge::settings_doc(&cur) };
             merged = match remote {
@@ -679,7 +695,7 @@ impl Actor {
             Some(full)
         })?;
         if let Some(data) = applied {
-            let _ = self.app.emit_to("main", "sync-apply", json!({ "kind": kind, "data": data }));
+            let _ = self.app.emit_to("main", "sync-apply", json!({ "kind": kind, "data": data, "rev": rev }));
         }
         if let Some(r) = remote.filter(|r| r.data == merged) {
             self.state.docs.insert(kind.into(), Base { version: r.version, data: merged });
@@ -801,7 +817,7 @@ impl Actor {
     /// At start: continue where another device stopped (the player has not loaded yet).
     fn take_session(&self, s: &Value) {
         let mut applied = None;
-        let _ = self.app.state::<Store>().update("library", |cur| {
+        let rev = self.app.state::<Store>().update("library", |cur| {
             let mut lib = cur.unwrap_or_else(|| json!({}));
             let volume = lib.pointer("/lastSession/volume").cloned().unwrap_or(json!(75));
             lib.as_object_mut()?.insert(
@@ -817,8 +833,8 @@ impl Actor {
             applied = Some(lib.clone());
             Some(lib)
         });
-        if let Some(data) = applied {
-            let _ = self.app.emit_to("main", "sync-apply", json!({ "kind": "library", "data": data }));
+        if let (Some(data), Ok(rev)) = (applied, rev) {
+            let _ = self.app.emit_to("main", "sync-apply", json!({ "kind": "library", "data": data, "rev": rev }));
         }
     }
 }

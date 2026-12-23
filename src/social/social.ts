@@ -297,11 +297,13 @@ export const useSocial = create<SocialState>((set, get) => ({
     rowsChannel = sb
       .channel("social-rows")
       .on("postgres_changes", { event: "INSERT", schema: "public", table: "messages" }, ({ new: row }) => {
-        receive(row as Message);
+        if (client === sb) receive(row as Message);
       })
       .on("postgres_changes", { event: "*", schema: "public", table: "friendships" }, ({ eventType, new: row }) => {
         const f = row as Partial<Friendship>;
+        if (client !== sb) return;
         void refreshLinks().then(() => {
+          if (client !== sb) return;
           const me = session?.userId;
           if (eventType === "INSERT" && !f.accepted && f.addressee === me && f.requester) announceRequest(f.requester);
           if (eventType === "UPDATE" && f.accepted && f.requester === me && f.addressee) {
@@ -310,6 +312,7 @@ export const useSocial = create<SocialState>((set, get) => ({
         });
       })
       .on("postgres_changes", { event: "UPDATE", schema: "public", table: "profiles" }, ({ new: row }) => {
+        if (client !== sb) return;
         const p = cleanProfile(row as Profile);
         set((st) => ({
           profiles: { ...st.profiles, [p.id]: p },
@@ -318,7 +321,7 @@ export const useSocial = create<SocialState>((set, get) => ({
       })
       .subscribe((state) => {
         // Also after a lost connection: fetch what arrived meanwhile.
-        if (state === "SUBSCRIBED") void catchUp();
+        if (state === "SUBSCRIBED" && client === sb) void catchUp();
       });
 
     stopPresence = startNowPlaying();
@@ -337,11 +340,12 @@ export const useSocial = create<SocialState>((set, get) => ({
   },
 
   setName: async (name) => {
-    if (!client || !session) return;
+    const sb = client;
+    if (!sb || !session) return;
     const clean = name.trim().slice(0, 40);
-    const r = await client.from("profiles").update({ name: clean }).eq("id", session.userId).select().single();
+    const r = await sb.from("profiles").update({ name: clean }).eq("id", session.userId).select().single();
     if (r.error) throw new Error(friendlyError(r.error));
-    set({ me: r.data as Profile });
+    if (client === sb) set({ me: r.data as Profile });
   },
 
   addFriend: async (code) => {
@@ -389,7 +393,8 @@ export const useSocial = create<SocialState>((set, get) => ({
     }),
 
   send: async (to, body, extra) => {
-    if (!client) return;
+    const sb = client;
+    if (!sb) return;
     const track = extra?.track
       ? {
           id: extra.track.id,
@@ -400,12 +405,13 @@ export const useSocial = create<SocialState>((set, get) => ({
           thumbnail: extra.track.thumbnail,
         }
       : null;
-    const r = await client
+    const r = await sb
       .from("messages")
       .insert({ recipient: to, body: body.trim().slice(0, 2000), track, room: extra?.room ?? null })
       .select()
       .single();
     if (r.error) throw new Error(friendlyError(r.error));
+    if (client !== sb) return; // sent, but another account is shown now
     const m = r.data as Message;
     set((st) => (st.messages.some((x) => x.id === m.id) ? st : { messages: [...st.messages, m].slice(-500) }));
   },
@@ -597,17 +603,18 @@ async function enterRoom(code: string, host: boolean) {
     guest?.state(payload);
   })
     .on("broadcast", { event: "pong" }, ({ payload }) => guest?.pong(payload))
-    .on("presence", { event: "sync" }, () => {
-      const members: RoomMember[] = [];
-      for (const [id, metas] of Object.entries(ch.presenceState<{ name: string; host: boolean }>())) {
-        const meta = metas[0];
-        if (meta) members.push({ id, name: cleanName(meta.name) || "Без имени", host: meta.host === true });
-      }
-      const lead = members.find((m) => m.host);
-      useSocial.setState((s) =>
-        s.room ? { room: { ...s.room, members, hostName: lead?.name || s.room.hostName, hostOnline: Boolean(lead) } } : s
-      );
-    });
+    .on("presence", { event: "sync" }, () => showMembers());
+  const showMembers = () => {
+    const members: RoomMember[] = [];
+    for (const [id, metas] of Object.entries(ch.presenceState<{ name: string; host: boolean }>())) {
+      const meta = metas[0];
+      if (meta) members.push({ id, name: cleanName(meta.name) || "Без имени", host: meta.host === true });
+    }
+    const lead = members.find((m) => m.host);
+    useSocial.setState((s) =>
+      s.room && current() ? { room: { ...s.room, members, hostName: lead?.name || s.room.hostName, hostOnline: Boolean(lead) } } : s
+    );
+  };
 
   try {
     await Promise.all([joined(ch), joined(req)]);
@@ -620,6 +627,8 @@ async function enterRoom(code: string, host: boolean) {
   }
   if (!current()) return;
   useSocial.setState({ room: { code, host, members: [], hostName: host ? name : "", hostOnline: host, held: false } });
+  // Who is here may have arrived before there was a room to show it in.
+  if (Object.keys(ch.presenceState()).length) showMembers();
   if (guest) {
     stopRoomSync = guest.start();
     await ask.send({ type: "broadcast", event: "hello", payload: {} });
@@ -693,6 +702,8 @@ export function guestSync(ch: Pick<RealtimeChannel, "send">, me: string) {
       sinceMoveMs: since,
       lead,
     });
+    const rate = host.rate ?? 1;
+    if (!room.held && Math.abs((app.playback.playbackRate || 1) - rate) > 0.01) void app.setPlaybackRate(rate);
     if (act.do === "none") return;
     touchedAt = Date.now();
     if (act.do === "load" || act.do === "seek") {
@@ -703,8 +714,6 @@ export function guestSync(ch: Pick<RealtimeChannel, "send">, me: string) {
       void app.playTrack(track, [track], act.at, { paused: !host.playing });
     } else if (act.do === "seek") void app.seekTo(act.at);
     else void app.togglePlay();
-    const rate = host.rate ?? 1;
-    if (Math.abs((app.playback.playbackRate || 1) - rate) > 0.01) void app.setPlaybackRate(rate);
   };
 
   return {

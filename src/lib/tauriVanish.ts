@@ -64,13 +64,25 @@ const IDLE_PLAYBACK: PlaybackState = {
 
 // ───────────── library: kept in memory, saved by the Rust store ─────────────
 
+/** The number of the copy each document was loaded or synced as. Sent with every save: the store
+ *  merges a save made from a copy that sync has replaced meanwhile, instead of writing it over. */
+const revs: Record<string, number> = {};
+const saveDoc = (name: string, value: unknown) => invoke("store_set", { name, value, rev: revs[name] ?? 0 });
+
+async function loadDoc<T>(name: string): Promise<Partial<T>> {
+  const { value, rev } = await invoke<{ value: Partial<T> | null; rev: number }>("store_get", { name });
+  revs[name] = Math.max(revs[name] ?? 0, rev);
+  return value || {};
+}
+
 let library: LibraryData | null = null;
 const libraryListeners = new Set<(lib: LibraryData) => void>();
 
 async function loadLibrary(): Promise<LibraryData> {
   if (!library) {
-    const stored = (await invoke<Partial<LibraryData> | null>("store_get", { name: "library" })) || {};
-    library = { ...structuredClone(EMPTY_LIBRARY), ...stored };
+    const stored = await loadDoc<LibraryData>("library");
+    // Sync may have delivered a newer one while this was on its way.
+    library ??= { ...structuredClone(EMPTY_LIBRARY), ...stored };
   }
   return library;
 }
@@ -88,14 +100,14 @@ function writeLibraryNow(lib: LibraryData): Promise<unknown> {
     window.clearTimeout(lazySaveTimer);
     lazySaveTimer = null;
   }
-  return invoke("store_set", { name: "library", value: lib });
+  return saveDoc("library", lib);
 }
 
 function scheduleLibrarySave() {
   if (lazySaveTimer !== null) return;
   lazySaveTimer = window.setTimeout(() => {
     lazySaveTimer = null;
-    if (library) void invoke("store_set", { name: "library", value: library }).catch(() => {});
+    if (library) void saveDoc("library", library).catch(() => {});
   }, LAZY_SAVE_MS);
 }
 
@@ -146,8 +158,8 @@ let settingsCache: AppSettings | null = null;
 async function readSettings(): Promise<AppSettings> {
   if (!settingsCache) {
     const { DEFAULT_SETTINGS } = await import("./bridge");
-    const stored = await invoke<Partial<AppSettings> | null>("store_get", { name: "settings" });
-    settingsCache = { ...structuredClone(DEFAULT_SETTINGS), ...(stored || {}) };
+    const stored = await loadDoc<AppSettings>("settings");
+    settingsCache ??= { ...structuredClone(DEFAULT_SETTINGS), ...stored };
   }
   return settingsCache;
 }
@@ -189,6 +201,8 @@ function initPlayer(): Promise<PlaybackState> {
 const findExplicit = async (track: Track) =>
   invoke<Track | null>("yt_explicit", { language: (await readSettings()).language, track });
 let playSeq = 0;
+/** A song whose version is still being looked up: a pause or seek meanwhile is meant for it. */
+let starting: { autoplay: boolean; startSec: number } | null = null;
 
 async function playerCall(cmd: string, args?: Record<string, unknown>): Promise<void> {
   await initPlayer();
@@ -313,13 +327,17 @@ export function createTauriVanish(): VanishApi {
   // The island hotkey and the tray's island item: the main window toggles and saves the setting.
   if (isMainWindow()) {
     void listen("island-toggle-request", () => void api.toggleIsland());
-    void listen<{ kind: string; data: unknown }>("sync-apply", (e) => void applySynced(e.payload.kind, e.payload.data));
+    void listen<{ kind: string; data: unknown; rev: number }>("sync-apply", ({ payload: p }) => void applySynced(p.kind, p.data, p.rev));
   }
   return api;
 }
 
 /** Another device's changes, merged and already saved by src-tauri/src/sync: show them. */
-async function applySynced(kind: string, data: unknown) {
+async function applySynced(kind: string, data: unknown, rev: number) {
+  if (rev < (revs[kind] ?? 0)) return; // a newer copy is already shown
+  // Changes still waiting for the lazy save go first, under the old number.
+  if (kind === "library") flushLibrarySave();
+  revs[kind] = rev;
   if (kind === "library") {
     library = { ...structuredClone(EMPTY_LIBRARY), ...(data as Partial<LibraryData>) };
     const copy = structuredClone(library);
@@ -341,7 +359,7 @@ function createApi(): VanishApi {
   return {
     getSettings: async () => structuredClone(await readSettings()),
     async saveSettings(settings) {
-      await invoke("store_set", { name: "settings", value: settings });
+      await saveDoc("settings", settings);
       settingsCache = structuredClone(settings);
       await invoke("player_set_options", { normalize: Boolean(settings.normalizeVolume), language: settings.language });
       // Phones have no Dynamic Island, hotkeys or tray: those calls fail there and would
@@ -392,24 +410,40 @@ function createApi(): VanishApi {
     findOriginal: async (track) => invoke("yt_original", { language: (await readSettings()).language, track }),
     async playTrack(track, startSec = 0, autoplay = true) {
       const seq = ++playSeq;
+      const start = { autoplay, startSec };
+      starting = start;
       // History is shown in the Library, so it is broadcast; the disk write is coalesced with
       // the saveSession() that follows every track change.
-      const lib = await changeLibrary(
-        (l) => {
-          l.history = l.history.filter((e) => e.track.id !== track.id);
-          l.history.unshift({ track, playedAt: now() });
-          if (l.history.length > MAX_HISTORY) l.history.length = MAX_HISTORY;
-          l.lastSession = { ...l.lastSession, track, positionSec: startSec };
-        },
-        { lazy: true }
-      );
-      const isFavorite = lib.favorites.some((f) => f.id === track.id);
-      const videoId = await videoFor(track, (await readSettings()).uncensored !== false, findExplicit);
-      if (seq !== playSeq) return; // another song was started while this one was looked up
-      await playerCall("player_play_track", { track, videoId, startSec, autoplay, isFavorite });
+      try {
+        const lib = await changeLibrary(
+          (l) => {
+            l.history = l.history.filter((e) => e.track.id !== track.id);
+            l.history.unshift({ track, playedAt: now() });
+            if (l.history.length > MAX_HISTORY) l.history.length = MAX_HISTORY;
+            l.lastSession = { ...l.lastSession, track, positionSec: startSec };
+          },
+          { lazy: true }
+        );
+        const isFavorite = lib.favorites.some((f) => f.id === track.id);
+        const videoId = await videoFor(track, (await readSettings()).uncensored !== false, findExplicit);
+        if (seq !== playSeq) return; // another song was started while this one was looked up
+        starting = null; // from here on the player has it, and commands arrive in order
+        await playerCall("player_play_track", { track, videoId, startSec: start.startSec, autoplay: start.autoplay, isFavorite });
+      } finally {
+        if (starting === start) starting = null;
+      }
     },
-    togglePlay: (wantPlaying) => playerCall("player_toggle", { wantPlaying: wantPlaying ?? null }),
-    seekTo: (seconds) => playerCall("player_seek", { seconds }),
+    async togglePlay(wantPlaying) {
+      if (starting) {
+        starting.autoplay = wantPlaying ?? !starting.autoplay;
+        if (starting.autoplay) return; // the song before must not come back for a moment
+      }
+      await playerCall("player_toggle", { wantPlaying: starting ? false : (wantPlaying ?? null) });
+    },
+    async seekTo(seconds) {
+      if (starting) starting.startSec = seconds;
+      else await playerCall("player_seek", { seconds });
+    },
     async setVolume(volume) {
       // Applied live; saved lazily (a slider drag sends dozens of these).
       await playerCall("player_set_volume", { volume });
@@ -425,14 +459,14 @@ function createApi(): VanishApi {
     async setPlaybackRate(rate) {
       await playerCall("player_set_rate", { rate });
       const s = await readSettings();
-      await invoke("store_set", { name: "settings", value: { ...s, playbackRate: rate } });
+      await saveDoc("settings", { ...s, playbackRate: rate });
       settingsCache = { ...s, playbackRate: rate };
     },
     async setEqualizer(eq) {
       await playerCall("player_set_eq", { equalizer: eq });
       const s = await readSettings();
       settingsCache = { ...s, equalizer: eq };
-      await invoke("store_set", { name: "settings", value: settingsCache });
+      await saveDoc("settings", settingsCache);
       void emitTo("island", "settings-updated", settingsCache);
       return eq;
     },
@@ -543,7 +577,7 @@ function createApi(): VanishApi {
       const visible = await invoke<boolean>("island_toggle");
       const s = await readSettings();
       settingsCache = { ...s, island: { ...s.island, enabled: visible } };
-      await invoke("store_set", { name: "settings", value: settingsCache });
+      await saveDoc("settings", settingsCache);
       void emit("settings-updated", settingsCache);
       return visible;
     },

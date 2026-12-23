@@ -273,6 +273,7 @@ function FriendList() {
   const unread = useSocial((s) => s.unread);
   const openChat = useSocial((s) => s.openChat);
   const { setOpenChat, accept, removeFriend, blockUser, joinRoom } = useSocial.getState();
+  const { busy, error, run } = useAsync();
   const sorted = useMemo(
     () => [...friends].sort((a, b) => Number(isOnline(b)) - Number(isOnline(a)) || displayName(a).localeCompare(displayName(b))),
     [friends],
@@ -280,6 +281,7 @@ function FriendList() {
 
   return (
     <div className="soc-lists">
+      {error && <p className="soc-error">{error}</p>}
       {incoming.length > 0 && (
         <section>
           <h2 className="soc-label">Заявки</h2>
@@ -290,15 +292,15 @@ function FriendList() {
                 <span className="soc-friend-name">{displayName(p)}</span>
                 <span className="soc-friend-sub">хочет добавить вас</span>
               </span>
-              <button className="soc-icon-btn accent" onClick={() => void accept(p.id)} aria-label="Принять">
+              <button className="soc-icon-btn accent" disabled={busy} onClick={() => void run(() => accept(p.id))} aria-label="Принять">
                 <Check size={16} />
               </button>
-              <button className="soc-icon-btn" onClick={() => void removeFriend(p.id)} aria-label="Отклонить" title="Отклонить">
+              <button className="soc-icon-btn" disabled={busy} onClick={() => void run(() => removeFriend(p.id))} aria-label="Отклонить" title="Отклонить">
                 <X size={16} />
               </button>
               <button
                 className="soc-icon-btn"
-                onClick={() => void blockUser(p.id)}
+                disabled={busy} onClick={() => void run(() => blockUser(p.id))}
                 aria-label="Заблокировать"
                 title="Заблокировать: заявок от этого человека больше не будет"
               >
@@ -357,7 +359,7 @@ function FriendList() {
                 <span className="soc-friend-name">{displayName(p)}</span>
                 <span className="soc-friend-sub">заявка отправлена</span>
               </span>
-              <button className="soc-icon-btn" onClick={() => void removeFriend(p.id)} aria-label="Отменить заявку">
+              <button className="soc-icon-btn" disabled={busy} onClick={() => void run(() => removeFriend(p.id))} aria-label="Отменить заявку">
                 <X size={16} />
               </button>
             </div>
@@ -424,8 +426,7 @@ function Chat({ friendId }: { friendId: string }) {
               setTimeout(() => setArmed(false), 3000);
               return;
             }
-            setOpenChat(null);
-            void removeFriend(friendId);
+            void run(() => removeFriend(friendId)).then((ok) => ok && setOpenChat(null));
           }}
           aria-label="Удалить из друзей"
           title="Удалить из друзей"
@@ -437,8 +438,7 @@ function Chat({ friendId }: { friendId: string }) {
           <button
             className="soc-btn small danger"
             onClick={() => {
-              setOpenChat(null);
-              void blockUser(friendId);
+              void run(() => blockUser(friendId)).then((ok) => ok && setOpenChat(null));
             }}
             title="Удалить из друзей и не принимать заявки"
           >
