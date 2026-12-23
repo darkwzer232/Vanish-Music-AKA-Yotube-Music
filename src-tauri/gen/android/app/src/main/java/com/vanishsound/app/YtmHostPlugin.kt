@@ -293,8 +293,8 @@ class YtmHostPlugin(private val activity: Activity) : Plugin(activity) {
     val apk = File(invoke.parseArgs(PathArgs::class.java).path)
     thread {
       runCatching { Updater.install(activity.applicationContext, apk) }
-        .onFailure { MediaService.actions.add("update:${it.message}") }
-      invoke.resolve()
+        .onSuccess { invoke.resolve() }
+        .onFailure { invoke.reject("Android не принял обновление: ${it.message}") }
     }
   }
 

@@ -307,9 +307,11 @@ mod imp {
         fire(app, "notice", notice);
     }
 
-    /// Hands a downloaded update to Android's installer (updates.rs).
-    pub fn install_apk(app: &AppHandle, path: &str) {
-        fire(app, "installApk", json!({ "path": path }));
+    /// Hands a downloaded update to Android's installer (updates.rs). Returns once the installer
+    /// has its own copy of the file. Blocks: call off the UI thread.
+    pub fn install_apk(app: &AppHandle, path: &str) -> Result<(), String> {
+        let h = host(app).ok_or("Установщик недоступен")?;
+        h.handle.run_mobile_plugin::<Value>("installApk", json!({ "path": path })).map(|_| ()).map_err(|e| e.to_string())
     }
 
     pub fn create(app: &AppHandle, spec: Spec<'_>) -> tauri::Result<()> {

@@ -102,10 +102,12 @@ class InstallReceiver : BroadcastReceiver() {
     when (intent.getIntExtra(PackageInstaller.EXTRA_STATUS, PackageInstaller.STATUS_FAILURE)) {
       PackageInstaller.STATUS_PENDING_USER_ACTION -> {
         @Suppress("DEPRECATION")
-        val ask = intent.getParcelableExtra<Intent>(Intent.EXTRA_INTENT) ?: return
-        runCatching { ctx.startActivity(ask.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }
+        val ask = intent.getParcelableExtra<Intent>(Intent.EXTRA_INTENT)
+        runCatching { ctx.startActivity(ask!!.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }
+          .onFailure { MediaService.actions.add("update:Android не показал окно установки. Откройте приложение и нажмите «Обновить» ещё раз") }
       }
-      PackageInstaller.STATUS_SUCCESS, PackageInstaller.STATUS_FAILURE_ABORTED -> MediaService.actions.add("update:")
+      PackageInstaller.STATUS_SUCCESS -> {}
+      PackageInstaller.STATUS_FAILURE_ABORTED -> MediaService.actions.add("update:Установка обновления отменена")
       else -> MediaService.actions.add(
         "update:" + (intent.getStringExtra(PackageInstaller.EXTRA_STATUS_MESSAGE) ?: "Android не установил обновление")
       )

@@ -27,14 +27,6 @@ pub fn compare_semver(a: &str, b: &str) -> std::cmp::Ordering {
     (0..3).map(|i| pa.get(i).unwrap_or(&0).cmp(pb.get(i).unwrap_or(&0))).find(|o| o.is_ne()).unwrap_or(std::cmp::Ordering::Equal)
 }
 
-/// `owner/name` with surrounding slashes removed; None when it is not one.
-pub fn clean_repo(raw: &str) -> Option<String> {
-    let repo = raw.trim().trim_matches('/');
-    let mut parts = repo.split('/');
-    let ok = |s: Option<&str>| s.is_some_and(|s| !s.is_empty() && s != "." && s != ".." && s.chars().all(|c| c.is_ascii_alphanumeric() || "-_.".contains(c)));
-    (ok(parts.next()) && ok(parts.next()) && parts.next().is_none()).then(|| repo.to_string())
-}
-
 pub fn from_release(current: &str, rel: &Value) -> UpdateInfo {
     let s = |k: &str| rel.get(k).and_then(Value::as_str).unwrap_or("").to_string();
     let tag = s("tag_name");
@@ -50,32 +42,51 @@ pub fn from_release(current: &str, rel: &Value) -> UpdateInfo {
     }
 }
 
-#[tauri::command]
-pub async fn check_updates(app: AppHandle, repo: String) -> Result<UpdateInfo, String> {
-    let current = app.package_info().version.to_string();
-    let Some(repo) = clean_repo(&repo) else {
-        return Ok(UpdateInfo {
-            latest_version: current.clone(),
-            current_version: current,
-            has_update: false,
-            release_url: String::new(),
-            release_notes: "GitHub repository is not configured yet.".into(),
-            published_at: None,
-        });
-    };
-    let res = reqwest::Client::new()
-        .get(format!("https://api.github.com/repos/{repo}/releases/latest"))
-        .header("User-Agent", "VanishSound-Updater/1.1")
-        .header("Accept", "application/vnd.github+json")
-        .timeout(Duration::from_secs(15))
-        .send()
-        .await
-        .map_err(|e| format!("GitHub is unreachable: {e}"))?;
-    if !res.status().is_success() {
-        return Err(format!("GitHub API HTTP {}", res.status().as_u16()));
+fn http() -> Result<reqwest::Client, String> {
+    reqwest::Client::builder()
+        .user_agent("VanishSound-Updater/1.1")
+        .connect_timeout(Duration::from_secs(15))
+        .read_timeout(Duration::from_secs(30))
+        .build()
+        .map_err(|e| e.to_string())
+}
+
+/// The newest release as the GitHub API describes it. The API allows 60 questions an hour per
+/// address, which phones of one mobile network share, so the release's own latest.json is the
+/// second source: plain downloads have no such limit.
+async fn latest_release(http: &reqwest::Client) -> Result<Value, String> {
+    async fn json(http: &reqwest::Client, url: String) -> reqwest::Result<Value> {
+        http.get(url).header("Accept", "application/json").timeout(Duration::from_secs(20)).send().await?.error_for_status()?.json().await
     }
-    let rel: Value = res.json().await.map_err(|e| e.to_string())?;
-    Ok(from_release(&current, &rel))
+    if let Ok(rel) = json(http, format!("https://api.github.com/repos/{REPO}/releases/latest")).await {
+        return Ok(rel);
+    }
+    let latest = json(http, format!("https://github.com/{REPO}/releases/latest/download/latest.json"))
+        .await
+        .map_err(|e| format!("GitHub недоступен: {e}"))?;
+    from_latest_json(&latest).ok_or_else(|| "GitHub недоступен".into())
+}
+
+/// latest.json names the version only; the files of a release follow from it (release.yml).
+/// Size 0 means "not known": Android still checks the APK's signature.
+fn from_latest_json(latest: &Value) -> Option<Value> {
+    let v = latest.get("version")?.as_str()?;
+    if v.is_empty() || !v.chars().all(|c| c.is_ascii_alphanumeric() || ".-".contains(c)) {
+        return None;
+    }
+    let apk = format!("Vanish-Sound-{v}-android.apk");
+    Some(serde_json::json!({
+        "tag_name": format!("v{v}"),
+        "html_url": format!("https://github.com/{REPO}/releases/tag/v{v}"),
+        "published_at": latest.get("pub_date"),
+        "assets": [{ "name": apk, "size": 0, "browser_download_url": format!("https://github.com/{REPO}/releases/download/v{v}/{apk}") }],
+    }))
+}
+
+#[tauri::command]
+pub async fn check_updates(app: AppHandle) -> Result<UpdateInfo, String> {
+    let rel = latest_release(&http()?).await?;
+    Ok(from_release(&app.package_info().version.to_string(), &rel))
 }
 
 fn progress(app: &AppHandle, done: u64, total: u64) {
@@ -89,7 +100,13 @@ fn progress(app: &AppHandle, done: u64, total: u64) {
 #[tauri::command]
 pub async fn update_install(app: AppHandle) -> Result<(), String> {
     use tauri_plugin_updater::UpdaterExt;
-    let update = app.updater().map_err(|e| e.to_string())?.check().await.map_err(|e| e.to_string())?;
+    // Without a limit a stalled download would hold the button until the app is restarted.
+    let updater = app
+        .updater_builder()
+        .configure_client(|c| c.connect_timeout(Duration::from_secs(15)).read_timeout(Duration::from_secs(30)))
+        .build()
+        .map_err(|e| e.to_string())?;
+    let update = updater.check().await.map_err(|e| e.to_string())?;
     let update = update.ok_or("Уже установлена последняя версия")?;
     let (handle, mut done) = (app.clone(), 0u64);
     update
@@ -111,25 +128,14 @@ pub async fn update_install(app: AppHandle) -> Result<(), String> {
     use sha2::{Digest, Sha256};
     use std::io::Write;
     use tauri::Manager;
-    let http = reqwest::Client::builder()
-        .user_agent("VanishSound-Updater/1.1")
-        .connect_timeout(Duration::from_secs(15))
-        .build()
-        .map_err(|e| e.to_string())?;
-    let rel: Value = http
-        .get(format!("https://api.github.com/repos/{REPO}/releases/latest"))
-        .send()
-        .await
-        .and_then(|r| r.error_for_status())
-        .map_err(|e| format!("GitHub недоступен: {e}"))?
-        .json()
-        .await
-        .map_err(|e| e.to_string())?;
+    let http = http()?;
+    let rel = latest_release(&http).await?;
     if !from_release(&app.package_info().version.to_string(), &rel).has_update {
         return Err("Уже установлена последняя версия".into());
     }
     let apk = android_asset(&rel).ok_or("В этом выпуске нет APK")?;
     let mut res = http.get(&apk.url).send().await.and_then(|r| r.error_for_status()).map_err(|e| e.to_string())?;
+    let size = if apk.size > 0 { apk.size } else { res.content_length().unwrap_or(0) };
     let dir = app.path().app_cache_dir().map_err(|e| e.to_string())?;
     std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
     let path = dir.join("update.apk");
@@ -139,20 +145,20 @@ pub async fn update_install(app: AppHandle) -> Result<(), String> {
         hash.update(&chunk);
         file.write_all(&chunk).map_err(|e| e.to_string())?;
         done += chunk.len() as u64;
-        progress(&app, done, apk.size);
+        progress(&app, done, size);
     }
     drop(file);
     let got: String = hash.finalize().iter().map(|b| format!("{b:02x}")).collect();
-    if done != apk.size || apk.sha256.is_some_and(|want| want != got) {
+    if (size > 0 && done != size) || apk.sha256.is_some_and(|want| want != got) {
         let _ = std::fs::remove_file(&path);
         return Err("Файл скачался с ошибкой, попробуйте ещё раз".into());
     }
-    crate::ytm::host::install_apk(&app, &path.to_string_lossy());
-    Ok(())
+    tauri::async_runtime::spawn_blocking(move || crate::ytm::host::install_apk(&app, &path.to_string_lossy()))
+        .await
+        .map_err(|e| e.to_string())?
 }
 
-/// Updates come from here only, whatever repository the settings name.
-#[cfg_attr(desktop, allow(dead_code))]
+/// Updates come from here only.
 const REPO: &str = "darkwzer232/Vanish-Music-AKA-Youtube-Music";
 
 #[derive(Debug, PartialEq)]
@@ -216,13 +222,29 @@ mod tests {
     }
 
     #[test]
-    fn repo_names() {
-        assert_eq!(clean_repo(" /darkwzer232/Vanish-Music-AKA-Youtube-Music/ ").as_deref(), Some("darkwzer232/Vanish-Music-AKA-Youtube-Music"));
-        assert_eq!(clean_repo("noslash"), None);
-        assert_eq!(clean_repo("a/b/c"), None);
-        assert_eq!(clean_repo("a/../b"), None);
-        assert_eq!(clean_repo("../.."), None);
-        assert_eq!(clean_repo("a/b?x=1"), None);
+    fn latest_json_stands_in_for_the_api() {
+        let rel = from_latest_json(&json!({ "version": "2.0.17", "pub_date": "2026-12-23T00:00:00Z" })).unwrap();
+        assert!(from_release("2.0.16", &rel).has_update);
+        let apk = android_asset(&rel).unwrap();
+        assert_eq!(apk.url, format!("https://github.com/{REPO}/releases/download/v2.0.17/Vanish-Sound-2.0.17-android.apk"));
+        assert_eq!(from_latest_json(&json!({ "version": "../../x" })), None);
+        assert_eq!(from_latest_json(&json!({})), None);
+    }
+
+    /// Asks GitHub for real: `cargo test live_release -- --ignored`.
+    #[test]
+    #[ignore]
+    fn live_release() {
+        tauri::async_runtime::block_on(async {
+            let http = http().unwrap();
+            let rel = latest_release(&http).await.unwrap();
+            assert!(from_release("2.0.0", &rel).has_update);
+            let latest: Value = http.get(format!("https://github.com/{REPO}/releases/latest/download/latest.json")).send().await.unwrap().json().await.unwrap();
+            let (api, spare) = (android_asset(&rel).unwrap(), android_asset(&from_latest_json(&latest).unwrap()).unwrap());
+            assert_eq!(api.url, spare.url);
+            let got = http.get(&spare.url).send().await.unwrap().error_for_status().unwrap();
+            assert_eq!(got.content_length(), Some(api.size));
+        });
     }
 
     #[test]

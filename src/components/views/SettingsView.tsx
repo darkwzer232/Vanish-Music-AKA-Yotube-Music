@@ -569,24 +569,11 @@ export const SettingsView: React.FC = () => {
           />
         </div>
 
-        {!isMobile && (
-        <div className="setting-row">
-          <span className="setting-label">{t.updatesRepoLabel}</span>
-          <input
-            className="field-input"
-            style={{ width: 240 }}
-            placeholder="username/vanish-sound"
-            value={draft.githubRepo}
-            onChange={(e) => setDraft({ ...draft, githubRepo: e.target.value })}
-          />
-        </div>
-        )}
-
         <div className="setting-row">
           <span className="setting-label">
             {updateInfo?.hasUpdate
               ? `${t.updateAvailable}: v${updateInfo.latestVersion}`
-              : updateInfo ? `${t.upToDate} (v${updateInfo.currentVersion})` : t.upToDate}
+              : updateInfo ? `${t.upToDate} (v${updateInfo.currentVersion})` : t.updateUnknown}
           </span>
           <button className="btn-ghost" onClick={() => void checkUpdates()}>
             <RefreshCw size={14} /> {t.checkUpdatesBtn}

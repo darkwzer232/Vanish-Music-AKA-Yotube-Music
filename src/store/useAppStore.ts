@@ -984,7 +984,7 @@ async function runBootstrap(get: StoreGet, set: StoreSet): Promise<void> {
 
   void get().loadHome("all");
 
-  if (settings.autoCheckUpdates && settings.githubRepo.includes("/")) {
+  if (settings.autoCheckUpdates) {
     void get().checkUpdates(true);
     window.setInterval(() => void get().checkUpdates(true), 6 * 3600_000);
   }

@@ -573,7 +573,7 @@ function createApi(): VanishApi {
     syncNow: () => invoke<SyncStatus>("sync_now"),
 
     installUpdate: () => invoke<void>("update_install"),
-    checkUpdates: async () => invoke("check_updates", { repo: (await readSettings()).githubRepo || "" }),
+    checkUpdates: async () => invoke("check_updates"),
     openExternal: async (url) => {
       if (/^https?:\/\//i.test(url)) await openUrl(url);
     },
