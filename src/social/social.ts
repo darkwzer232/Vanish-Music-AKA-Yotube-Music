@@ -102,6 +102,8 @@ interface SocialState {
   addFriend: (code: string) => Promise<void>;
   accept: (otherId: string) => Promise<void>;
   removeFriend: (otherId: string) => Promise<void>;
+  /** Remove, and take no more requests. Adding them by code again lifts it. */
+  blockUser: (otherId: string) => Promise<void>;
   setOpenChat: (id: string | null) => void;
   send: (to: string, body: string, extra?: { track?: Track; room?: string }) => Promise<void>;
   createRoom: () => Promise<string>;
@@ -139,6 +141,7 @@ let client: SupabaseClient | null = null;
 let session: Session | null = null;
 let rowsChannel: RealtimeChannel | null = null;
 let roomChannel: RealtimeChannel | null = null;
+let requestChannel: RealtimeChannel | null = null;
 let stopRoomSync: (() => void) | null = null;
 let stopPresence: (() => void) | null = null;
 
@@ -356,6 +359,13 @@ export const useSocial = create<SocialState>((set, get) => ({
     await refreshLinks();
   },
 
+  blockUser: async (otherId) => {
+    if (!client) return;
+    const r = await client.rpc("social_block", { other: otherId });
+    if (r.error) throw new Error(friendlyError(r.error));
+    await refreshLinks();
+  },
+
   setOpenChat: (id) =>
     set((st) => {
       if (!id) return { openChat: null };
@@ -406,6 +416,8 @@ export const useSocial = create<SocialState>((set, get) => ({
     stopRoomSync = null;
     if (roomChannel && client) await client.removeChannel(roomChannel);
     roomChannel = null;
+    if (requestChannel && client) await client.removeChannel(requestChannel);
+    requestChannel = null;
     if (get().room) set({ room: null });
     void publishNowPlaying();
   },
@@ -496,26 +508,58 @@ async function refreshLinks() {
   }
 }
 
+function joined(ch: RealtimeChannel) {
+  return new Promise<void>((resolve, reject) => {
+    const timer = setTimeout(() => reject(new Error("Комната не отвечает")), 10_000);
+    ch.subscribe((status, err) => {
+      if (status === "SUBSCRIBED") {
+        clearTimeout(timer);
+        resolve();
+      } else if (status === "CHANNEL_ERROR" || status === "TIMED_OUT") {
+        clearTimeout(timer);
+        reject(new Error(err?.message ? friendlyError(err) : "Не удалось подключиться к комнате"));
+      }
+    });
+  });
+}
+
 async function enterRoom(code: string, host: boolean) {
   const st = useSocial.getState();
   if (!client || !session) throw new Error("Сначала войдите в синхронизацию");
   await st.leaveRoom();
   const me = session.userId;
   const name = myName();
+  if (host) {
+    // First: from here on the server lets nobody else broadcast in this room.
+    const r = await client.rpc("social_open_room", { room_code: code });
+    if (r.error) throw new Error(friendlyError(r.error));
+  }
+  const req = client.channel(`roomreq:${code}`, { config: { private: true, broadcast: { self: false } } });
+  requestChannel = req;
   const ch = client.channel(`room:${code}`, {
     config: { private: true, broadcast: { self: false }, presence: { key: me } },
   });
   roomChannel = ch;
-  const guest = host ? null : guestSync(ch, me);
-  ch.on("broadcast", { event: "state" }, ({ payload }) => guest?.state(payload))
+  // Guests ask on their own channel. A host older than 2.0.16 listens only in the room itself;
+  // its states do not say `req`.
+  let oldHost = false;
+  const ask: Pick<RealtimeChannel, "send"> = { send: (m) => (oldHost ? ch : req).send(m) };
+  const guest = host ? null : guestSync(ask, me);
+  if (host) {
+    req
+      .on("broadcast", { event: "ping" }, ({ payload }) => {
+        const p = payload as { from?: unknown; at?: unknown };
+        void ch.send({ type: "broadcast", event: "pong", payload: { to: p?.from, at: p?.at, hostAt: Date.now() } });
+      })
+      .on("broadcast", { event: "hello" }, () => {
+        if (useSocial.getState().room?.host) void ch.send({ type: "broadcast", event: "state", payload: { ...snapshot(), req: true } });
+      });
+  }
+  ch.on("broadcast", { event: "state" }, ({ payload }) => {
+    oldHost = (payload as { req?: unknown } | null)?.req !== true;
+    guest?.state(payload);
+  })
     .on("broadcast", { event: "pong" }, ({ payload }) => guest?.pong(payload))
-    .on("broadcast", { event: "ping" }, ({ payload }) => {
-      const p = payload as { from?: unknown; at?: unknown };
-      if (host) void ch.send({ type: "broadcast", event: "pong", payload: { to: p?.from, at: p?.at, hostAt: Date.now() } });
-    })
-    .on("broadcast", { event: "hello" }, () => {
-      if (useSocial.getState().room?.host) void ch.send({ type: "broadcast", event: "state", payload: snapshot() });
-    })
     .on("presence", { event: "sync" }, () => {
       const members: RoomMember[] = [];
       for (const [id, metas] of Object.entries(ch.presenceState<{ name: string; host: boolean }>())) {
@@ -528,23 +572,17 @@ async function enterRoom(code: string, host: boolean) {
       );
     });
 
-  await new Promise<void>((resolve, reject) => {
-    const timer = setTimeout(() => reject(new Error("Комната не отвечает")), 10_000);
-    ch.subscribe((status, err) => {
-      if (status === "SUBSCRIBED") {
-        clearTimeout(timer);
-        resolve();
-      } else if (status === "CHANNEL_ERROR" || status === "TIMED_OUT") {
-        clearTimeout(timer);
-        reject(new Error(err?.message ? friendlyError(err) : "Не удалось подключиться к комнате"));
-      }
-    });
-  });
+  try {
+    await Promise.all([joined(ch), joined(req)]);
+  } catch (e) {
+    await useSocial.getState().leaveRoom();
+    throw e;
+  }
   await ch.track({ name, host });
   useSocial.setState({ room: { code, host, members: [], hostName: host ? name : "", hostOnline: host, held: false } });
   if (guest) {
     stopRoomSync = guest.start();
-    await ch.send({ type: "broadcast", event: "hello", payload: {} });
+    await ask.send({ type: "broadcast", event: "hello", payload: {} });
   } else {
     stopRoomSync = startHostSync(ch);
   }
@@ -553,7 +591,7 @@ async function enterRoom(code: string, host: boolean) {
 
 /** Host: send the state on every change of track or play/pause, on seeks, and every 5 s. */
 function startHostSync(ch: RealtimeChannel): () => void {
-  const send = () => void ch.send({ type: "broadcast", event: "state", payload: snapshot() });
+  const send = () => void ch.send({ type: "broadcast", event: "state", payload: { ...snapshot(), req: true } });
   let last = snapshot();
   const unsub = useProgressStore.subscribe((p) => {
     const now = snapshot();

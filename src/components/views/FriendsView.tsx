@@ -1,6 +1,7 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import {
   ArrowLeft,
+  Ban,
   Check,
   Copy,
   Headphones,
@@ -271,7 +272,7 @@ function FriendList() {
   const { friends, incoming, outgoing } = useFriendLists();
   const unread = useSocial((s) => s.unread);
   const openChat = useSocial((s) => s.openChat);
-  const { setOpenChat, accept, removeFriend, joinRoom } = useSocial.getState();
+  const { setOpenChat, accept, removeFriend, blockUser, joinRoom } = useSocial.getState();
   const sorted = useMemo(
     () => [...friends].sort((a, b) => Number(isOnline(b)) - Number(isOnline(a)) || displayName(a).localeCompare(displayName(b))),
     [friends],
@@ -292,8 +293,16 @@ function FriendList() {
               <button className="soc-icon-btn accent" onClick={() => void accept(p.id)} aria-label="Принять">
                 <Check size={16} />
               </button>
-              <button className="soc-icon-btn" onClick={() => void removeFriend(p.id)} aria-label="Отклонить">
+              <button className="soc-icon-btn" onClick={() => void removeFriend(p.id)} aria-label="Отклонить" title="Отклонить">
                 <X size={16} />
+              </button>
+              <button
+                className="soc-icon-btn"
+                onClick={() => void blockUser(p.id)}
+                aria-label="Заблокировать"
+                title="Заблокировать: заявок от этого человека больше не будет"
+              >
+                <Ban size={16} />
               </button>
             </div>
           ))}
@@ -373,7 +382,7 @@ function Chat({ friendId }: { friendId: string }) {
   const myId = useSocial((s) => s.me?.id);
   const all = useSocial((s) => s.messages);
   const room = useSocial((s) => s.room);
-  const { send, setOpenChat, removeFriend, joinRoom } = useSocial.getState();
+  const { send, setOpenChat, removeFriend, blockUser, joinRoom } = useSocial.getState();
   const track = useAppStore((s) => s.playback.track);
   const [text, setText] = useState("");
   const [armed, setArmed] = useState(false);
@@ -424,6 +433,18 @@ function Chat({ friendId }: { friendId: string }) {
           <UserMinus size={16} />
           {armed && "Удалить?"}
         </button>
+        {armed && (
+          <button
+            className="soc-btn small danger"
+            onClick={() => {
+              setOpenChat(null);
+              void blockUser(friendId);
+            }}
+            title="Удалить из друзей и не принимать заявки"
+          >
+            <Ban size={16} /> Заблокировать
+          </button>
+        )}
       </header>
 
       <div className="soc-messages" ref={listRef}>

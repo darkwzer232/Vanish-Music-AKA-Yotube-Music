@@ -29,6 +29,33 @@ create table if not exists public.friendships (
 );
 create index if not exists friendships_addressee on public.friendships (addressee);
 
+-- Realtime tells every subscriber the primary key of a deleted row, whatever the policies say:
+-- make that key a random id instead of the two people.
+alter table public.friendships add column if not exists id uuid not null default gen_random_uuid();
+do $$
+begin
+  if exists (
+    select 1 from information_schema.key_column_usage
+    where table_schema = 'public' and constraint_name = 'friendships_pkey' and column_name = 'requester'
+  ) then
+    alter table public.friendships drop constraint friendships_pkey;
+    alter table public.friendships add primary key (id);
+  end if;
+end;
+$$;
+create unique index if not exists friendships_pair on public.friendships (requester, addressee);
+
+-- Blocked people cannot send a request, and are not told why ---------------------------------
+
+create table if not exists public.blocks (
+  blocker uuid not null references auth.users (id) on delete cascade,
+  blocked uuid not null references auth.users (id) on delete cascade,
+  primary key (blocker, blocked),
+  check (blocker <> blocked)
+);
+alter table public.blocks enable row level security;
+revoke all on public.blocks from anon, authenticated;
+
 -- Messages between friends; a message can carry a track or a room invitation ----------------
 
 create table if not exists public.messages (
@@ -127,12 +154,14 @@ begin
   end if;
   insert into public.friend_attempts (who) values (me);
   select id into target from public.profiles where friend_code = upper(trim(code));
-  if target is null then
+  if target is null or exists (select 1 from public.blocks b where b.blocker = target and b.blocked = me) then
     return null;
   end if;
   if target = me then
     raise exception 'this is your own code';
   end if;
+  -- Asking someone you blocked lifts the block.
+  delete from public.blocks where blocker = me and blocked = target;
   update public.friendships set accepted = true where requester = target and addressee = me;
   if not found then
     insert into public.friendships (requester, addressee) values (me, target) on conflict do nothing;
@@ -141,6 +170,27 @@ begin
 end;
 $$;
 
+-- Remove a friend or a request, and accept no more requests from them.
+create or replace function public.social_block(other uuid)
+returns void
+language plpgsql
+security definer
+set search_path = ''
+as $$
+declare
+  me uuid := auth.uid();
+begin
+  if me is null then
+    raise exception 'sign in first';
+  end if;
+  insert into public.blocks (blocker, blocked) values (me, other) on conflict do nothing;
+  delete from public.friendships
+    where (requester = me and addressee = other) or (requester = other and addressee = me);
+end;
+$$;
+
+revoke all on function public.social_block(uuid) from public, anon;
+grant execute on function public.social_block(uuid) to authenticated;
 revoke all on function public.social_pending() from public, anon;
 revoke all on function public.social_friends(uuid, uuid) from public, anon;
 revoke all on function public.social_me() from public, anon;
@@ -232,11 +282,58 @@ begin
 end;
 $$;
 
--- Listen-together rooms: private broadcast and presence channels named room:<code>.
+-- Listen-together rooms: private broadcast and presence channels.
+-- room:<code> carries what the host plays, and only the host may broadcast there.
+-- roomreq:<code> carries the guests' questions (hello, ping).
+create table if not exists public.rooms (
+  code text primary key check (code ~ '^[0-9A-Z]{10}$'),
+  host uuid not null unique references auth.users (id) on delete cascade
+);
+alter table public.rooms enable row level security;
+revoke all on public.rooms from anon, authenticated;
+
+-- Called by the host before it joins. One room per person: the previous one goes.
+create or replace function public.social_open_room(room_code text)
+returns void
+language plpgsql
+security definer
+set search_path = ''
+as $$
+begin
+  if auth.uid() is null then
+    raise exception 'sign in first';
+  end if;
+  delete from public.rooms where host = auth.uid();
+  insert into public.rooms (code, host) values (room_code, auth.uid());
+end;
+$$;
+
+-- A room without a row was opened by a version before 2.0.16: there anyone may speak.
+create or replace function public.social_may_lead(topic text)
+returns boolean
+language sql
+stable
+security definer
+set search_path = ''
+as $$
+  select not exists (
+    select 1 from public.rooms r where 'room:' || r.code = topic and r.host is distinct from auth.uid()
+  );
+$$;
+
+revoke all on function public.social_open_room(text) from public, anon;
+revoke all on function public.social_may_lead(text) from public, anon;
+grant execute on function public.social_open_room(text) to authenticated;
+grant execute on function public.social_may_lead(text) to authenticated;
+
 drop policy if exists "vanish rooms: read" on realtime.messages;
 create policy "vanish rooms: read" on realtime.messages for select to authenticated
-  using ((select realtime.topic()) ~ '^room:[0-9A-Z]{10}$' and extension in ('broadcast', 'presence'));
+  using ((select realtime.topic()) ~ '^(room|roomreq):[0-9A-Z]{10}$' and extension in ('broadcast', 'presence'));
 
 drop policy if exists "vanish rooms: write" on realtime.messages;
 create policy "vanish rooms: write" on realtime.messages for insert to authenticated
-  with check ((select realtime.topic()) ~ '^room:[0-9A-Z]{10}$' and extension in ('broadcast', 'presence'));
+  with check (
+    ((select realtime.topic()) ~ '^room:[0-9A-Z]{10}$'
+      and (extension = 'presence' or (extension = 'broadcast' and public.social_may_lead((select realtime.topic())))))
+    or ((select realtime.topic()) ~ '^roomreq:[0-9A-Z]{10}$' and extension = 'broadcast')
+  );
