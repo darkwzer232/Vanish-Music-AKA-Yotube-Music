@@ -40,10 +40,12 @@ enum Body {
     Form(Vec<(String, String)>),
 }
 
+const MAX_RESPONSE: usize = 20 * 1024 * 1024;
+
 /// JSON (or text) with retries when rate limited; errors are short and readable.
 async fn get_json(url: &str, headers: &[(&str, String)], body: Body) -> Result<Value, String> {
     let mut attempt = 0u32;
-    let res = loop {
+    let mut res = loop {
         let mut req = match &body {
             Body::None => client().get(url),
             Body::Form(form) => client().post(url).form(form),
@@ -66,7 +68,14 @@ async fn get_json(url: &str, headers: &[(&str, String)], body: Body) -> Result<V
     if status.as_u16() == 429 {
         return Err("Сервис временно ограничил запросы — попробуйте через пару минут".into());
     }
-    let text = res.text().await.map_err(|e| e.to_string())?;
+    let mut raw = Vec::new();
+    while let Some(chunk) = res.chunk().await.map_err(|e| e.to_string())? {
+        if raw.len() + chunk.len() > MAX_RESPONSE {
+            return Err("Ответ сервиса слишком большой".into());
+        }
+        raw.extend_from_slice(&chunk);
+    }
+    let text = String::from_utf8_lossy(&raw).into_owned();
     let data: Option<Value> = serde_json::from_str(&text).ok();
     if !status.is_success() {
         let err = data.as_ref().and_then(|d| d.get("error"));

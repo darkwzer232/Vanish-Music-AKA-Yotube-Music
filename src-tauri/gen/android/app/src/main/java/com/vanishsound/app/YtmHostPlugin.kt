@@ -302,6 +302,8 @@ class YtmHostPlugin(private val activity: Activity) : Plugin(activity) {
   private fun takeNotice(intent: Intent?) {
     val action = intent?.getStringExtra(Notices.EXTRA) ?: return
     intent.removeExtra(Notices.EXTRA)
+    // Any app can start this activity: opening a chat is all it may ask for.
+    if (!action.startsWith("social:open:")) return
     MediaService.actions.add(action)
   }
 

@@ -148,6 +148,8 @@ const friendlyError = (e: unknown): string => {
     return "В проекте Supabase нет таблиц для друзей — выполните supabase/social.sql";
   }
   if (/no user with this code/i.test(msg)) return "Нет пользователя с таким кодом";
+  if (/too many requests/i.test(msg)) return "Слишком много попыток. Попробуйте через час";
+  if (/too many messages/i.test(msg)) return "Слишком много сообщений подряд. Подождите минуту";
   if (/own code/i.test(msg)) return "Это ваш собственный код";
   if (/row-level security/i.test(msg)) return "Можно писать только друзьям";
   return msg;
@@ -175,7 +177,7 @@ function snapshot(): PlayState {
   };
 }
 
-const myName = () => useSocial.getState().me?.name || session?.email.split("@")[0] || "Я";
+const myName = () => useSocial.getState().me?.name || "Гость";
 const cleanName = (v: unknown) => (typeof v === "string" ? v.trim().slice(0, 40) : "");
 
 const VIDEO_ID = /^[A-Za-z0-9_-]{11}$/;
@@ -258,19 +260,15 @@ export const useSocial = create<SocialState>((set, get) => ({
     try {
       const me = await sb.rpc("social_me");
       if (me.error) throw me.error;
-      const [fr, pr, ms] = await Promise.all([
-        sb.from("friendships").select("requester,addressee,accepted"),
-        sb.from("profiles").select("id,name,friend_code,now_playing,seen_at"),
+      const [links, ms] = await Promise.all([
+        loadLinks(sb),
         sb.from("messages").select("*").order("created_at", { ascending: false }).limit(300),
       ]);
-      for (const r of [fr, pr, ms]) if (r.error) throw r.error;
-      const profiles: Record<string, Profile> = {};
-      for (const p of (pr.data ?? []) as Profile[]) profiles[p.id] = p;
+      if (ms.error) throw ms.error;
       set({
         status: "ready",
         me: me.data as Profile,
-        profiles,
-        friendships: (fr.data ?? []) as Friendship[],
+        ...links,
         messages: ((ms.data ?? []) as Message[]).reverse(),
       });
       const all = get().messages;
@@ -299,7 +297,7 @@ export const useSocial = create<SocialState>((set, get) => ({
         });
       })
       .on("postgres_changes", { event: "UPDATE", schema: "public", table: "profiles" }, ({ new: row }) => {
-        const p = row as Profile;
+        const p = cleanProfile(row as Profile);
         set((st) => ({
           profiles: { ...st.profiles, [p.id]: p },
           me: p.id === session?.userId ? p : st.me,
@@ -336,6 +334,7 @@ export const useSocial = create<SocialState>((set, get) => ({
     if (!client) throw new Error("Сначала войдите в синхронизацию");
     const r = await client.rpc("social_add_friend", { code });
     if (r.error) throw new Error(friendlyError(r.error));
+    if (!r.data) throw new Error("Нет пользователя с таким кодом");
     await refreshLinks();
   },
 
@@ -452,16 +451,49 @@ async function catchUp() {
   }
 }
 
+/** What a friend plays, as written by the friend's own client: anything may be in there, and an
+ *  object where text belongs would take the whole page down. */
+export function cleanNowPlaying(v: unknown): NowPlaying | null {
+  const track = safeTrack(v);
+  if (!track) return null;
+  const { playing, room } = v as { playing?: unknown; room?: unknown };
+  return {
+    id: track.id,
+    title: track.title,
+    artist: track.artist,
+    thumbnail: track.thumbnail,
+    playing: playing === true,
+    room: typeof room === "string" && /^[0-9A-Z]{10}$/.test(room) ? room : null,
+  };
+}
+
+const cleanProfile = (p: Profile): Profile => ({ ...p, now_playing: cleanNowPlaying(p.now_playing) });
+
+/** Friendships and the people in them. Someone whose request is still open is only a name. */
+async function loadLinks(sb: SupabaseClient) {
+  const [fr, pr, open] = await Promise.all([
+    sb.from("friendships").select("requester,addressee,accepted"),
+    sb.from("profiles").select("id,name,friend_code,now_playing,seen_at"),
+    sb.rpc("social_pending"),
+  ]);
+  if (fr.error) throw fr.error;
+  if (pr.error) throw pr.error;
+  const profiles: Record<string, Profile> = {};
+  // A failure here only costs the names in the request list.
+  for (const p of (open.data ?? []) as Pick<Profile, "id" | "name" | "friend_code">[]) {
+    profiles[p.id] = { ...p, now_playing: null, seen_at: "" };
+  }
+  for (const p of (pr.data ?? []) as Profile[]) profiles[p.id] = cleanProfile(p);
+  return { friendships: (fr.data ?? []) as Friendship[], profiles };
+}
+
 async function refreshLinks() {
   if (!client) return;
-  const [fr, pr] = await Promise.all([
-    client.from("friendships").select("requester,addressee,accepted"),
-    client.from("profiles").select("id,name,friend_code,now_playing,seen_at"),
-  ]);
-  if (fr.error || pr.error) return;
-  const profiles: Record<string, Profile> = {};
-  for (const p of (pr.data ?? []) as Profile[]) profiles[p.id] = p;
-  useSocial.setState({ friendships: (fr.data ?? []) as Friendship[], profiles });
+  try {
+    useSocial.setState(await loadLinks(client));
+  } catch {
+    // offline: the next change or reconnect asks again
+  }
 }
 
 async function enterRoom(code: string, host: boolean) {

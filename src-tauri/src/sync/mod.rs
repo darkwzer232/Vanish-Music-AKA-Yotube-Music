@@ -532,6 +532,11 @@ impl Actor {
     }
 
     async fn token(&mut self, cfg: &Config) -> Result<String, Fail> {
+        // The project was changed in settings: never show the old one's tokens to the new address.
+        if self.saved.as_ref().is_some_and(|s| s.project != cfg.url) {
+            self.drop_session();
+            return Err(Fail::SignedOut);
+        }
         if let Some((t, exp)) = &self.access {
             if *exp > Instant::now() + Duration::from_secs(60) {
                 return Ok(t.clone());
@@ -640,6 +645,9 @@ impl Actor {
 
     /// Library or settings. Returns false when the write lost a race (round again).
     async fn sync_doc(&mut self, cfg: &Config, token: &str, kind: &str, remote: Option<&Row>) -> Result<bool, Fail> {
+        // The local file was lost: without a base the merge adds the server's copy instead of
+        // reading the empty document as "everything was deleted".
+        let lost = self.app.state::<Store>().take_lost(kind) && self.state.docs.remove(kind).is_some();
         let base = self.state.docs.get(kind).cloned();
         let remote_unchanged = matches!((remote, &base), (Some(r), Some(b)) if r.version == b.version);
         let mut merged = Value::Null;
@@ -652,6 +660,9 @@ impl Actor {
                     let b = base.as_ref().map(|b| &b.data);
                     if kind == "library" {
                         merge::merge_library(b, &local, &r.data)
+                    } else if lost {
+                        // Local settings are only the defaults: the server's win.
+                        merge::merge_settings(Some(&local), &local, &r.data)
                     } else {
                         merge::merge_settings(b, &local, &r.data)
                     }

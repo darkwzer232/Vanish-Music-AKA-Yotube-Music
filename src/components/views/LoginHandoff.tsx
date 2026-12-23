@@ -92,8 +92,8 @@ export const LoginHandoff: React.FC<{ isEn: boolean; loggedIn: boolean }> = ({ i
           <div style={{ fontFamily: "var(--font-mono)", fontSize: 26, fontWeight: 700, letterSpacing: 3 }}>{code}</div>
           <div className="setting-desc">
             {isEn
-              ? `Type it on the phone: Settings → Google Account. Valid ${Math.ceil(left / 60)} min, once.`
-              : `Введите его на телефоне: Настройки → Аккаунт Google. Действует ${Math.ceil(left / 60)} мин, один раз.`}
+              ? `Type it on the phone: Settings → Google Account. Valid ${Math.ceil(left / 60)} min, once. Never share this code: it signs in to your YouTube account.`
+              : `Введите его на телефоне: Настройки → Аккаунт Google. Действует ${Math.ceil(left / 60)} мин, один раз. Никому не сообщайте код: он даёт вход в ваш аккаунт YouTube.`}
           </div>
         </div>
       )}

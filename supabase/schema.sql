@@ -116,6 +116,25 @@ create policy "own rows: delete" on public.login_handoff
 revoke all on public.login_handoff from anon, authenticated;
 grant insert, delete on public.login_handoff to authenticated;
 
+-- One code per person: a new one cancels the old one, and expired rows go. Definer, because the
+-- delete also covers other people's expired rows.
+create or replace function public.login_handoff_insert()
+returns trigger
+language plpgsql
+security definer
+set search_path = ''
+as $$
+begin
+  delete from public.login_handoff where expires_at < now() or user_id = new.user_id;
+  new.expires_at := now() + interval '10 minutes';
+  return new;
+end;
+$$;
+revoke all on function public.login_handoff_insert() from public, anon, authenticated;
+drop trigger if exists login_handoff_insert on public.login_handoff;
+create trigger login_handoff_insert before insert on public.login_handoff
+  for each row execute function public.login_handoff_insert();
+
 -- The phone is not signed in: it claims a row by its exact id only (no listing), and the row
 -- is gone afterwards. Security definer, so it is a fixed, narrow entry point.
 create or replace function public.claim_login_handoff(handoff_id text)

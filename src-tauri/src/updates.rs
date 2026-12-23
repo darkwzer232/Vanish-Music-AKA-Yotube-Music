@@ -168,8 +168,10 @@ fn android_asset(rel: &Value) -> Option<Asset> {
     // The owner only: GitHub answers with the repository's present name, which can change.
     let owner = REPO.split('/').next()?;
     let ours = |u: &str| {
-        let rest = u.strip_prefix("https://github.com/").and_then(|r| r.strip_prefix(owner)).and_then(|r| r.strip_prefix('/'));
-        rest.and_then(|r| r.split_once('/')).is_some_and(|(_, path)| path.starts_with("releases/download/"))
+        tauri::Url::parse(u).is_ok_and(|u| {
+            let p: Vec<&str> = u.path().split('/').collect();
+            u.scheme() == "https" && u.host_str() == Some("github.com") && p.len() == 7 && p[1] == owner && p[3..5] == ["releases", "download"]
+        })
     };
     rel.get("assets")?.as_array()?.iter().find_map(|a| {
         let s = |k: &str| a.get(k).and_then(Value::as_str);
@@ -210,6 +212,7 @@ mod tests {
         let at = |u: &str| json!({ "assets": [{ "name": "x-android.apk", "size": 9, "browser_download_url": u }] });
         assert!(android_asset(&at("https://github.com/darkwzer232/New-Name/releases/download/v3/x-android.apk")).is_some());
         assert_eq!(android_asset(&at("https://github.com/darkwzer232-evil/r/releases/download/v3/x-android.apk")), None);
+        assert_eq!(android_asset(&at("https://github.com/darkwzer232/x/releases/download/../../../../evil/r/releases/download/v3/x-android.apk")), None);
     }
 
     #[test]

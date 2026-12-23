@@ -16,6 +16,11 @@ pub async fn wait_redirect(listener: &TcpListener, path: &str, page: impl Fn(&Ur
             _ => continue,
         };
         let head = String::from_utf8_lossy(&buf[..n]);
+        // Background requests of some web page (an image, fetch): only a real visit counts.
+        let lower = head.to_ascii_lowercase();
+        if lower.contains("\nsec-fetch-mode:") && !lower.contains("\nsec-fetch-mode: navigate") {
+            continue;
+        }
         let target = head.lines().next().and_then(|l| l.split_whitespace().nth(1)).unwrap_or("/");
         let url = match Url::parse(&format!("http://127.0.0.1{target}")) {
             Ok(u) if u.path() == path => u,

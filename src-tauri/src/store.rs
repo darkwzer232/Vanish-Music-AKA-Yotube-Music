@@ -2,7 +2,7 @@
 //! so a crash mid-write never leaves a half-written library behind.
 
 use serde_json::Value;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::fs;
 use std::io::Write;
 use std::path::PathBuf;
@@ -16,12 +16,31 @@ pub struct Store {
     /// Serialises access and caches each parsed document: sync and the UI read them often,
     /// and every write goes through here, so the cache never goes stale.
     lock: Mutex<HashMap<String, Option<Value>>>,
+    /// Missing or damaged when the app started (see `take_lost`).
+    lost: Mutex<HashSet<String>>,
 }
 
 impl Store {
     pub fn new(dir: PathBuf) -> std::io::Result<Self> {
         fs::create_dir_all(&dir)?;
-        Ok(Self { dir, lock: Mutex::new(HashMap::new()) })
+        let mut lost = HashSet::new();
+        for name in DOCUMENTS {
+            let file = dir.join(format!("{name}.json"));
+            if matches!(read(&file), Ok(None)) {
+                lost.insert(name.to_string());
+                // Damaged: the next save overwrites it, so keep what is left.
+                if file.exists() {
+                    let _ = fs::copy(&file, dir.join(format!("{name}.damaged.json")));
+                }
+            }
+        }
+        Ok(Self { dir, lock: Mutex::new(HashMap::new()), lost: Mutex::new(lost) })
+    }
+
+    /// True once if the document was missing or damaged at start. The UI fills it with defaults
+    /// right away, and sync must not take that for "the user deleted everything".
+    pub fn take_lost(&self, name: &str) -> bool {
+        self.lost.lock().unwrap_or_else(|e| e.into_inner()).remove(name)
     }
 
     fn path(&self, name: &str) -> Result<PathBuf, String> {
@@ -141,5 +160,11 @@ mod tests {
         fs::write(dir.path().join("settings.json"), b"{not json").unwrap();
         let s = Store::new(dir.path().to_path_buf()).unwrap();
         assert_eq!(s.get("settings").unwrap(), None);
+        // Known as lost even after the UI saved its defaults, and the remains are kept.
+        s.set("settings", &serde_json::json!({})).unwrap();
+        assert!(s.take_lost("settings") && !s.take_lost("settings"));
+        assert_eq!(fs::read(dir.path().join("settings.damaged.json")).unwrap(), b"{not json");
+        s.set("library", &serde_json::json!({})).unwrap();
+        assert!(!Store::new(dir.path().to_path_buf()).unwrap().take_lost("library"));
     }
 }

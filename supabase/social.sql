@@ -45,20 +45,7 @@ create index if not exists messages_sender on public.messages (sender, created_a
 
 -- Helpers ------------------------------------------------------------------------------------
 
--- Any friendship row between a and b, accepted or not (so a request shows who sent it).
-create or replace function public.social_linked(a uuid, b uuid)
-returns boolean
-language sql
-stable
-security definer
-set search_path = ''
-as $$
-  select exists (
-    select 1 from public.friendships f
-    where (f.requester = a and f.addressee = b) or (f.requester = b and f.addressee = a)
-  );
-$$;
-
+-- Accepted friends. Answers only about the caller, so nobody can map who knows whom.
 create or replace function public.social_friends(a uuid, b uuid)
 returns boolean
 language sql
@@ -68,7 +55,9 @@ set search_path = ''
 as $$
   select exists (
     select 1 from public.friendships f
-    where f.accepted and ((f.requester = a and f.addressee = b) or (f.requester = b and f.addressee = a))
+    where f.accepted
+      and (select auth.uid()) in (a, b)
+      and ((f.requester = a and f.addressee = b) or (f.requester = b and f.addressee = a))
   );
 $$;
 
@@ -91,8 +80,33 @@ begin
 end;
 $$;
 
+-- Who the caller's open requests are from or to: a name and a code, never what they play or
+-- when they were online. That is for accepted friends only.
+create or replace function public.social_pending()
+returns table (id uuid, name text, friend_code text)
+language sql
+stable
+security definer
+set search_path = ''
+as $$
+  select p.id, p.name, p.friend_code
+  from public.friendships f
+  join public.profiles p on p.id = case when f.requester = auth.uid() then f.addressee else f.requester end
+  where not f.accepted and auth.uid() in (f.requester, f.addressee);
+$$;
+
+-- Codes tried lately, so nobody can guess them by the thousand.
+create table if not exists public.friend_attempts (
+  who uuid        not null references auth.users (id) on delete cascade,
+  at  timestamptz not null default now()
+);
+create index if not exists friend_attempts_who on public.friend_attempts (who, at);
+alter table public.friend_attempts enable row level security;
+revoke all on public.friend_attempts from anon, authenticated;
+
 -- Send a friend request by code. If they already asked the caller, this accepts it instead.
--- Returns the friend's profile id.
+-- Returns the friend's profile id, or null when nobody has this code (an exception would undo
+-- the record of the attempt).
 create or replace function public.social_add_friend(code text)
 returns uuid
 language plpgsql
@@ -106,9 +120,15 @@ begin
   if me is null then
     raise exception 'sign in first';
   end if;
+  perform pg_advisory_xact_lock(hashtextextended(me::text, 0));
+  delete from public.friend_attempts where who = me and at < now() - interval '1 hour';
+  if (select count(*) from public.friend_attempts where who = me) >= 20 then
+    raise exception 'too many requests';
+  end if;
+  insert into public.friend_attempts (who) values (me);
   select id into target from public.profiles where friend_code = upper(trim(code));
   if target is null then
-    raise exception 'no user with this code';
+    return null;
   end if;
   if target = me then
     raise exception 'this is your own code';
@@ -121,11 +141,11 @@ begin
 end;
 $$;
 
-revoke all on function public.social_linked(uuid, uuid) from public, anon;
+revoke all on function public.social_pending() from public, anon;
 revoke all on function public.social_friends(uuid, uuid) from public, anon;
 revoke all on function public.social_me() from public, anon;
 revoke all on function public.social_add_friend(text) from public, anon;
-grant execute on function public.social_linked(uuid, uuid) to authenticated;
+grant execute on function public.social_pending() to authenticated;
 grant execute on function public.social_friends(uuid, uuid) to authenticated;
 grant execute on function public.social_me() to authenticated;
 grant execute on function public.social_add_friend(text) to authenticated;
@@ -145,8 +165,10 @@ grant select on public.messages to authenticated;
 grant insert (recipient, body, track, room) on public.messages to authenticated;
 
 drop policy if exists "profiles: self and linked" on public.profiles;
-create policy "profiles: self and linked" on public.profiles for select to authenticated
-  using (id = (select auth.uid()) or public.social_linked((select auth.uid()), id));
+drop policy if exists "profiles: self and friends" on public.profiles;
+create policy "profiles: self and friends" on public.profiles for select to authenticated
+  using (id = (select auth.uid()) or public.social_friends((select auth.uid()), id));
+drop function if exists public.social_linked(uuid, uuid);
 
 drop policy if exists "profiles: update self" on public.profiles;
 create policy "profiles: update self" on public.profiles for update to authenticated
@@ -171,6 +193,25 @@ create policy "messages: own" on public.messages for select to authenticated
 drop policy if exists "messages: to friends" on public.messages;
 create policy "messages: to friends" on public.messages for insert to authenticated
   with check (sender = (select auth.uid()) and public.social_friends((select auth.uid()), recipient));
+
+-- At most 30 messages a minute from one person.
+create or replace function public.social_message_limit()
+returns trigger
+language plpgsql
+security definer
+set search_path = ''
+as $$
+begin
+  if (select count(*) from public.messages where sender = new.sender and created_at > now() - interval '1 minute') >= 30 then
+    raise exception 'too many messages';
+  end if;
+  return new;
+end;
+$$;
+revoke all on function public.social_message_limit() from public, anon, authenticated;
+drop trigger if exists social_message_limit on public.messages;
+create trigger social_message_limit before insert on public.messages
+  for each row execute function public.social_message_limit();
 
 -- Realtime ---------------------------------------------------------------------------------------
 
