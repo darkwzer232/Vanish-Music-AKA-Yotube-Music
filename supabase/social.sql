@@ -158,14 +158,14 @@ begin
     -- The same lock as in social_block, so a request cannot slip past a block made meanwhile.
     perform pg_advisory_xact_lock(hashtextextended(least(me, target)::text || greatest(me, target)::text, 0));
   end if;
+  -- Asking someone you blocked lifts the block, also when they block you too.
+  delete from public.blocks where blocker = me and blocked = target;
   if target is null or exists (select 1 from public.blocks b where b.blocker = target and b.blocked = me) then
     return null;
   end if;
   if target = me then
     raise exception 'this is your own code';
   end if;
-  -- Asking someone you blocked lifts the block.
-  delete from public.blocks where blocker = me and blocked = target;
   update public.friendships set accepted = true where requester = target and addressee = me;
   if not found then
     insert into public.friendships (requester, addressee) values (me, target) on conflict do nothing;
