@@ -647,8 +647,9 @@ impl Actor {
     async fn sync_doc(&mut self, cfg: &Config, token: &str, kind: &str, remote: Option<&Row>) -> Result<bool, Fail> {
         // The local file was lost: without a base the merge adds the server's copy instead of
         // reading the empty document as "everything was deleted".
-        let lost = self.app.state::<Store>().take_lost(kind) && self.state.docs.remove(kind).is_some();
         let base = self.state.docs.get(kind).cloned();
+        let lost = base.is_some() && self.app.state::<Store>().is_lost(kind);
+        let base = base.filter(|_| !lost);
         let remote_unchanged = matches!((remote, &base), (Some(r), Some(b)) if r.version == b.version);
         let mut merged = Value::Null;
         let mut applied = None;
@@ -684,14 +685,25 @@ impl Actor {
         }
         if let Some(r) = remote.filter(|r| r.data == merged) {
             self.state.docs.insert(kind.into(), Base { version: r.version, data: merged });
+            self.settle(kind);
             return Ok(true);
         }
         match self.write(cfg, token, kind, remote.map(|r| r.version), &merged).await? {
             Some(version) => {
                 self.state.docs.insert(kind.into(), Base { version, data: merged });
+                self.settle(kind);
                 Ok(true)
             }
             None => Ok(false),
+        }
+    }
+
+    /// Both sides agree. The new base must be on disk before the "lost" mark goes.
+    fn settle(&self, kind: &str) {
+        let store = self.app.state::<Store>();
+        if store.is_lost(kind) {
+            self.save_state();
+            store.restored(kind);
         }
     }
 

@@ -142,6 +142,9 @@ let session: Session | null = null;
 let rowsChannel: RealtimeChannel | null = null;
 let roomChannel: RealtimeChannel | null = null;
 let requestChannel: RealtimeChannel | null = null;
+/** Bumped on every sign-in, sign-out and room change: an answer to an older one is dropped. */
+let signIns = 0;
+let roomEntries = 0;
 let stopRoomSync: (() => void) | null = null;
 let stopPresence: (() => void) | null = null;
 
@@ -242,12 +245,14 @@ export const useSocial = create<SocialState>((set, get) => ({
       return;
     }
     let s: Session | null;
+    const before = signIns;
     try {
       s = await invoke<Session | null>("social_session");
     } catch (e) {
       set({ status: "error", error: friendlyError(e) });
       return;
     }
+    if (before !== signIns) return;
     if (!s) {
       set({ status: "signed-out" });
       return;
@@ -268,6 +273,7 @@ export const useSocial = create<SocialState>((set, get) => ({
         sb.from("messages").select("*").order("created_at", { ascending: false }).limit(300),
       ]);
       if (ms.error) throw ms.error;
+      if (client !== sb) return;
       set({
         status: "ready",
         me: me.data as Profile,
@@ -279,6 +285,7 @@ export const useSocial = create<SocialState>((set, get) => ({
       set({ unread: countUnread(seen, all) });
       for (const f of get().friendships) if (!f.accepted && f.addressee === s.userId) announceRequest(f.requester);
     } catch (e) {
+      if (client !== sb) return;
       const error = friendlyError(e);
       set({ status: /social\.sql/.test(error) ? "no-schema" : "error", error });
       return;
@@ -317,6 +324,7 @@ export const useSocial = create<SocialState>((set, get) => ({
   stop: () => {
     stopPresence?.();
     stopPresence = null;
+    signIns++;
     void get().leaveRoom();
     if (rowsChannel && client) void client.removeChannel(rowsChannel);
     rowsChannel = null;
@@ -414,12 +422,14 @@ export const useSocial = create<SocialState>((set, get) => ({
   leaveRoom: async () => {
     stopRoomSync?.();
     stopRoomSync = null;
-    if (roomChannel && client) await client.removeChannel(roomChannel);
+    roomEntries++;
+    const sb = client;
+    const open = [roomChannel, requestChannel].filter((c) => c !== null);
     roomChannel = null;
-    if (requestChannel && client) await client.removeChannel(requestChannel);
     requestChannel = null;
     if (get().room) set({ room: null });
     void publishNowPlaying();
+    if (sb) await Promise.all(open.map((c) => sb.removeChannel(c)));
   },
 }));
 
@@ -500,9 +510,11 @@ async function loadLinks(sb: SupabaseClient) {
 }
 
 async function refreshLinks() {
-  if (!client) return;
+  const sb = client;
+  if (!sb) return;
   try {
-    useSocial.setState(await loadLinks(client));
+    const links = await loadLinks(sb);
+    if (client === sb) useSocial.setState(links);
   } catch {
     // offline: the next change or reconnect asks again
   }
@@ -526,17 +538,23 @@ function joined(ch: RealtimeChannel) {
 async function enterRoom(code: string, host: boolean) {
   const st = useSocial.getState();
   if (!client || !session) throw new Error("Сначала войдите в синхронизацию");
-  await st.leaveRoom();
+  const sb = client;
+  const leaving = st.leaveRoom();
+  const mine = roomEntries;
+  const current = () => mine === roomEntries && client === sb;
+  await leaving;
   const me = session.userId;
   const name = myName();
   if (host) {
     // First: from here on the server lets nobody else broadcast in this room.
-    const r = await client.rpc("social_open_room", { room_code: code });
+    const r = await sb.rpc("social_open_room", { room_code: code });
     if (r.error) throw new Error(friendlyError(r.error));
   }
-  const req = client.channel(`roomreq:${code}`, { config: { private: true, broadcast: { self: false } } });
+  // Another room was chosen, or the user left, while this one was opening.
+  if (!current()) return;
+  const req = sb.channel(`roomreq:${code}`, { config: { private: true, broadcast: { self: false } } });
   requestChannel = req;
-  const ch = client.channel(`room:${code}`, {
+  const ch = sb.channel(`room:${code}`, {
     config: { private: true, broadcast: { self: false }, presence: { key: me } },
   });
   roomChannel = ch;
@@ -574,11 +592,14 @@ async function enterRoom(code: string, host: boolean) {
 
   try {
     await Promise.all([joined(ch), joined(req)]);
+    if (current()) await ch.track({ name, host });
   } catch (e) {
+    // Leaving removes the channels; when overtaken, whoever overtook us has done it.
+    if (!current()) return;
     await useSocial.getState().leaveRoom();
     throw e;
   }
-  await ch.track({ name, host });
+  if (!current()) return;
   useSocial.setState({ room: { code, host, members: [], hostName: host ? name : "", hostOnline: host, held: false } });
   if (guest) {
     stopRoomSync = guest.start();

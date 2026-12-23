@@ -125,6 +125,8 @@ security definer
 set search_path = ''
 as $$
 begin
+  -- One at a time per person, or two codes made at once would both stay valid.
+  perform pg_advisory_xact_lock(hashtextextended('handoff:' || new.user_id::text, 0));
   delete from public.login_handoff where expires_at < now() or user_id = new.user_id;
   new.expires_at := now() + interval '10 minutes';
   return new;

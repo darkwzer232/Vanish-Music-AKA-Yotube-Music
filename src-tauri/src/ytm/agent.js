@@ -112,6 +112,10 @@
 
   // Delayed starts check this: a pause in between wins.
   let pauses = 0;
+  // Bumped by every load, seek, play and pause: a delayed step of an older one is dropped.
+  let steps = 0;
+  // A call or another app took the sound: starting again is the controller's decision.
+  const taken = () => Boolean(window.__VANISH_SYS_PAUSE__);
   // A restored track waiting for play: where to start.
   let held = null;
 
@@ -119,6 +123,7 @@
     /** Switch tracks inside the loaded watch page. "navigate" = caller must load the watch URL. */
     load(videoId, startSec, autoplay, vol, muted, rate) {
       const before = pauses;
+      steps++;
       held = null;
       window.__VANISH_EXPECTED_VID__ = videoId;
       window.__VANISH_ENDED_VID__ = null;
@@ -149,7 +154,7 @@
         const cur = video();
         if (vid !== videoId) {
           location.href = `https://music.youtube.com/watch?v=${encodeURIComponent(videoId)}`;
-        } else if (autoplay && before === pauses && cur && cur.paused && !cur.ended) {
+        } else if (autoplay && before === pauses && !taken() && cur && cur.paused && !cur.ended) {
           p.playVideo && p.playVideo();
           cur.play().catch(() => {});
         }
@@ -177,7 +182,7 @@
             if (held && v.readyState >= 1) v.currentTime = startSec;
             break;
           }
-          if (before !== pauses) {
+          if (before !== pauses || taken()) {
             if (startSec > 0.5 && v.currentTime < 1) held = { videoId, startSec };
             break;
           }
@@ -197,6 +202,7 @@
     },
 
     play(vol, muted) {
+      steps++;
       window._lact = Date.now();
       const p = player();
       const v = video();
@@ -219,6 +225,7 @@
 
     pause() {
       pauses++;
+      steps++;
       const p = player();
       if (p && typeof p.pauseVideo === "function") {
         try {
@@ -249,6 +256,7 @@
 
     seek(target, wantPlaying) {
       if (held) held.startSec = target;
+      const mine = ++steps;
       window._lact = Date.now();
       window.__VANISH_ENDED_VID__ = null;
       const p = player();
@@ -263,9 +271,10 @@
       if (!v) return;
       // The player's own seek can silently fail after long sessions: force the element.
       setTimeout(() => {
+        if (mine !== steps) return;
         try {
           if (Math.abs(v.currentTime - clamped) > 2.2) v.currentTime = clamped;
-          if (wantPlaying && v.paused && !v.ended) {
+          if (wantPlaying && v.paused && !v.ended && !taken()) {
             if (p && p.playVideo) p.playVideo();
             v.play().catch(() => {});
           } else if (!wantPlaying && !v.paused) {
