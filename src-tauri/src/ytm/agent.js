@@ -110,9 +110,16 @@
     }
   };
 
+  // Delayed starts check this: a pause in between wins.
+  let pauses = 0;
+  // A restored track waiting for play: where to start.
+  let held = null;
+
   const api = {
     /** Switch tracks inside the loaded watch page. "navigate" = caller must load the watch URL. */
     load(videoId, startSec, autoplay, vol, muted, rate) {
+      const before = pauses;
+      held = null;
       window.__VANISH_EXPECTED_VID__ = videoId;
       window.__VANISH_ENDED_VID__ = null;
       window._lact = Date.now();
@@ -142,7 +149,7 @@
         const cur = video();
         if (vid !== videoId) {
           location.href = `https://music.youtube.com/watch?v=${encodeURIComponent(videoId)}`;
-        } else if (autoplay && cur && cur.paused && !cur.ended) {
+        } else if (autoplay && before === pauses && cur && cur.paused && !cur.ended) {
           p.playVideo && p.playVideo();
           cur.play().catch(() => {});
         }
@@ -154,6 +161,8 @@
     async ensure(videoId, startSec, autoplay, vol, muted, rate) {
       if (!window.__VANISH_EXPECTED_VID__) window.__VANISH_EXPECTED_VID__ = videoId;
       window.__VANISH_ENDED_VID__ = null;
+      const before = pauses;
+      held = !autoplay && startSec > 0.5 ? { videoId, startSec } : null;
       const wait = (ms) => new Promise((r) => setTimeout(r, ms));
       for (let i = 0; i < 24; i++) {
         if (window.__VANISH_EXPECTED_VID__ && window.__VANISH_EXPECTED_VID__ !== videoId) break;
@@ -165,6 +174,11 @@
           if (!autoplay) {
             if (p && typeof p.pauseVideo === "function") p.pauseVideo();
             v.pause();
+            if (held && v.readyState >= 1) v.currentTime = startSec;
+            break;
+          }
+          if (before !== pauses) {
+            if (startSec > 0.5 && v.currentTime < 1) held = { videoId, startSec };
             break;
           }
           applyLevel(p, v, vol, muted);
@@ -188,6 +202,12 @@
       const v = video();
       if (p && p.unMute && !muted) p.unMute();
       if (p && p.setVolume) p.setVolume(vol);
+      const start = held && held.videoId === window.__VANISH_EXPECTED_VID__ ? held.startSec : 0;
+      held = null;
+      if (start && v && v.currentTime < 1) {
+        if (p && p.seekTo) p.seekTo(start, true);
+        else v.currentTime = start;
+      }
       if (p && p.playVideo) p.playVideo();
       if (v) {
         v.muted = muted;
@@ -198,6 +218,7 @@
     },
 
     pause() {
+      pauses++;
       const p = player();
       if (p && typeof p.pauseVideo === "function") {
         try {
@@ -227,6 +248,7 @@
     },
 
     seek(target, wantPlaying) {
+      if (held) held.startSec = target;
       window._lact = Date.now();
       window.__VANISH_ENDED_VID__ = null;
       const p = player();

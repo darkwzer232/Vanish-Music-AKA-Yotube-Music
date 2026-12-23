@@ -234,6 +234,9 @@ fn reload_stream(app: &AppHandle, r: control::Reload) {
     if w.url().is_some_and(|u| u.scheme() == "https" && u.host_str() != Some("music.youtube.com")) {
         return;
     }
+    if !app.state::<Player>().lock().ctl.wants(&r.track.video_id) {
+        return;
+    }
     if r.whole_page || !on_music_page(&w).is_some_and(|u| u.path() == "/watch") {
         let _ = w.navigate(url.clone());
         return;
@@ -242,6 +245,9 @@ fn reload_stream(app: &AppHandle, r: control::Reload) {
         let player = app.state::<Player>();
         let s = player.lock();
         let c = &s.ctl;
+        if !c.wants(&r.track.video_id) {
+            return;
+        }
         format!(
             "window.__vanish ? window.__vanish.load({}, {}, true, {}, {}, {}) : 'navigate'",
             js_str(&r.track.video_id), r.track.start_sec, c.volume, c.muted, c.rate
@@ -249,7 +255,7 @@ fn reload_stream(app: &AppHandle, r: control::Reload) {
     };
     let handle = app.clone();
     w.eval_with_callback(call, move |res| {
-        if res.trim_matches('"') != "loaded" {
+        if res.trim_matches('"') != "loaded" && handle.state::<Player>().lock().ctl.wants(&r.track.video_id) {
             if let Some(w) = window(&handle) {
                 let _ = w.navigate(url.clone());
             }
@@ -258,12 +264,13 @@ fn reload_stream(app: &AppHandle, r: control::Reload) {
 }
 
 fn start_poll_loop(app: AppHandle) {
-    use std::sync::atomic::{AtomicBool, Ordering};
+    use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
     use std::sync::Arc;
     use std::time::Instant;
     // Poll often while playing (seek bar, spectrum), rarely when paused or stopped.
     // One poll at a time: skip a tick while the previous one has not answered (up to 5 s).
     let in_flight = Arc::new(AtomicBool::new(false));
+    let latest = Arc::new(AtomicU64::new(0));
     let mut last = Instant::now();
     let mut sent = Instant::now();
     std::thread::spawn(move || loop {
@@ -301,10 +308,16 @@ fn start_poll_loop(app: AppHandle) {
         };
         let handle = app.clone();
         let flag = in_flight.clone();
+        let newest = latest.clone();
+        let seq = latest.fetch_add(1, Ordering::AcqRel) + 1;
         in_flight.store(true, Ordering::Release);
         sent = Instant::now();
         // A poll that never answers frees the slot after 5 s (see above).
         w.eval_with_callback(call, move |res| {
+            // A late answer to a poll already given up: old news.
+            if newest.load(Ordering::Acquire) != seq {
+                return;
+            }
             flag.store(false, Ordering::Release);
             on_snapshot(&handle, &res);
         });
@@ -667,8 +680,11 @@ pub async fn player_play_track(
         if res.trim_matches('"') == "loaded" {
             let eq = handle.state::<Player>().lock().eq.to_string();
             agent(&handle, &format!("eq({eq})"));
-        } else if let Some(w) = window(&handle) {
-            let _ = w.navigate(watch_url(&id));
+        } else if handle.state::<Player>().lock().ctl.expects(&id) {
+            // Unless another track was chosen meanwhile.
+            if let Some(w) = window(&handle) {
+                let _ = w.navigate(watch_url(&id));
+            }
         }
     });
     Ok(())
@@ -852,6 +868,13 @@ pub async fn player_open_login(app: AppHandle, player: State<'_, Player>) -> Res
 
 #[tauri::command]
 pub async fn player_logout(app: AppHandle, player: State<'_, Player>) -> Result<Playback, String> {
+    {
+        // The page goes away: without this the stall recovery would start the music again.
+        let mut s = player.lock();
+        s.ctl.on_pause(now_ms());
+        s.pb.is_playing = false;
+        s.pb.is_buffering = false;
+    }
     if let Some(w) = window(&app) {
         w.clear_data()?;
         let _ = w.navigate(Url::parse(HOME).expect("static url"));

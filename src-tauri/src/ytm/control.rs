@@ -174,6 +174,16 @@ impl Controller {
         self.stall_retries = 0;
     }
 
+    /// This is still the current track (a late callback must not bring back an older one).
+    pub fn expects(&self, video_id: &str) -> bool {
+        self.pending.as_ref().is_some_and(|p| p.video_id == video_id)
+    }
+
+    /// ... and it should be playing.
+    pub fn wants(&self, video_id: &str) -> bool {
+        self.playing && self.expects(video_id)
+    }
+
     /// Called on every poll tick, also when the page does not answer. The network dropped and the
     /// page neither plays nor pauses: nothing else would ever start the music again.
     pub fn on_tick(&mut self, now: u64) -> Option<Reload> {
@@ -335,6 +345,9 @@ impl Controller {
             && !snap.ended
             && !snap.ad_skipped
             && snap.paused
+            // Just after a switch it is too early to call it an interruption, but a call that
+            // took the sound must not be fought either.
+            && !(self.interruptible && snap.system_pause)
             && (expected.is_empty() || snap.video_id == expected)
         {
             self.unexpected_pause_ticks += 1;
@@ -466,6 +479,27 @@ mod tests {
         let s = Snapshot { is_playing: true, current_time: 90.0, ..snap("abc") };
         c.on_snapshot(&s, 60000);
         assert_eq!(ticks_to_reload(&mut c, None, 60000).0, STALL_TICKS);
+    }
+
+    #[test]
+    fn a_call_right_after_a_track_change_is_not_fought() {
+        let mut c = Controller { interruptible: true, ..Default::default() };
+        c.on_play_track("abc", 0.0, true, 0);
+        let paused = Snapshot { paused: true, system_pause: true, current_time: 1.0, ..snap("abc") };
+        for t in [500, 1000, 1500, 2000, 2400, 3000] {
+            assert!(!c.on_snapshot(&paused, t).1.contains(&Action::Resume));
+        }
+    }
+
+    #[test]
+    fn late_callbacks_know_the_track_is_gone() {
+        let mut c = Controller::default();
+        c.on_play_track("a", 0.0, true, 0);
+        assert!(c.wants("a"));
+        c.on_play_track("b", 0.0, true, 10);
+        assert!(!c.expects("a") && c.wants("b"));
+        c.on_pause(20);
+        assert!(c.expects("b") && !c.wants("b"));
     }
 
     #[test]

@@ -80,18 +80,20 @@ pub fn update(app: &AppHandle, np: NowPlaying<'_>) {
         return;
     }
     let duration = np.duration.max(0.0).round();
+    let mut ok = true;
     if shown.as_ref().is_none_or(|s| s.track != track || s.duration != duration as u64) {
-        let _ = controls.set_metadata(MediaMetadata {
+        ok = controls.set_metadata(MediaMetadata {
             title: Some(np.title),
             artist: Some(np.artist),
             album: None,
             cover_url: Some(np.art).filter(|u| u.starts_with("https://")),
             duration: Some(Duration::from_secs_f64(duration)),
-        });
+        }).is_ok();
     }
     let progress = Some(MediaPosition(Duration::from_secs_f64(np.position.max(0.0))));
-    let _ = controls.set_playback(if np.playing { MediaPlayback::Playing { progress } } else { MediaPlayback::Paused { progress } });
-    *shown = Some(Shown { track, playing: np.playing, duration: duration as u64, position: np.position, at: Instant::now() });
+    ok &= controls.set_playback(if np.playing { MediaPlayback::Playing { progress } } else { MediaPlayback::Paused { progress } }).is_ok();
+    // Windows refused: send everything again next time.
+    *shown = ok.then(|| Shown { track, playing: np.playing, duration: duration as u64, position: np.position, at: Instant::now() });
 }
 
 #[cfg(test)]
