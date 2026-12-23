@@ -97,7 +97,8 @@ impl Store {
 
 fn read(path: &std::path::Path) -> Result<Option<Value>, String> {
     match fs::read(path) {
-        Ok(bytes) => Ok(serde_json::from_slice(&bytes).ok()),
+        // Both documents are objects: anything else is as damaged as broken JSON.
+        Ok(bytes) => Ok(serde_json::from_slice(&bytes).ok().filter(Value::is_object)),
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
         Err(e) => Err(e.to_string()),
     }

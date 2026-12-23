@@ -18,11 +18,11 @@ const player = {
 };
 const app = {
   playback: { track: null as { id: string } | null, playbackRate: 1 },
-  playTrack: async (t: { id: string }, _q: unknown, at: number) => {
+  playTrack: async (t: { id: string }, _q: unknown, at: number, options?: { paused?: boolean }) => {
     app.playback.track = t;
-    player.playing = true;
+    player.playing = !options?.paused;
     player.move(at);
-    useProgressStore.getState().setTick({ isPlaying: true, duration: 300 });
+    useProgressStore.getState().setTick({ isPlaying: player.playing, duration: 300 });
   },
   seekTo: async (at: number) => player.move(at),
   togglePlay: async () => {
@@ -80,6 +80,14 @@ describe("a guest in a room", () => {
     await run(20_000);
     expect(Math.abs(player.pos - hostPos())).toBeLessThan(0.6);
     expect(useSocial.getState().room?.hostName).toBe("Лиза");
+  });
+
+  it("does not start the music when the host is paused", async () => {
+    guest.state({ track, positionSec: 40, playing: false, sentAt: Date.now() + SKEW, name: "Лиза" });
+    await vi.advanceTimersByTimeAsync(3000);
+    expect(app.playback.track?.id).toBe(track.id);
+    expect(player.playing).toBe(false);
+    expect(player.toggles).toBe(0);
   });
 
   it("stays paused after a pause of its own, then catches up", async () => {

@@ -259,7 +259,8 @@ export const useSocial = create<SocialState>((set, get) => ({
       set({ status: "signed-out" });
       return;
     }
-    if (client && session?.userId === s.userId) return;
+    // After a failed start "Retry" comes here with the client still set: begin again.
+    if (client && session?.userId === s.userId && /^(loading|ready)$/.test(get().status)) return;
     get().stop();
     session = s;
     set({ status: "loading", error: null });
@@ -469,12 +470,15 @@ function receive(m: Message) {
 }
 
 async function catchUp() {
-  if (!client) return;
+  const sb = client;
+  if (!sb) return;
   const newest = Math.max(0, ...useSocial.getState().messages.map((m) => m.id));
-  const r = await client.from("messages").select("*").gt("id", newest).order("id").limit(100);
+  const r = await sb.from("messages").select("*").gt("id", newest).order("id").limit(100);
+  if (client !== sb) return; // signed out or another account meanwhile
   for (const m of (r.data ?? []) as Message[]) receive(m);
   const known = new Set(useSocial.getState().friendships.map((f) => f.requester));
   await refreshLinks();
+  if (client !== sb) return;
   for (const f of useSocial.getState().friendships) {
     if (!f.accepted && f.addressee === session?.userId && !known.has(f.requester)) announceRequest(f.requester);
   }
@@ -516,12 +520,19 @@ async function loadLinks(sb: SupabaseClient) {
   return { friendships: (fr.data ?? []) as Friendship[], profiles };
 }
 
+/** Answers may arrive out of order: an older one must not bring a removed friend back. */
+let linksAsked = 0;
+let linksShown = 0;
+
 async function refreshLinks() {
   const sb = client;
   if (!sb) return;
+  const ask = ++linksAsked;
   try {
     const links = await loadLinks(sb);
-    if (client === sb) useSocial.setState(links);
+    if (client !== sb || ask < linksShown) return;
+    linksShown = ask;
+    useSocial.setState(links);
   } catch {
     // offline: the next change or reconnect asks again
   }
@@ -549,8 +560,9 @@ async function enterRoom(code: string, host: boolean) {
   const leaving = st.leaveRoom();
   const mine = roomEntries;
   const current = () => mine === roomEntries && client === sb;
-  await leaving;
   const me = session.userId;
+  await leaving;
+  if (!current()) return;
   const name = myName();
   if (host) {
     // First: from here on the server lets nobody else broadcast in this room.
@@ -688,8 +700,7 @@ export function guestSync(ch: Pick<RealtimeChannel, "send">, me: string) {
       learn = host.playing;
     }
     if (act.do === "load") {
-      const paused = !host.playing;
-      void app.playTrack(track, [track], act.at).then(() => (paused ? useAppStore.getState().togglePlay() : undefined));
+      void app.playTrack(track, [track], act.at, { paused: !host.playing });
     } else if (act.do === "seek") void app.seekTo(act.at);
     else void app.togglePlay();
     const rate = host.rate ?? 1;

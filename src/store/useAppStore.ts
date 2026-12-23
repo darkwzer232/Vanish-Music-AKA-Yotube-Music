@@ -82,7 +82,7 @@ interface AppStoreState {
     track: Track,
     newQueue?: Track[],
     startSec?: number,
-    options?: { disableShuffle?: boolean; queueIndexHint?: number }
+    options?: { disableShuffle?: boolean; queueIndexHint?: number; paused?: boolean }
   ) => Promise<void>;
   togglePlay: () => Promise<void>;
   nextTrack: () => Promise<void>;
@@ -378,6 +378,7 @@ export const useAppStore = create<AppStoreState>((rawSet, get) => {
 
   playTrack: async (track, newQueue, startSec = 0, options) => {
     playIntentSeq += 1;
+    const paused = Boolean(options?.paused);
     if (newQueue && newQueue !== get().queue) shufflePlayed.clear();
     lastPlayStartedAt = Date.now();
 
@@ -402,8 +403,8 @@ export const useAppStore = create<AppStoreState>((rawSet, get) => {
         track,
         currentTime: startSec,
         duration: track.durationSec || 0,
-        isPlaying: true,
-        isBuffering: isElectronEnv(),
+        isPlaying: !paused,
+        isBuffering: !paused && isElectronEnv(),
         isFavorite: isFav,
         currentLyric: null,
         shuffle: shouldClearShuffle ? false : s.playback.shuffle,
@@ -412,14 +413,14 @@ export const useAppStore = create<AppStoreState>((rawSet, get) => {
     useProgressStore.getState().setTick({
       currentTime: startSec,
       duration: track.durationSec || 0,
-      isPlaying: true,
-      isBuffering: isElectronEnv(),
+      isPlaying: !paused,
+      isBuffering: !paused && isElectronEnv(),
     });
 
     if (shouldClearShuffle) {
       void api.syncUiMetadata({ shuffle: false });
     }
-    void api.playTrack(track, startSec, true);
+    void api.playTrack(track, startSec, !paused);
     void api.saveSession(queue, idx);
     void fetchTrackSideEffects(track, get, set);
   },

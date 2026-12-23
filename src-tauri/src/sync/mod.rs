@@ -442,12 +442,10 @@ impl Actor {
         });
     }
 
-    fn save_state(&self) {
-        if let Some(p) = state_path(&self.app) {
-            if let Ok(v) = serde_json::to_value(&self.state) {
-                let _ = crate::store::write(&p, &v);
-            }
-        }
+    /// False when the state did not reach the disk.
+    fn save_state(&self) -> bool {
+        let Some(p) = state_path(&self.app) else { return false };
+        serde_json::to_value(&self.state).is_ok_and(|v| crate::store::write(&p, &v).is_ok())
     }
 
     /// One sync round, with the status kept up to date.
@@ -701,8 +699,7 @@ impl Actor {
     /// Both sides agree. The new base must be on disk before the "lost" mark goes.
     fn settle(&self, kind: &str) {
         let store = self.app.state::<Store>();
-        if store.is_lost(kind) {
-            self.save_state();
+        if store.is_lost(kind) && self.save_state() {
             store.restored(kind);
         }
     }

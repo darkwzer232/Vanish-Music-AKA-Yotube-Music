@@ -116,6 +116,10 @@
   let steps = 0;
   // A call or another app took the sound: starting again is the controller's decision.
   const taken = () => Boolean(window.__VANISH_SYS_PAUSE__);
+  // What the latest command asked for: slow page loads and delayed steps follow these, not the
+  // values they started with.
+  let will = false;
+  let aim = 0;
   // A restored track waiting for play: where to start.
   let held = null;
 
@@ -124,6 +128,8 @@
     load(videoId, startSec, autoplay, vol, muted, rate) {
       const before = pauses;
       steps++;
+      will = autoplay;
+      aim = startSec;
       held = null;
       window.__VANISH_EXPECTED_VID__ = videoId;
       window.__VANISH_ENDED_VID__ = null;
@@ -138,7 +144,9 @@
         p.cueVideoById({ videoId, startSeconds: startSec });
       } else {
         p.loadVideoById({ videoId, startSeconds: startSec });
-        setTimeout(() => p.pauseVideo && p.pauseVideo(), 200);
+        setTimeout(() => {
+          if (!will && window.__VANISH_EXPECTED_VID__ === videoId && p.pauseVideo) p.pauseVideo();
+        }, 200);
       }
       applyLevel(p, v, vol, muted);
       p.setPlaybackRate && p.setPlaybackRate(rate);
@@ -166,7 +174,8 @@
     async ensure(videoId, startSec, autoplay, vol, muted, rate) {
       if (!window.__VANISH_EXPECTED_VID__) window.__VANISH_EXPECTED_VID__ = videoId;
       window.__VANISH_ENDED_VID__ = null;
-      const before = pauses;
+      will = autoplay;
+      aim = startSec;
       held = !autoplay && startSec > 0.5 ? { videoId, startSec } : null;
       const wait = (ms) => new Promise((r) => setTimeout(r, ms));
       for (let i = 0; i < 24; i++) {
@@ -179,19 +188,21 @@
           applyLevel(p, v, vol, muted);
           p && p.setPlaybackRate && p.setPlaybackRate(rate);
           v.playbackRate = rate;
-          if (!autoplay) {
+          const off = Math.abs(v.currentTime - aim) > 2;
+          if (!will) {
             if (p && typeof p.pauseVideo === "function") p.pauseVideo();
             v.pause();
-            if (held && v.readyState >= 1) v.currentTime = startSec;
+            held = aim > 0.5 && (held || off) ? { videoId, startSec: aim } : null;
+            if (held && v.readyState >= 1) v.currentTime = aim;
             break;
           }
-          if (before !== pauses || taken()) {
-            if (startSec > 0.5 && v.currentTime < 1) held = { videoId, startSec };
+          if (taken()) {
+            if (aim > 0.5 && v.currentTime < 1) held = { videoId, startSec: aim };
             break;
           }
-          if (startSec > 0.5 && Math.abs(v.currentTime - startSec) > 2) {
-            if (p && p.seekTo) p.seekTo(startSec, true);
-            else v.currentTime = startSec;
+          if (aim > 0.5 && off) {
+            if (p && p.seekTo) p.seekTo(aim, true);
+            else v.currentTime = aim;
           }
           if (p && typeof p.playVideo === "function") p.playVideo();
           await v.play().catch(() => {});
@@ -203,6 +214,7 @@
 
     play(vol, muted) {
       steps++;
+      will = true;
       window._lact = Date.now();
       const p = player();
       const v = video();
@@ -226,6 +238,7 @@
     pause() {
       pauses++;
       steps++;
+      will = false;
       const p = player();
       if (p && typeof p.pauseVideo === "function") {
         try {
@@ -256,6 +269,7 @@
 
     seek(target, wantPlaying) {
       if (held) held.startSec = target;
+      aim = target;
       const mine = ++steps;
       window._lact = Date.now();
       window.__VANISH_ENDED_VID__ = null;
