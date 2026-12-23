@@ -85,6 +85,21 @@ const NOBODY_MS: u64 = 8000;
 /// Such a guess is made at most this often.
 const GUESS_EVERY_MS: u64 = 600_000;
 
+/// Poll ticks (450 ms each) without any progress before the stream is loaded again: about 12 s
+/// for a song that was playing, 30 s for one still starting, then 30 s and 60 s between retries.
+/// Ticks, not clock time, so waking the computer from sleep does not count as a stall.
+const STALL_TICKS: u32 = 27;
+const STALL_TICKS_LOADING: u32 = 67;
+const STALL_TICKS_MAX: u32 = 133;
+
+/// Load the current track again from where it stopped.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Reload {
+    pub track: PendingTrack,
+    /// The page itself may be broken (an offline error page): open it again.
+    pub whole_page: bool,
+}
+
 pub struct Controller {
     pub volume: u8,
     pub muted: bool,
@@ -107,6 +122,11 @@ pub struct Controller {
     other_audio: OtherAudio,
     other_since_ms: u64,
     last_guess_ms: Option<u64>,
+    /// Last position of the expected track, and how long it has not moved.
+    position: f64,
+    progressed: bool,
+    stall_ticks: u32,
+    stall_retries: u32,
 }
 
 impl Default for Controller {
@@ -131,6 +151,10 @@ impl Default for Controller {
             other_audio: OtherAudio::None,
             other_since_ms: 0,
             last_guess_ms: None,
+            position: 0.0,
+            progressed: false,
+            stall_ticks: 0,
+            stall_retries: 0,
         }
     }
 }
@@ -144,6 +168,37 @@ impl Controller {
         self.playing = autoplay;
         self.last_switch_ms = now;
         self.pending = Some(PendingTrack { video_id: video_id.to_string(), start_sec, autoplay });
+        self.position = start_sec;
+        self.progressed = false;
+        self.stall_ticks = 0;
+        self.stall_retries = 0;
+    }
+
+    /// Called on every poll tick, also when the page does not answer. The network dropped and the
+    /// page neither plays nor pauses: nothing else would ever start the music again.
+    pub fn on_tick(&mut self, now: u64) -> Option<Reload> {
+        if !self.playing || self.interruption.is_some() {
+            self.stall_ticks = 0;
+            return None;
+        }
+        let pending = self.pending.as_mut()?;
+        self.stall_ticks += 1;
+        let limit = match self.stall_retries {
+            0 if self.progressed => STALL_TICKS,
+            0 | 1 => STALL_TICKS_LOADING,
+            _ => STALL_TICKS_MAX,
+        };
+        if self.stall_ticks < limit {
+            return None;
+        }
+        self.stall_ticks = 0;
+        self.stall_retries += 1;
+        pending.start_sec = self.position;
+        pending.autoplay = true;
+        self.confirmed.clear();
+        self.unexpected_pause_ticks = 0;
+        self.last_switch_ms = now;
+        Some(Reload { track: pending.clone(), whole_page: self.stall_retries > 1 })
     }
 
     pub fn on_other_audio(&mut self, other: OtherAudio, now: u64) {
@@ -207,6 +262,8 @@ impl Controller {
     pub fn on_seek(&mut self, target: f64, now: u64) {
         self.last_seek_ms = now;
         self.last_seek_target = target;
+        self.position = target;
+        self.stall_ticks = 0;
         // Re-arm end detection: "repeat one" seeks to 0 after the end and must end again.
         self.last_ended_key.clear();
         if let Some(p) = self.pending.as_mut() {
@@ -241,6 +298,19 @@ impl Controller {
         let expected = self.pending.as_ref().map(|p| p.video_id.clone()).unwrap_or_default();
         if !expected.is_empty() && snap.video_id == expected && !snap.ad_skipped {
             self.confirmed = expected.clone();
+            let just_seeked = now.saturating_sub(self.last_seek_ms) < 1300;
+            // A page that starts over reports 0 first: that is not progress.
+            if snap.is_playing && snap.current_time > 0.0 && !just_seeked {
+                if (snap.current_time - self.position).abs() > 0.05 {
+                    self.stall_ticks = 0;
+                    self.stall_retries = 0;
+                    self.progressed = true;
+                }
+                self.position = snap.current_time;
+            }
+        }
+        if snap.ad_skipped {
+            self.stall_ticks = 0;
         }
 
         // The user paused but the page resumed behind our back.
@@ -359,6 +429,54 @@ mod tests {
         let ended = Snapshot { ended: true, paused: true, current_time: 200.0, ..snap("abc") };
         assert!(c.on_snapshot(&ended, 3500).1.contains(&Action::Ended));
         assert!(!c.on_snapshot(&ended, 4000).1.contains(&Action::Ended));
+    }
+
+    fn ticks_to_reload(c: &mut Controller, snap: Option<&Snapshot>, now: u64) -> (u32, Reload) {
+        for n in 1..500 {
+            if let Some(s) = snap {
+                c.on_snapshot(s, now);
+            }
+            if let Some(r) = c.on_tick(now) {
+                return (n, r);
+            }
+        }
+        panic!("never reloaded");
+    }
+
+    #[test]
+    fn a_stalled_stream_is_loaded_again_where_it_stopped() {
+        let mut c = Controller::default();
+        c.on_play_track("abc", 0.0, true, 0);
+        for i in 1..200u32 {
+            let s = Snapshot { is_playing: true, current_time: f64::from(i) * 0.45, ..snap("abc") };
+            c.on_snapshot(&s, 5000);
+            assert_eq!(c.on_tick(5000), None);
+        }
+        // Network lost: not paused, not ended, the position stands still.
+        let stuck = Snapshot { is_buffering: true, current_time: 89.55, ..snap("abc") };
+        let (n, r) = ticks_to_reload(&mut c, Some(&stuck), 9000);
+        assert_eq!(n, STALL_TICKS - 1); // the last playing tick already counted one
+        assert!((r.track.start_sec - 89.55).abs() < 0.01 && r.track.autoplay && !r.whole_page);
+        // Still offline and the page no longer answers: open the page again, less often.
+        let (n, r) = ticks_to_reload(&mut c, None, 20000);
+        assert_eq!(n, STALL_TICKS_LOADING);
+        assert!((r.track.start_sec - 89.55).abs() < 0.01 && r.whole_page);
+        assert_eq!(ticks_to_reload(&mut c, None, 50000).0, STALL_TICKS_MAX);
+        // Back online: the next stall is handled quickly again.
+        let s = Snapshot { is_playing: true, current_time: 90.0, ..snap("abc") };
+        c.on_snapshot(&s, 60000);
+        assert_eq!(ticks_to_reload(&mut c, None, 60000).0, STALL_TICKS);
+    }
+
+    #[test]
+    fn a_paused_or_finished_track_is_not_a_stall() {
+        let mut c = Controller::default();
+        c.on_play_track("abc", 0.0, true, 0);
+        c.on_pause(100);
+        assert!((0..500).all(|_| c.on_tick(9000).is_none()));
+        c.on_play(10000);
+        c.on_snapshot(&Snapshot { ended: true, paused: true, current_time: 200.0, ..snap("abc") }, 20000);
+        assert!((0..500).all(|_| c.on_tick(30000).is_none()));
     }
 
     #[test]

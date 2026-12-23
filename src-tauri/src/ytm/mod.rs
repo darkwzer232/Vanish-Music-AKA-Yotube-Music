@@ -226,6 +226,37 @@ fn on_page_ready(app: &AppHandle, url: &Url) {
     }
 }
 
+/// The stream stopped arriving (network lost, expired link): load the track again.
+fn reload_stream(app: &AppHandle, r: control::Reload) {
+    let Some(w) = window(app) else { return };
+    let url = watch_url(&r.track.video_id);
+    // A sign-in page is open in the player window: leave it alone.
+    if w.url().is_some_and(|u| u.scheme() == "https" && u.host_str() != Some("music.youtube.com")) {
+        return;
+    }
+    if r.whole_page || !on_music_page(&w).is_some_and(|u| u.path() == "/watch") {
+        let _ = w.navigate(url.clone());
+        return;
+    }
+    let call = {
+        let player = app.state::<Player>();
+        let s = player.lock();
+        let c = &s.ctl;
+        format!(
+            "window.__vanish ? window.__vanish.load({}, {}, true, {}, {}, {}) : 'navigate'",
+            js_str(&r.track.video_id), r.track.start_sec, c.volume, c.muted, c.rate
+        )
+    };
+    let handle = app.clone();
+    w.eval_with_callback(call, move |res| {
+        if res.trim_matches('"') != "loaded" {
+            if let Some(w) = window(&handle) {
+                let _ = w.navigate(url.clone());
+            }
+        }
+    });
+}
+
 fn start_poll_loop(app: AppHandle) {
     use std::sync::atomic::{AtomicBool, Ordering};
     use std::sync::Arc;
@@ -237,7 +268,16 @@ fn start_poll_loop(app: AppHandle) {
     let mut sent = Instant::now();
     std::thread::spawn(move || loop {
         std::thread::sleep(Duration::from_millis(450));
-        let playing = app.state::<Player>().lock().ctl.playing;
+        let (playing, reload) = {
+            let player = app.state::<Player>();
+            let mut s = player.lock();
+            let reload = s.ctl.on_tick(now_ms());
+            (s.ctl.playing, reload)
+        };
+        if let Some(r) = reload {
+            reload_stream(&app, r);
+            continue;
+        }
         if !playing && last.elapsed() < Duration::from_millis(2500) {
             continue;
         }
