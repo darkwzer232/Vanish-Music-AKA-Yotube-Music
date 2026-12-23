@@ -251,6 +251,13 @@ mod tests {
         s.update("library", |_| Some(j(&["a", "d"]))).unwrap();
         let (merged, _) = s.save("library", &j(&[]), 2, (0, 7)).unwrap().unwrap();
         assert_eq!(ids(&merged), vec!["d"]);
+        // History cleared from an old copy stays cleared; what another device played since is kept.
+        let h = |ids: &[&str]| serde_json::json!({ "favorites": [], "history": ids.iter().map(|i| serde_json::json!({ "track": { "id": i }, "playedAt": 1 })).collect::<Vec<_>>() });
+        let rev = s.update("library", |_| Some(h(&["a"]))).unwrap().unwrap();
+        s.update("library", |_| Some(h(&["b", "a"]))).unwrap();
+        let (merged, _) = s.save("library", &h(&[]), rev, (0, 8)).unwrap().unwrap();
+        assert_eq!(merged["history"].as_array().unwrap().len(), 1);
+        assert_eq!(merged["history"][0]["track"]["id"], "b");
         // Lost settings: the UI's defaults do not win over the ones sync brought back.
         s.update("settings", |_| Some(serde_json::json!({ "language": "en" }))).unwrap();
         let (merged, _) = s.save("settings", &serde_json::json!({ "language": "ru" }), 0, (0, 0)).unwrap().unwrap();

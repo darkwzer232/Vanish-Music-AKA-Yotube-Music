@@ -141,8 +141,9 @@ async function changeLibrary(
   mutate(lib);
   if (lazy) scheduleLibrarySave();
   else await writeLibraryNow(lib);
-  if (!broadcast) return lib;
-  const copy = structuredClone(lib);
+  // Not `lib`: a sync that arrived during the save has put a newer library in its place.
+  if (!broadcast) return library ?? lib;
+  const copy = structuredClone(library ?? lib);
   libraryListeners.forEach((fn) => fn(copy));
   return copy;
 }
