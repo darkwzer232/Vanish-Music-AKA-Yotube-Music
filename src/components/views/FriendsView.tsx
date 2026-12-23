@@ -88,7 +88,7 @@ export function FriendsView() {
         <AddFriend />
         <FriendList />
       </div>
-      <div className="soc-main">{openChat ? <Chat friendId={openChat} /> : <ChatPlaceholder />}</div>
+      <div className="soc-main">{openChat ? <Chat key={openChat} friendId={openChat} /> : <ChatPlaceholder />}</div>
     </div>
   );
 }

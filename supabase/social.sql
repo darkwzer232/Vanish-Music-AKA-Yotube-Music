@@ -257,6 +257,8 @@ security definer
 set search_path = ''
 as $$
 begin
+  -- One at a time per sender, or several sent at once would all pass the count.
+  perform pg_advisory_xact_lock(hashtextextended(new.sender::text, 2));
   if (select count(*) from public.messages where sender = new.sender and created_at > now() - interval '1 minute') >= 30 then
     raise exception 'too many messages';
   end if;
@@ -302,8 +304,8 @@ create index if not exists rooms_host on public.rooms (host);
 alter table public.rooms enable row level security;
 revoke all on public.rooms from anon, authenticated;
 
--- Called by the host before it joins. Earlier rooms stay the host's for a week, so nobody can
--- lead the guests still sitting in one; at most 50 are kept per person.
+-- Called by the host before it joins. The rows stay for good (a few bytes each): without its row
+-- anyone with the code could lead whoever is still in the room or follows an old invitation.
 create or replace function public.social_open_room(room_code text)
 returns void
 language plpgsql
@@ -314,10 +316,10 @@ begin
   if auth.uid() is null then
     raise exception 'sign in first';
   end if;
-  delete from public.rooms where opened_at < now() - interval '7 days';
-  delete from public.rooms where code in (
-    select r.code from public.rooms r where r.host = auth.uid() order by r.opened_at desc offset 49
-  );
+  perform pg_advisory_xact_lock(hashtextextended(auth.uid()::text, 1));
+  if (select count(*) from public.rooms where host = auth.uid() and opened_at > now() - interval '1 hour') >= 60 then
+    raise exception 'too many rooms';
+  end if;
   insert into public.rooms (code, host) values (room_code, auth.uid());
 end;
 $$;

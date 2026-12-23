@@ -455,11 +455,12 @@ function createApi(): VanishApi {
       }
     },
     async togglePlay(wantPlaying) {
-      if (starting) {
-        starting.autoplay = wantPlaying ?? !starting.autoplay;
-        if (starting.autoplay) return; // the song before must not come back for a moment
-      }
-      await playerCall("player_toggle", { wantPlaying: starting ? false : (wantPlaying ?? null) });
+      const next = starting;
+      if (!next) return playerCall("player_toggle", { wantPlaying: wantPlaying ?? null });
+      next.autoplay = wantPlaying ?? !next.autoplay;
+      await initPlayer();
+      // Play is for the song on its way: the one before must not come back for a moment.
+      if (!next.autoplay) await invoke("player_toggle", { wantPlaying: false });
     },
     async seekTo(seconds) {
       if (starting) starting.startSec = seconds;

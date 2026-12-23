@@ -50,7 +50,8 @@ impl Store {
         fs::create_dir_all(&dir)?;
         for name in DOCUMENTS {
             let file = dir.join(format!("{name}.json"));
-            if matches!(read(&file), Ok(None)) {
+            let whole = |v: &Value| *name != "library" || (v["favorites"].is_array() && v["playlists"].is_array());
+            if matches!(read(&file), Ok(v) if !v.as_ref().is_some_and(whole)) {
                 fs::write(dir.join(format!("{name}.lost")), b"")?;
                 // Damaged: the next save overwrites it, so keep what is left.
                 if file.exists() {

@@ -878,7 +878,10 @@ pub async fn player_logout(app: AppHandle, player: State<'_, Player>) -> Result<
         s.ctl.on_pause(now_ms());
         s.pb.is_playing = false;
         s.pb.is_buffering = false;
+        emit_state(&app, &s.pb);
     }
+    // In case the data cannot be cleared and the page stays.
+    agent(&app, "pause()");
     if let Some(w) = window(&app) {
         w.clear_data()?;
         let _ = w.navigate(Url::parse(HOME).expect("static url"));
