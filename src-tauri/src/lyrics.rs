@@ -14,7 +14,7 @@ const DISK_LIMIT: usize = 2000;
 const USER_AGENT: &str = concat!(
     "VanishSound/",
     env!("CARGO_PKG_VERSION"),
-    " (https://github.com/darkwzer232/Vanish-Music-AKA-Yotube-Music)"
+    " (https://github.com/darkwzer232/Vanish-Music-AKA-Youtube-Music)"
 );
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]

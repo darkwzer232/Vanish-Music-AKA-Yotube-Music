@@ -1,5 +1,5 @@
 # Gives GitHub Actions the signing keys, as encrypted repository secrets. Run it yourself, once.
-param([string]$Dir = (Join-Path $env:USERPROFILE '.vanish-signing'), [string]$Repo = 'darkwzer232/Vanish-Music-AKA-Yotube-Music')
+param([string]$Dir = (Join-Path $env:USERPROFILE '.vanish-signing'), [string]$Repo = 'darkwzer232/Vanish-Music-AKA-Youtube-Music')
 $ErrorActionPreference = 'Stop'
 function Send([string]$name, [string]$value) {
   $value | gh secret set $name --repo $Repo

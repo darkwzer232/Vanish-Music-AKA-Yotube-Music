@@ -7,7 +7,7 @@
   "author": "darkwzer232",
   "repository": {
     "type": "git",
-    "url": "https://github.com/darkwzer232/Vanish-Music-AKA-Yotube-Music.git"
+    "url": "https://github.com/darkwzer232/Vanish-Music-AKA-Youtube-Music.git"
   },
   "scripts": {
     "dev:vite": "vite",

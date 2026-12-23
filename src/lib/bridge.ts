@@ -282,7 +282,7 @@ export const DEFAULT_SETTINGS: AppSettings = {
   minimizeToTray: true,
   memorySaver: true,
   autoCheckUpdates: true,
-  githubRepo: "darkwzer232/Vanish-Music-AKA-Yotube-Music",
+  githubRepo: "darkwzer232/Vanish-Music-AKA-Youtube-Music",
   autoplayRadio: true,
   normalizeVolume: true,
   uncensored: true,

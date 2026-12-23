@@ -153,7 +153,7 @@ pub async fn update_install(app: AppHandle) -> Result<(), String> {
 
 /// Updates come from here only, whatever repository the settings name.
 #[cfg_attr(desktop, allow(dead_code))]
-const REPO: &str = "darkwzer232/Vanish-Music-AKA-Yotube-Music";
+const REPO: &str = "darkwzer232/Vanish-Music-AKA-Youtube-Music";
 
 #[derive(Debug, PartialEq)]
 #[cfg_attr(desktop, allow(dead_code))]
@@ -165,10 +165,15 @@ struct Asset {
 
 #[cfg_attr(desktop, allow(dead_code))]
 fn android_asset(rel: &Value) -> Option<Asset> {
-    let prefix = format!("https://github.com/{REPO}/releases/download/");
+    // The owner only: GitHub answers with the repository's present name, which can change.
+    let owner = REPO.split('/').next()?;
+    let ours = |u: &str| {
+        let rest = u.strip_prefix("https://github.com/").and_then(|r| r.strip_prefix(owner)).and_then(|r| r.strip_prefix('/'));
+        rest.and_then(|r| r.split_once('/')).is_some_and(|(_, path)| path.starts_with("releases/download/"))
+    };
     rel.get("assets")?.as_array()?.iter().find_map(|a| {
         let s = |k: &str| a.get(k).and_then(Value::as_str);
-        let url = s("browser_download_url").filter(|u| u.starts_with(&prefix))?;
+        let url = s("browser_download_url").filter(|u| ours(u))?;
         s("name").filter(|n| n.ends_with("-android.apk"))?;
         Some(Asset {
             url: url.into(),
@@ -201,11 +206,15 @@ mod tests {
         assert_eq!(android_asset(&rel).unwrap(), Asset { url: format!("{base}Vanish-Sound-2.0.16-android.apk"), size: 9, sha256: Some("ab".into()) });
         let other = json!({ "assets": [{ "name": "x-android.apk", "size": 9, "browser_download_url": "https://evil.example/x-android.apk" }] });
         assert_eq!(android_asset(&other), None);
+        // The repository may be renamed again; another owner is never accepted.
+        let at = |u: &str| json!({ "assets": [{ "name": "x-android.apk", "size": 9, "browser_download_url": u }] });
+        assert!(android_asset(&at("https://github.com/darkwzer232/New-Name/releases/download/v3/x-android.apk")).is_some());
+        assert_eq!(android_asset(&at("https://github.com/darkwzer232-evil/r/releases/download/v3/x-android.apk")), None);
     }
 
     #[test]
     fn repo_names() {
-        assert_eq!(clean_repo(" /darkwzer232/Vanish-Music-AKA-Yotube-Music/ ").as_deref(), Some("darkwzer232/Vanish-Music-AKA-Yotube-Music"));
+        assert_eq!(clean_repo(" /darkwzer232/Vanish-Music-AKA-Youtube-Music/ ").as_deref(), Some("darkwzer232/Vanish-Music-AKA-Youtube-Music"));
         assert_eq!(clean_repo("noslash"), None);
         assert_eq!(clean_repo("a/b/c"), None);
         assert_eq!(clean_repo("a/../b"), None);
