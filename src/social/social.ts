@@ -145,6 +145,8 @@ let requestChannel: RealtimeChannel | null = null;
 /** Bumped on every sign-in, sign-out and room change: an answer to an older one is dropped. */
 let signIns = 0;
 let roomEntries = 0;
+/** Channels still being closed: joining the same room before that would get the dying one. */
+let closing: Promise<unknown> = Promise.resolve();
 let stopRoomSync: (() => void) | null = null;
 let stopPresence: (() => void) | null = null;
 
@@ -410,6 +412,8 @@ export const useSocial = create<SocialState>((set, get) => ({
   createRoom: async () => {
     const code = newRoomCode();
     await enterRoom(code, true);
+    // Another room was chosen meanwhile: do not hand out the code of one that never opened.
+    if (get().room?.code !== code) throw new Error("Комната не открылась: вы перешли в другую");
     return code;
   },
 
@@ -429,7 +433,10 @@ export const useSocial = create<SocialState>((set, get) => ({
     requestChannel = null;
     if (get().room) set({ room: null });
     void publishNowPlaying();
-    if (sb) await Promise.all(open.map((c) => sb.removeChannel(c)));
+    if (sb && open.length) {
+      closing = Promise.all([closing, ...open.map((c) => sb.removeChannel(c))]).catch(() => undefined);
+    }
+    await closing;
   },
 }));
 

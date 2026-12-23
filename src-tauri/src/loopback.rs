@@ -18,7 +18,7 @@ pub async fn wait_redirect(listener: &TcpListener, path: &str, page: impl Fn(&Ur
         let head = String::from_utf8_lossy(&buf[..n]);
         // Background requests of some web page (an image, fetch): only a real visit counts.
         let lower = head.to_ascii_lowercase();
-        if lower.contains("\nsec-fetch-mode:") && !lower.contains("\nsec-fetch-mode: navigate") {
+        if !is_visit(&lower) {
             continue;
         }
         let target = head.lines().next().and_then(|l| l.split_whitespace().nth(1)).unwrap_or("/");
@@ -39,6 +39,24 @@ pub async fn wait_redirect(listener: &TcpListener, path: &str, page: impl Fn(&Ur
         );
         let _ = sock.write_all(resp.as_bytes()).await;
         return Ok(url);
+    }
+}
+
+/// The browser says what a request is for; one that says nothing is let through.
+fn is_visit(head: &str) -> bool {
+    let says = |name: &str, want: &str| head.lines().find_map(|l| l.strip_prefix(name)).is_none_or(|v| v.trim() == want);
+    says("sec-fetch-mode:", "navigate") && says("sec-fetch-dest:", "document")
+}
+
+#[cfg(test)]
+mod visit_tests {
+    #[test]
+    fn only_a_page_visit_ends_the_wait() {
+        let req = |mode: &str, dest: &str| format!("get /callback?code=x http/1.1\r\nsec-fetch-mode: {mode}\r\nsec-fetch-dest: {dest}\r\n\r\n");
+        assert!(super::is_visit(&req("navigate", "document")));
+        assert!(!super::is_visit(&req("navigate", "iframe")));
+        assert!(!super::is_visit(&req("no-cors", "image")));
+        assert!(super::is_visit("get /callback?code=x http/1.1\r\nhost: 127.0.0.1\r\n\r\n"));
     }
 }
 

@@ -176,6 +176,9 @@
         const p = player();
         const v = video();
         if (v && (v.readyState >= 1 || (p && typeof p.playVideo === "function"))) {
+          applyLevel(p, v, vol, muted);
+          p && p.setPlaybackRate && p.setPlaybackRate(rate);
+          v.playbackRate = rate;
           if (!autoplay) {
             if (p && typeof p.pauseVideo === "function") p.pauseVideo();
             v.pause();
@@ -186,9 +189,6 @@
             if (startSec > 0.5 && v.currentTime < 1) held = { videoId, startSec };
             break;
           }
-          applyLevel(p, v, vol, muted);
-          p && p.setPlaybackRate && p.setPlaybackRate(rate);
-          v.playbackRate = rate;
           if (startSec > 0.5 && Math.abs(v.currentTime - startSec) > 2) {
             if (p && p.seekTo) p.seekTo(startSec, true);
             else v.currentTime = startSec;

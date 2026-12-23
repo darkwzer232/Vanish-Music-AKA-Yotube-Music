@@ -287,12 +287,15 @@ $$;
 -- roomreq:<code> carries the guests' questions (hello, ping).
 create table if not exists public.rooms (
   code text primary key check (code ~ '^[0-9A-Z]{10}$'),
-  host uuid not null unique references auth.users (id) on delete cascade
+  host uuid not null references auth.users (id) on delete cascade,
+  opened_at timestamptz not null default now()
 );
+create index if not exists rooms_host on public.rooms (host);
 alter table public.rooms enable row level security;
 revoke all on public.rooms from anon, authenticated;
 
--- Called by the host before it joins. One room per person: the previous one goes.
+-- Called by the host before it joins. Earlier rooms stay the host's for a week, so nobody can
+-- lead the guests still sitting in one; at most 50 are kept per person.
 create or replace function public.social_open_room(room_code text)
 returns void
 language plpgsql
@@ -303,7 +306,10 @@ begin
   if auth.uid() is null then
     raise exception 'sign in first';
   end if;
-  delete from public.rooms where host = auth.uid();
+  delete from public.rooms where opened_at < now() - interval '7 days';
+  delete from public.rooms where code in (
+    select r.code from public.rooms r where r.host = auth.uid() order by r.opened_at desc offset 49
+  );
   insert into public.rooms (code, host) values (room_code, auth.uid());
 end;
 $$;
