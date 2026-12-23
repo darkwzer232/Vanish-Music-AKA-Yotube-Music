@@ -112,16 +112,7 @@ pub fn rebase(kind: &str, base: Option<&Value>, ui: &Value, cur: &Value) -> Valu
         return merge::apply_settings(ui, &merge::merge_settings(base.map(doc).as_ref(), &doc(ui), &doc(cur)));
     }
     let doc = merge::library_doc;
-    let mut theirs = doc(cur);
-    // Histories are joined, so a cleared one would come back: leave out what was cleared.
-    let plays = |v: &Value| v.get("history").and_then(Value::as_array).cloned().unwrap_or_default();
-    if let (true, Some(b)) = (plays(ui).is_empty(), base) {
-        let cleared = plays(b);
-        if let Some(h) = theirs.get_mut("history").and_then(Value::as_array_mut) {
-            h.retain(|e| !cleared.contains(e));
-        }
-    }
-    let mut out = merge::merge_library(base.map(doc).as_ref(), &doc(ui), &theirs);
+    let mut out = merge::merge_library(base.map(doc).as_ref(), &doc(ui), &doc(cur));
     let session = |v: &Value| v.get("lastSession").cloned();
     let same = base.is_some_and(|b| session(b) == session(ui));
     if let (Some(o), Some(ls)) = (out.as_object_mut(), if same { session(cur) } else { session(ui) }) {

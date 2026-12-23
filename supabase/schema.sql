@@ -85,7 +85,8 @@ create policy "own rows: delete" on public.sync_documents
   using ((select auth.uid()) = user_id);
 
 -- Data API access: signed-in users only, never anonymous visitors.
-revoke all on public.sync_documents from anon;
+-- Supabase grants everything on new tables, and row rules do not cover TRUNCATE.
+revoke all on public.sync_documents from anon, authenticated;
 grant select, insert, update, delete on public.sync_documents to authenticated;
 
 -- ───────────── sign-in handoff (computer → phone) ─────────────

@@ -4,7 +4,7 @@
 //! the same thing this device's version wins.
 
 use serde_json::{Map, Value};
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 
 pub const MAX_HISTORY: usize = 200;
 pub const MAX_SEARCH_HISTORY: usize = 20;
@@ -71,9 +71,11 @@ pub fn merge_list(
     let local_keys: HashSet<String> = local.iter().filter_map(|v| key(v)).collect();
 
 
+    // Removed here: gone, unless the other device changed it meanwhile.
+    let changed = |v: &Value, k: &str| base.and_then(|b| find(b, k)).as_ref() != Some(v);
     let mut added: Vec<Value> = remote
         .iter()
-        .filter(|v| key(v).is_some_and(|k| !local_keys.contains(&k) && !base_keys.contains(&k)))
+        .filter(|v| key(v).is_some_and(|k| !local_keys.contains(&k) && (!base_keys.contains(&k) || changed(v, &k))))
         .cloned()
         .collect();
     let mut seen: HashSet<String> = added.iter().filter_map(|v| key(v)).collect();
@@ -117,11 +119,19 @@ fn playlist(base: Option<&Value>, local: &Value, remote: &Value) -> Value {
     out
 }
 
-/// History only grows on every device: the union, newest first, one entry per track
-/// (the app moves a replayed track to the top rather than adding it twice).
-fn history(local: &[Value], remote: &[Value]) -> Vec<Value> {
+/// The union, newest first, one entry per track (the app moves a replayed track to the top
+/// rather than adding it twice). A play both sides knew and one of them no longer has was
+/// cleared there, so it goes.
+fn history(base: Option<&[Value]>, local: &[Value], remote: &[Value]) -> Vec<Value> {
     let at = |v: &Value| v.get("playedAt").and_then(Value::as_i64).unwrap_or(0);
-    let mut all: Vec<&Value> = local.iter().chain(remote).collect();
+    let id = |v: &Value| v.pointer("/track/id").and_then(Value::as_str).unwrap_or("").to_string();
+    let known: HashMap<String, i64> = base.unwrap_or(&[]).iter().map(|v| (id(v), at(v))).collect();
+    let kept = |list: &'_ [Value], other: &[Value]| -> Vec<Value> {
+        let there: HashSet<String> = other.iter().map(id).collect();
+        list.iter().filter(|v| there.contains(&id(v)) || known.get(&id(v)).is_none_or(|t| at(v) > *t)).cloned().collect()
+    };
+    let (l, r) = (kept(local, remote), kept(remote, local));
+    let mut all: Vec<&Value> = l.iter().chain(&r).collect();
     all.sort_by_key(|v| std::cmp::Reverse(at(v)));
     let mut seen = HashSet::new();
     all.into_iter()
@@ -151,8 +161,8 @@ pub fn merge_library(base: Option<&Value>, local: &Value, remote: &Value) -> Val
     o.insert("favorites".into(), Value::Array(merge_list(b, l, r, &track_id, &|b, l, r| merge_value(b, l, r))));
     let (b, l, r) = list("playlists");
     o.insert("playlists".into(), Value::Array(merge_list(b, l, r, &track_id, &playlist)));
-    let (_, l, r) = list("history");
-    o.insert("history".into(), Value::Array(history(l, r)));
+    let (b, l, r) = list("history");
+    o.insert("history".into(), Value::Array(history(b, l, r)));
     let (b, l, r) = list("searchHistory");
     let text = |v: &Value| v.as_str().map(str::to_lowercase);
     let mut searches = merge_list(b, l, r, &text, &|_, l, _| l.clone());
@@ -243,6 +253,27 @@ mod tests {
         let m = merge_library(Some(&base), &local, &remote);
         let names: Vec<_> = m["playlists"].as_array().unwrap().iter().map(|v| v["name"].as_str().unwrap()).collect();
         assert_eq!(names, ["Two!"]);
+    }
+
+    #[test]
+    fn a_cleared_history_stays_cleared() {
+        let h = |id: &str, at: i64| json!({ "track": { "id": id }, "playedAt": at });
+        let ids = |m: &Value| m["history"].as_array().unwrap().iter().map(|v| v["track"]["id"].as_str().unwrap().to_string()).collect::<Vec<_>>();
+        let base = json!({ "history": [h("b", 2), h("a", 1)] });
+        let none = json!({ "history": [] });
+        // The other device played c, and a once more.
+        let theirs = json!({ "history": [h("a", 5), h("c", 4), h("b", 2)] });
+        assert_eq!(ids(&merge_library(Some(&base), &none, &theirs)), ["a", "c"]);
+        assert_eq!(ids(&merge_library(Some(&base), &theirs, &none)), ["a", "c"]);
+        assert!(ids(&merge_library(Some(&base), &none, &base)).is_empty());
+    }
+
+    #[test]
+    fn a_playlist_deleted_here_and_changed_there_is_kept() {
+        let p = |n: &str| json!({ "playlists": [{ "id": "p", "name": n, "tracks": [] }] });
+        let none = json!({ "playlists": [] });
+        assert_eq!(merge_library(Some(&p("x")), &none, &p("y"))["playlists"][0]["name"], "y");
+        assert!(merge_library(Some(&p("x")), &none, &p("x"))["playlists"].as_array().unwrap().is_empty());
     }
 
     #[test]

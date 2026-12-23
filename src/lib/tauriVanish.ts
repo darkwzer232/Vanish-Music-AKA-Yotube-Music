@@ -177,6 +177,7 @@ function initPlayer(): Promise<PlaybackState> {
       if (isMainWindow()) {
         // Continue from the newest session across devices: the first sync may replace it.
         await invoke("sync_ready").catch(() => {});
+        if (lazySaveTimer !== null && library) await writeLibraryNow(library).catch(() => {});
         library = null;
       }
       const [lib, s] = await Promise.all([loadLibrary(), readSettings()]);
@@ -343,6 +344,8 @@ export function createTauriVanish(): VanishApi {
 
 /** Another device's changes, merged and already saved by src-tauri/src/sync: show them. */
 async function applySynced(kind: string, data: unknown, rev: number) {
+  // First, so that the number and the copy below change together.
+  const { DEFAULT_SETTINGS } = await import("./bridge");
   if (rev < (revs[kind] ?? 0)) return; // a newer copy is already shown
   // Changes still waiting for the lazy save go first, under the old number.
   if (kind === "library") flushLibrarySave();
@@ -352,7 +355,6 @@ async function applySynced(kind: string, data: unknown, rev: number) {
     const copy = structuredClone(library);
     libraryListeners.forEach((fn) => fn(copy));
   } else if (kind === "settings") {
-    const { DEFAULT_SETTINGS } = await import("./bridge");
     const s: AppSettings = { ...structuredClone(DEFAULT_SETTINGS), ...(data as Partial<AppSettings>) };
     settingsCache = s;
     await invoke("player_set_options", { normalize: Boolean(s.normalizeVolume), language: s.language }).catch(() => {});
@@ -444,9 +446,10 @@ function createApi(): VanishApi {
         );
         const isFavorite = lib.favorites.some((f) => f.id === track.id);
         const videoId = await videoFor(track, (await readSettings()).uncensored !== false, findExplicit);
+        await initPlayer();
         if (seq !== playSeq) return; // another song was started while this one was looked up
         starting = null; // from here on the player has it, and commands arrive in order
-        await playerCall("player_play_track", { track, videoId, startSec: start.startSec, autoplay: start.autoplay, isFavorite });
+        await invoke("player_play_track", { track, videoId, startSec: start.startSec, autoplay: start.autoplay, isFavorite });
       } finally {
         if (starting === start) starting = null;
       }
