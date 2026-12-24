@@ -123,7 +123,29 @@
   // A restored track waiting for play: where to start.
   let held = null;
 
+  /** Average level (0-255) of each frequency range between neighbouring edges, in Hz. */
+  const bandLevels = (g, edges) => {
+    g.analyser.getByteFrequencyData(g.bins);
+    const hz = g.ctx.sampleRate / g.analyser.fftSize;
+    return edges.slice(1).map((to, n) => {
+      const lo = Math.min(g.bins.length - 1, Math.max(1, Math.round(edges[n] / hz)));
+      const hi = Math.min(g.bins.length, Math.max(lo + 1, Math.round(to / hz)));
+      let sum = 0;
+      for (let i = lo; i < hi; i++) sum += g.bins[i];
+      return Math.round(sum / (hi - lo));
+    });
+  };
+  const ISLAND_EDGES = [40, 160, 500, 1600, 5000, 14000];
+  const LEVEL_EDGES = [40, 90, 150, 240, 380, 600, 950, 1500, 2400, 3800, 6000, 9500, 15000];
+
   const api = {
+    /** Twelve live frequency levels (0-255) for the interface, or null when nothing sounds.
+     *  Read about ten times a second while the interface is on screen, so it stays this small. */
+    levels() {
+      const g = window.__vanishActiveGraph;
+      if (!g || !g.analyser || g.el.paused || g.ctx.state !== "running") return null;
+      return bandLevels(g, LEVEL_EDGES);
+    },
     /** Switch tracks inside the loaded watch page. "navigate" = caller must load the watch URL. */
     load(videoId, startSec, autoplay, vol, muted, rate) {
       const before = pauses;
@@ -378,8 +400,8 @@
         compressor.attack.value = 0.003;
         compressor.release.value = 0.18;
         const analyser = ctx.createAnalyser();
-        analyser.fftSize = 128;
-        analyser.smoothingTimeConstant = 0.72;
+        analyser.fftSize = 1024; // ~47 Hz per bin: enough to tell a kick from a bass line
+        analyser.smoothingTimeConstant = 0.55;
         preamp.connect(bassShelf);
         let prev = bassShelf;
         for (const f of filters) {
@@ -549,16 +571,8 @@
       }
       if (g && g.analyser && isPlaying) {
         if (g.ctx.state === "suspended") g.ctx.resume().catch(() => {});
-        g.analyser.getByteFrequencyData(g.bins);
-        const ranges = [[1, 3], [3, 7], [7, 14], [14, 26], [26, 46]];
-        const bands = ranges.map(([lo, hi]) => {
-          let sum = 0;
-          const end = Math.min(hi, g.bins.length);
-          for (let i = lo; i < end; i++) sum += g.bins[i];
-          const avg = sum / Math.max(1, end - lo);
-          return Math.max(0.14, Math.min(0.98, Number((avg / 215).toFixed(3))));
-        });
-        if (bands.some((b) => b > 0.17)) liveSpectrum = bands;
+        // Quiet music is still music: report what is there, down to silence.
+        liveSpectrum = bandLevels(g, ISLAND_EDGES).map((v) => Math.min(0.98, Number((v / 215).toFixed(3))));
       }
 
       return {

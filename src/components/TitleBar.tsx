@@ -18,6 +18,7 @@ import { useT } from "../i18n/translations";
 import { api } from "../lib/bridge";
 import { isMobile } from "../lib/platform";
 import { useDismiss } from "../lib/useDismiss";
+import { useLens } from "./Glass";
 
 export const TitleBar: React.FC = () => {
   const {
@@ -55,6 +56,7 @@ export const TitleBar: React.FC = () => {
   const [input, setInput] = useState(searchQuery);
   const [accountMenu, setAccountMenu] = useState(false);
   const inputRef = useRef<HTMLInputElement | null>(null);
+  const lens = useLens<HTMLFormElement>(15, 26);
   const accountRef = useRef<HTMLDivElement | null>(null);
   const closeAccountMenu = useCallback(() => setAccountMenu(false), []);
   useDismiss(accountRef, accountMenu, closeAccountMenu);
@@ -105,7 +107,7 @@ export const TitleBar: React.FC = () => {
           <ChevronLeft size={17} />
         </button>
 
-        <form className="search-box" onSubmit={handleSubmit}>
+        <form ref={lens} className="search-box" onSubmit={handleSubmit}>
           <Search size={14} style={{ color: "var(--text-muted)", flexShrink: 0 }} />
           <input
             ref={inputRef}

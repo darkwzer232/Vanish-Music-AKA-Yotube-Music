@@ -48,6 +48,15 @@ pub fn social_notify(app: AppHandle, mut notice: Notice) -> Result<(), String> {
     show(&app, notice)
 }
 
+/// The theme's brightness, for the icons of Android's system bars. Windows has none.
+#[tauri::command]
+pub fn system_bars(app: AppHandle, light: bool) {
+    #[cfg(mobile)]
+    crate::ytm::host::bars(&app, light);
+    #[cfg(not(mobile))]
+    let _ = (app, light);
+}
+
 #[cfg(mobile)]
 fn show(app: &AppHandle, n: Notice) -> Result<(), String> {
     crate::ytm::host::notice(

@@ -27,6 +27,13 @@
   -webkit-touch-callout: none;
 }
 
+/* The music's light stands on the dock (z -1: above the app's own ground, under its text). */
+.m-app > .music-field {
+  --field-floor: calc(var(--m-nav-h) + var(--m-mini-h) + var(--m-safe-bottom));
+  z-index: -1;
+  height: 56vh;
+}
+
 .m-app button {
   -webkit-tap-highlight-color: transparent;
   touch-action: manipulation;
@@ -57,6 +64,25 @@
   padding-top: var(--m-safe-top);
 }
 
+/* A scrolled page fades out before it reaches the clock and the battery. */
+.m-app::before {
+  content: "";
+  position: absolute;
+  inset: 0 0 auto;
+  z-index: 6;
+  height: calc(var(--m-safe-top) + 14px);
+  background: linear-gradient(
+    color-mix(in srgb, var(--bg-base) 94%, transparent) calc(100% - 26px),
+    transparent
+  );
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 0.18s ease-out;
+}
+.m-app[data-scrolled]::before {
+  opacity: 1;
+}
+
 .m-page-header {
   display: flex;
   align-items: center;
@@ -65,9 +91,10 @@
   padding: 18px 8px 8px 20px;
 }
 .m-page-header h1 {
-  font-size: 30px;
-  font-weight: 800;
-  letter-spacing: -0.02em;
+  font-family: var(--font-display);
+  font-size: 26px;
+  font-weight: 600;
+  letter-spacing: -0.035em;
   line-height: 1.15;
 }
 .m-page-actions {
@@ -134,6 +161,7 @@
   border-radius: 999px;
   font-size: 14.5px;
   font-weight: 700;
+  white-space: nowrap;
   transition: transform 0.1s ease;
 }
 .m-btn:active {
@@ -640,22 +668,42 @@
   display: flex;
   flex-direction: column;
 }
+/* The page sinks before it reaches the song's line, so the line crosses no text. */
+.m-dock::before {
+  content: "";
+  position: absolute;
+  inset: -40px 0 0;
+  z-index: -1;
+  pointer-events: none;
+  background: linear-gradient(transparent, color-mix(in srgb, var(--bg-base) 90%, transparent) 32px, var(--bg-base) 60px);
+}
 
+/* The dock: one plane with the app. Its only edge is the living line of the song. */
 .m-mini {
   position: relative;
   display: flex;
   align-items: center;
-  gap: 12px;
+  gap: 4px;
   height: var(--m-mini-h);
-  margin: 0 8px 6px;
-  padding: 0 4px 0 8px;
-  border-radius: 12px;
-  background: var(--m-surface-2);
-  overflow: hidden;
-  touch-action: pan-x;
+  padding: 4px 6px 0 14px;
+  background: var(--bg-base);
+  touch-action: none;
 }
-.m-mini:active {
-  background: linear-gradient(var(--bg-hover), var(--bg-hover)), var(--m-surface-2);
+.m-mini > .live-line {
+  top: 0;
+}
+.m-mini-open {
+  flex: 1;
+  min-width: 0;
+  height: 100%;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  text-align: left;
+  transition: transform 0.16s ease-out;
+}
+.m-mini-open:active {
+  transform: scale(0.98);
 }
 .m-mini-art {
   flex: none;
@@ -664,6 +712,8 @@
   border-radius: 8px;
 }
 .m-mini-text {
+  display: flex;
+  flex-direction: column;
   flex: 1;
   min-width: 0;
 }
@@ -682,30 +732,14 @@
   overflow: hidden;
   text-overflow: ellipsis;
 }
-.m-mini-progress {
-  position: absolute;
-  left: 10px;
-  right: 10px;
-  bottom: 0;
-  height: 2px;
-  background: var(--hairline-strong);
-  border-radius: 2px;
-  overflow: hidden;
-}
-.m-mini-progress-fill {
-  width: 100%;
-  height: 100%;
-  background: var(--text-primary);
-  transform-origin: left center;
-  transform: scaleX(0);
-}
-
 .m-nav {
   display: flex;
   height: calc(var(--m-nav-h) + var(--m-safe-bottom));
   padding-bottom: var(--m-safe-bottom);
-  background: var(--m-surface);
-  border-top: 1px solid var(--hairline);
+  background: var(--bg-base);
+}
+.m-nav-bubble {
+  display: none;
 }
 .m-nav-item {
   flex: 1;
@@ -934,27 +968,33 @@
   touch-action: none;
 }
 .m-player-top-label {
-  font-size: 13px;
-  font-weight: 700;
-  letter-spacing: 0.06em;
-  text-transform: uppercase;
+  font-size: 14px;
+  font-weight: 600;
   color: var(--text-secondary);
 }
 .m-player-art-wrap {
   flex: 1;
   min-height: 0;
   display: flex;
+  flex-direction: column;
   align-items: center;
   justify-content: center;
   padding: 8px 28px;
   touch-action: none;
 }
 .m-player-art {
-  width: min(100%, 52vh);
+  width: min(100%, 46vh);
   aspect-ratio: 1;
   height: auto;
-  max-height: 100%;
-  border-radius: 12px;
+  max-height: calc(100% - 52px);
+  border-radius: 18px;
+}
+.m-player-meter {
+  flex: none;
+  width: min(100%, 46vh);
+  height: 44px;
+  margin-top: 6px;
+  opacity: 0.8;
 }
 .m-player-meta {
   flex: none;
@@ -968,9 +1008,11 @@
   min-width: 0;
 }
 .m-player-title {
-  font-size: 22px;
-  font-weight: 800;
-  letter-spacing: -0.01em;
+  font-family: var(--font-display);
+  font-size: 20px;
+  font-weight: 600;
+  letter-spacing: -0.035em;
+  line-height: 1.25;
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -989,7 +1031,7 @@
 
 .m-seek {
   flex: none;
-  padding: 4px 28px 0;
+  padding: 14px 28px 0;
 }
 .m-seek-hit {
   position: relative;
@@ -1002,34 +1044,6 @@
   position: relative;
   width: 100%;
   height: 4px;
-  border-radius: 2px;
-  background: var(--hairline-strong);
-}
-.m-seek-fill {
-  position: absolute;
-  inset: 0;
-  border-radius: 2px;
-  background: var(--text-primary);
-  transform-origin: left center;
-  transform: scaleX(0);
-}
-.m-seek-thumbrail {
-  position: absolute;
-  inset: 0;
-  pointer-events: none;
-}
-.m-seek-thumb {
-  position: absolute;
-  left: -7px;
-  top: -5px;
-  width: 14px;
-  height: 14px;
-  border-radius: 50%;
-  background: var(--text-primary);
-  transition: transform 0.12s ease;
-}
-.m-seek-hit.dragging .m-seek-thumb {
-  transform: scale(1.4);
 }
 .m-seek-times {
   display: flex;
@@ -1207,5 +1221,12 @@
   to {
     opacity: 1;
     transform: none;
+  }
+}
+
+/* Narrow phones with a wide font: two buttons still fit side by side. */
+@media (max-width: 380px) {
+  .m-play-row .m-btn {
+    padding: 0 12px;
   }
 }

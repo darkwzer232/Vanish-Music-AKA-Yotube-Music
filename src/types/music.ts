@@ -107,6 +107,7 @@ export type ThemeId =
   | "emerald-classic"
   | "alabaster-light"
   | "liquid-glass"
+  | "hi-fi"
   | "material"
   | "custom";
 
@@ -131,6 +132,11 @@ export interface AppSettings {
   discordClientId: string;
   minimizeToTray: boolean;
   memorySaver: boolean;
+  /** Motion that follows the music: "auto" (as the system asks), "full",
+   *  "calm" (no moving background) or "off". */
+  motion?: string;
+  /** Rest while a full-screen game is in front (Windows). On unless switched off. */
+  gameMode?: boolean;
   autoCheckUpdates: boolean;
   githubRepo: string;
   /** Device sync (Tauri): the user's Supabase project URL and publishable key. */

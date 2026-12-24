@@ -2,17 +2,18 @@ import { useEffect, useState } from "react";
 import { Cloud, LogIn, LogOut, Play, RefreshCw } from "lucide-react";
 import { api } from "../../lib/bridge";
 import { useAppStore } from "../../store/useAppStore";
+import { TextField } from "../TextField";
 import type { AppSettings, SyncStatus } from "../../types/music";
 
 interface Props {
-  draft: AppSettings;
-  setDraft: (next: AppSettings) => void;
-  saveSettings: (next: AppSettings) => Promise<void>;
+  settings: AppSettings;
+  change: (patch: Partial<AppSettings>) => void;
+  settingsSaved: () => Promise<boolean>;
   isEn: boolean;
 }
 
 /** Device sync through the user's own Supabase project (Tauri app only; hidden elsewhere). */
-export function SyncSettings({ draft, setDraft, saveSettings, isEn }: Props) {
+export function SyncSettings({ settings, change, settingsSaved, isEn }: Props) {
   const [status, setStatus] = useState<SyncStatus | null>(null);
   const [pending, setPending] = useState<"signin" | "sync" | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -74,7 +75,7 @@ export function SyncSettings({ draft, setDraft, saveSettings, isEn }: Props) {
               disabled={pending === "signin"}
               onClick={() =>
                 run("signin", async () => {
-                  await saveSettings(draft);
+                  if (!(await settingsSaved())) return status;
                   return api.syncSignIn();
                 })
               }
@@ -93,19 +94,18 @@ export function SyncSettings({ draft, setDraft, saveSettings, isEn }: Props) {
       </div>
 
       {/* Everyone uses the built-in project; only someone running their own opens this. */}
-      <details className="sync-advanced" open={!!(draft.syncUrl || draft.syncKey)}>
+      <details className="sync-advanced" open={!!(settings.syncUrl || settings.syncKey)}>
         <summary>{isEn ? "Own Supabase server (advanced)" : "Свой сервер Supabase (для опытных)"}</summary>
       <div className="setting-row">
         <div className="setting-text">
           <span className="setting-label">{isEn ? "Supabase project URL" : "Адрес проекта Supabase"}</span>
           <span className="setting-desc">https://xxxx.supabase.co · {isEn ? "see" : "см."} docs/sync-setup.md</span>
         </div>
-        <input
-          className="field-input"
+        <TextField
           style={{ width: 260, fontFamily: "var(--font-mono)", fontSize: 12 }}
           placeholder="https://xxxx.supabase.co"
-          value={draft.syncUrl || ""}
-          onChange={(e) => setDraft({ ...draft, syncUrl: e.target.value })}
+          value={settings.syncUrl || ""}
+          onCommit={(syncUrl) => change({ syncUrl })}
         />
         </div>
         <div className="setting-row">
@@ -113,12 +113,11 @@ export function SyncSettings({ draft, setDraft, saveSettings, isEn }: Props) {
           <span className="setting-label">{isEn ? "Publishable key" : "Публичный ключ (publishable)"}</span>
           <span className="setting-desc">Project Settings → API Keys</span>
         </div>
-        <input
-          className="field-input"
+        <TextField
           style={{ width: 260, fontFamily: "var(--font-mono)", fontSize: 12 }}
           placeholder="sb_publishable_…"
-          value={draft.syncKey || ""}
-          onChange={(e) => setDraft({ ...draft, syncKey: e.target.value })}
+          value={settings.syncKey || ""}
+          onCommit={(syncKey) => change({ syncKey })}
         />
         </div>
         <p className="setting-desc">

@@ -6,6 +6,8 @@ import { useAppStore } from "../store/useAppStore";
 import type { CollectionDetail, NavTab } from "../types/music";
 import { pushLayer, removeLayers } from "./backStack";
 import { MiniPlayer } from "./MiniPlayer";
+import { MusicField } from "../components/Live";
+import { useLens } from "../components/Glass";
 import { NowPlayingSheet } from "./NowPlayingSheet";
 import { EqSheet, QueueSheet, SleepSheet, TrackActionsSheet } from "./sheets";
 import {
@@ -47,6 +49,7 @@ const MobileApp: React.FC = () => {
   const setTab = useAppStore((s) => s.setTab);
   const goBack = useAppStore((s) => s.goBack);
   const { t, m } = useStrings();
+  const lens = useLens<HTMLElement>(26, 48);
 
   const [playerOpen, setPlayerOpen] = useState(false);
   const [lyricsMode, setLyricsMode] = useState(false);
@@ -172,11 +175,14 @@ const MobileApp: React.FC = () => {
 
   return (
     <div className={`m-app ${hasTrack ? "has-mini" : ""}`}>
+      <MusicField />
       <main
         ref={scrollRef}
         className="m-scroll"
         onScroll={(e) => {
-          scrollMemo.current[pageKeyRef.current] = e.currentTarget.scrollTop;
+          const top = e.currentTarget.scrollTop;
+          scrollMemo.current[pageKeyRef.current] = top;
+          e.currentTarget.parentElement?.toggleAttribute("data-scrolled", top > 8);
         }}
       >
         {page === "home" && <HomePage />}
@@ -194,7 +200,12 @@ const MobileApp: React.FC = () => {
 
       <div className="m-dock">
         <MiniPlayer onOpen={openPlayer} />
-        <nav className="m-nav">
+        <nav ref={lens} className="m-nav">
+          <span
+            className="m-nav-bubble"
+            aria-hidden="true"
+            style={{ "--at": navItems.findIndex((n) => n.id === navActive), "--of": navItems.length } as React.CSSProperties}
+          />
           {navItems.map((n) => (
             <button
               key={n.id}

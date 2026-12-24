@@ -11,12 +11,18 @@ importers:
       '@fontsource-variable/golos-text':
         specifier: ^5.3.1
         version: 5.3.1
+      '@fontsource-variable/inter':
+        specifier: ^5.3.2
+        version: 5.3.2
       '@fontsource-variable/jetbrains-mono':
         specifier: ^5.3.1
         version: 5.3.1
       '@fontsource-variable/roboto-flex':
         specifier: ^5.3.2
         version: 5.3.2
+      '@fontsource-variable/unbounded':
+        specifier: ^5.3.1
+        version: 5.3.1
       '@supabase/supabase-js':
         specifier: ^2.120.1
         version: 2.120.1
@@ -367,11 +373,17 @@ packages:
   '@fontsource-variable/golos-text@5.3.1':
     resolution: {integrity: sha512-ECpitUEGUqJyKxKO3J3ZAMLcJ4oQmhDBamWTQ4bXgjiuKDJ8+8QsX97CdvDa8SoTGYMAz6YxSRweCnoh8xfgrA==}
 
+  '@fontsource-variable/inter@5.3.2':
+    resolution: {integrity: sha512-uCZvVMkXSHx/ZIfx4ahVFFH1iyI+Lm2utPI5X12NXXfoAjWBm50tC6N9clm5vBrAl0Fm0sa5Vrnr1qYGcEs67A==}
+
   '@fontsource-variable/jetbrains-mono@5.3.1':
     resolution: {integrity: sha512-vMT6GZLekHGSS+WxmiIcIiA7rStudDPKVMNezDVonS/8cVB12vyF0bhGAHWWBJuTq4c8VYf36/N+eMLhlPsQBg==}
 
   '@fontsource-variable/roboto-flex@5.3.2':
     resolution: {integrity: sha512-hRQUzyHXn/zsy0O1Ibwt7iR1STmAars/CoIKvCmriz/MACxgygIbOVhlPPg/iE4WigEdXW0FIB4KE+mE8lb4sg==}
+
+  '@fontsource-variable/unbounded@5.3.1':
+    resolution: {integrity: sha512-05+bMKGnxFdMNZwlXijz5sETGkd5/pWTGkNPS9FVLzzFmFA/88J8wMBt+vQTT7Ta6dcnXwm7m0h1cWeSVN0/Pw==}
 
   '@hapi/address@5.1.1':
     resolution: {integrity: sha512-A+po2d/dVoY7cYajycYI43ZbYMXukuopIsqCjh5QzsBCipDtdofHntljDlpccMjIfTy6UOkg+5KPriwYch2bXA==}
@@ -2355,9 +2367,13 @@ snapshots:
 
   '@fontsource-variable/golos-text@5.3.1': {}
 
+  '@fontsource-variable/inter@5.3.2': {}
+
   '@fontsource-variable/jetbrains-mono@5.3.1': {}
 
   '@fontsource-variable/roboto-flex@5.3.2': {}
+
+  '@fontsource-variable/unbounded@5.3.1': {}
 
   '@hapi/address@5.1.1':
     dependencies:

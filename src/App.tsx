@@ -5,6 +5,7 @@ import { useAppStore } from "./store/useAppStore";
 import { useShallow } from "zustand/react/shallow";
 import { useProgressStore } from "./store/useProgressStore";
 import { TitleBar } from "./components/TitleBar";
+import { MusicField } from "./components/Live";
 import { Sidebar } from "./components/Sidebar";
 import { PlayerBar } from "./components/PlayerBar";
 import { MobileNav } from "./components/MobileNav";
@@ -47,7 +48,7 @@ export const App: React.FC = () => (
 
 const DesktopApp: React.FC = () => {
   const {
-    activeTab,
+    activeTab, focusMode,
     bootstrap,
     togglePlay,
     toggleMute,
@@ -68,6 +69,7 @@ const DesktopApp: React.FC = () => {
       queueOpen: s.queueOpen,
       setQueueOpen: s.setQueueOpen,
       eqOpen: s.eqOpen,
+      focusMode: s.focusMode,
       setEqOpen: s.setEqOpen,
     }))
   );
@@ -104,6 +106,12 @@ const DesktopApp: React.FC = () => {
       } else if (e.code === "KeyK") {
         const s = useAppStore.getState();
         s.setKaraokeOpen(!s.karaokeOpen);
+      } else if (e.code === "KeyF") {
+        const s = useAppStore.getState();
+        s.setFocusMode(!(s.focusMode && s.activeTab === "now-playing"));
+      } else if (e.code === "Escape") {
+        const s = useAppStore.getState();
+        if (s.focusMode && !s.queueOpen && !s.eqOpen && !s.karaokeOpen) s.setFocusMode(false);
       } else if (e.code === "KeyQ") {
         setQueueOpen(!queueOpen);
       } else if (e.code === "KeyE") {
@@ -125,10 +133,9 @@ const DesktopApp: React.FC = () => {
   }, [activeTab]);
 
   return (
-    <div className="app-shell">
-      {/* Zero-lag GPU-accelerated dynamic Ambient Glow canvas */}
+    <div className={`app-shell ${focusMode && activeTab === "now-playing" ? "focus" : ""}`}>
       <div className="ambient-canvas" aria-hidden="true">
-        <div className="ambient-glow-layer" />
+        <MusicField />
       </div>
 
       <Sidebar />

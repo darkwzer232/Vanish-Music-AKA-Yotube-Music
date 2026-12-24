@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { DEFAULT_CUSTOM, cleanCustom, customVars, decodeStyle, encodeStyle } from "../src/lib/themes";
+import { DEFAULT_CUSTOM, THEMES, cleanCustom, customVars, decodeStyle, encodeStyle, isGlass, isLightFrame } from "../src/lib/themes";
 
 describe("own styles", () => {
   it("round-trips through a share code", () => {
@@ -30,5 +30,28 @@ describe("own styles", () => {
 describe("renamed themes", () => {
   it("reads the old Pixel base as Material You", () => {
     expect(cleanCustom({ base: "pixel" }).base).toBe("material");
+  });
+});
+
+describe("what a theme is", () => {
+  const own = (over: object) => ({ theme: "custom" as const, customTheme: { ...DEFAULT_CUSTOM, ...over } });
+
+  it("offers every theme as a base for an own style", () => {
+    for (const th of THEMES) expect(cleanCustom({ base: th.id }).base).toBe(th.id);
+  });
+
+  it("finds glass in the theme and in own styles built on it", () => {
+    expect(isGlass({ theme: "liquid-glass", customTheme: DEFAULT_CUSTOM })).toBe(true);
+    expect(isGlass({ theme: "hi-fi", customTheme: DEFAULT_CUSTOM })).toBe(false);
+    expect(isGlass(own({ base: "liquid-glass" }))).toBe(true);
+    expect(isGlass(own({ base: "hi-fi" }))).toBe(false);
+  });
+
+  it("asks for dark system icons only over a light frame", () => {
+    const light = THEMES.filter((th) => isLightFrame({ theme: th.id, customTheme: DEFAULT_CUSTOM })).map((th) => th.id);
+    expect(light.sort()).toEqual(["alabaster-light", "hi-fi"]);
+    expect(isLightFrame(own({ base: "material", bg: "#ffffff" }))).toBe(true);
+    expect(isLightFrame(own({ base: "material", bg: "#101010" }))).toBe(false);
+    expect(isLightFrame(own({ base: "hi-fi", bg: "#101010" }))).toBe(true);
   });
 });

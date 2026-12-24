@@ -1,8 +1,9 @@
 import React, { memo, useEffect, useMemo, useRef, useState } from "react";
-import { ArrowLeft, Loader2, MoreVertical, Music2, Volume2 } from "lucide-react";
+import { ArrowLeft, Loader2, MoreVertical, Music2 } from "lucide-react";
 import { useAppStore } from "../store/useAppStore";
 import type { ShelfItem, Track } from "../types/music";
 import { formatTime } from "../lib/format";
+import { LiveBars } from "../components/Live";
 
 /** Ask Google's image CDN for a size that fits the slot (YT Music thumbs are often 60-120 px). */
 export function sizedThumb(url: string | null | undefined, px: number): string {
@@ -170,7 +171,7 @@ export const TrackRow: React.FC<TrackRowProps> = memo(({ track, list, index, sub
       }}
     >
       {typeof number === "number" ? (
-        <div className="m-row-num">{isCurrent ? <Volume2 size={16} /> : number}</div>
+        <div className="m-row-num">{isCurrent ? <LiveBars /> : number}</div>
       ) : (
         <Img src={track.thumbnail} size={96} className="m-row-art" />
       )}
@@ -183,6 +184,7 @@ export const TrackRow: React.FC<TrackRowProps> = memo(({ track, list, index, sub
           {subtitle ?? [track.artist, track.durationSec ? formatTime(track.durationSec) : ""].filter(Boolean).join(" · ")}
         </div>
       </div>
+      {isCurrent && typeof number !== "number" && <LiveBars />}
       <button
         className="m-icon-btn m-row-more"
         aria-label="More"

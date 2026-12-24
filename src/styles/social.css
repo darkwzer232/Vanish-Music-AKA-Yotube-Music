@@ -584,10 +584,8 @@
   }
 }
 
-@media (prefers-reduced-motion: reduce) {
-  .soc-skel-row {
-    animation: none;
-  }
+html[data-still] .soc-skel-row {
+  animation: none;
 }
 
 /* Narrow windows and phones: one column; an open chat covers the list. */
@@ -763,8 +761,6 @@ button.alert-text {
   }
 }
 
-@media (prefers-reduced-motion: reduce) {
-  .alert {
-    animation: none;
-  }
+html[data-still] .alert {
+  animation: none;
 }

@@ -1,4 +1,4 @@
-/* Liquid Glass and Material You worlds, the user's own style (data-custom), corners, and the
+/* Material You, the user's own style (data-custom), corners, and the
    backdrop layer they draw on. Loaded after globals.css; phone rules (.m-*) are covered by
    the higher specificity of [data-theme] selectors. */
 
@@ -30,25 +30,17 @@
   opacity: var(--wallpaper-dim, 0.35);
 }
 
-/* Glass light: painted once as one layer, never animated. A drifting light under blurred
-   glass made the GPU re-blur every pane on every frame (hundreds of MB, constant work). */
+/* The light under the glass (glass.css): never animated. A drifting light under blurred glass
+   made the GPU re-blur every pane on every frame (hundreds of MB, constant work). */
 .fx-light {
   position: absolute;
   inset: 0;
   display: none;
-  background:
-    radial-gradient(60vmax 60vmax at 8% 0%, rgba(var(--accent-r), var(--accent-g), var(--accent-b), 0.5), transparent 62%),
-    radial-gradient(55vmax 55vmax at 100% 40%, rgba(92, 140, 255, 0.4), transparent 62%),
-    radial-gradient(60vmax 60vmax at 35% 110%, rgba(255, 95, 162, 0.32), transparent 62%);
 }
 
 /* Wallpaper or glass: the backdrop shows and the shells let it through. */
 html[data-theme="liquid-glass"] .fx-backdrop,
 html[data-custom] .fx-backdrop {
-  display: block;
-}
-
-html[data-theme="liquid-glass"] .fx-light {
   display: block;
 }
 
@@ -68,93 +60,13 @@ html[data-custom] .ambient-canvas {
   display: none;
 }
 
-/* ---------- Liquid Glass ---------- */
-
-html[data-theme="liquid-glass"] {
-  --bg-base: #080a12;
-  --bg-rail: rgba(255, 255, 255, 0.06);
-  --bg-chrome: rgba(255, 255, 255, 0.07);
-  --bg-elevated: rgba(255, 255, 255, 0.07);
-  --bg-hover: rgba(255, 255, 255, 0.13);
-  --bg-popover: rgba(28, 31, 46, 0.62);
-  --hairline: rgba(255, 255, 255, 0.12);
-  --hairline-strong: rgba(255, 255, 255, 0.24);
-  --text-primary: #f6f8ff;
-  --text-secondary: rgba(236, 241, 255, 0.76);
-  --text-muted: rgba(236, 241, 255, 0.6);
-  --play-bg: #ffffff;
-  --play-fg: #0a0c14;
-  --cover-ambient-opacity: 0.2;
-  --glass-blur: 24px;
-  /* the lit rim: bright top edge, faint bottom edge, soft drop */
-  --glass-rim: inset 0 1px 0 rgba(255, 255, 255, 0.38), inset 0 -1px 0 rgba(255, 255, 255, 0.08),
-    inset 0 0 0 1px rgba(255, 255, 255, 0.1);
-  --glass-drop: 0 12px 40px rgba(0, 0, 0, 0.32);
-  --glass-fill: linear-gradient(160deg, rgba(255, 255, 255, 0.16), rgba(255, 255, 255, 0.04) 45%, rgba(255, 255, 255, 0.08));
+html[data-theme="material"] .sidebar-footnote {
+  margin-bottom: 0;
 }
 
-/* Chrome floats as glass panes over the backdrop. */
-html[data-theme="liquid-glass"] .sidebar,
-html[data-theme="liquid-glass"] .player-bar,
-html[data-theme="liquid-glass"] .titlebar .search-box,
-html[data-theme="liquid-glass"] .queue-drawer,
-html[data-theme="liquid-glass"] .context-menu,
-html[data-theme="liquid-glass"] .eq-panel,
-html[data-theme="liquid-glass"] .toast-pill,
-html[data-theme="liquid-glass"] .auth-modal,
-html[data-theme="liquid-glass"] .m-mini,
-html[data-theme="liquid-glass"] .m-nav,
-html[data-theme="liquid-glass"] .m-sheet {
-  background: var(--glass-fill);
-  -webkit-backdrop-filter: blur(var(--glass-blur)) saturate(180%);
-  backdrop-filter: blur(var(--glass-blur)) saturate(180%);
-  border: 0;
-  box-shadow: var(--glass-rim), var(--glass-drop);
-}
-
-html[data-theme="liquid-glass"] .sidebar {
-  margin: 8px 0 8px 8px;
-  border-radius: 24px;
-}
-
-html[data-theme="liquid-glass"] .player-bar {
-  margin: 0 8px 8px;
-  border-radius: 24px;
-}
-
-html[data-theme="liquid-glass"] .m-mini {
-  border-radius: 20px;
-}
-
-html[data-theme="liquid-glass"] .m-nav {
-  margin: 0 8px calc(8px + var(--m-safe-bottom));
-  padding-bottom: 0;
-  height: var(--m-nav-h);
-  border-radius: 24px;
-}
-
-/* Cards: tinted glass without their own blur (dozens of blurred cards would cost frames). */
-html[data-theme="liquid-glass"] .settings-group,
-html[data-theme="liquid-glass"] .import-card,
-html[data-theme="liquid-glass"] .soc-room,
-html[data-theme="liquid-glass"] .soc-main,
-html[data-theme="liquid-glass"] .compact-row,
-html[data-theme="liquid-glass"] .theme-card,
-html[data-theme="liquid-glass"] .seg-tabs,
-html[data-theme="liquid-glass"] .chrome-pill {
-  background: var(--glass-fill);
-  border-color: transparent;
-  box-shadow: var(--glass-rim);
-}
-
-html[data-theme="liquid-glass"] .btn-primary,
-html[data-theme="liquid-glass"] .soc-btn.primary {
-  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.45), 0 6px 20px rgba(var(--accent-r), var(--accent-g), var(--accent-b), 0.35);
-}
-
-/* Phones: lighter blur keeps scrolling smooth. */
-html[data-calm][data-theme="liquid-glass"] {
-  --glass-blur: 14px;
+/* Floating bars need room for their margins. */
+html[data-theme="material"] .app-shell {
+  --player-h: 108px;
 }
 
 /* ---------- Material You ---------- */
@@ -193,11 +105,12 @@ html[data-theme="material"] {
   --play-fg: var(--md-on-primary-container);
   --accent: var(--md-primary);
   --cover-ambient-opacity: 0.1;
-  --font-main: "Roboto Flex Variable", "Golos Text Variable", system-ui, sans-serif !important;
+  --font-main: "Roboto Flex Variable", "Golos Text Variable", system-ui, sans-serif;
 }
 
-html[data-theme="material"] .ambient-glow-layer {
-  opacity: 0.35;
+html[data-theme="material"] {
+  --field-strength: 0.4;
+  --font-display: var(--font-main);
 }
 
 /* Rail and bars: flat tonal surfaces, no dividers. */
@@ -209,7 +122,8 @@ html[data-theme="material"] .m-nav {
 }
 
 html[data-theme="material"] .player-bar {
-  margin: 0 12px 12px;
+  --line-inset: 28px;
+  margin: 14px 12px 12px;
   border-radius: 28px;
 }
 
@@ -218,14 +132,30 @@ html[data-theme="material"] .sidebar {
   border-radius: 28px;
 }
 
+html[data-theme="material"] .m-mini > .live-line {
+  left: 20px;
+  width: calc(100% - 40px);
+}
+
+html[data-theme="material"] .m-mini {
+  margin: 0 8px 6px;
+}
+
 /* Active nav item: the secondary-container pill. */
 html[data-theme="material"] .nav-item {
   border-radius: 999px;
   height: 48px;
   padding: 0 16px;
 }
+@media (max-width: 1100px) {
+  html[data-theme="material"] .nav-item {
+    padding: 0 12px;
+  }
+}
 
 html[data-theme="material"] .nav-active-pill {
+  inset: 0;
+  width: auto;
   border-radius: 999px;
   background: var(--md-secondary-container);
 }
@@ -257,6 +187,11 @@ html[data-theme="material"] .custom-style {
 
 html[data-theme="material"] .settings-group {
   padding: 16px 24px 24px;
+}
+
+/* One tone up from the panel they lie on, or they would melt into it. */
+html[data-theme="material"] .settings-group :is(.theme-card, .custom-style, .chrome-pill) {
+  background: var(--md-surface-container-highest);
 }
 
 html[data-theme="material"] .square-art-wrap {
@@ -304,7 +239,8 @@ html[data-theme="material"] .m-play-btn {
 }
 
 /* Paused: the shape opens up into a circle (Material's expressive shape morph). */
-html[data-theme="material"] .play-btn:hover {
+html[data-theme="material"] .play-btn.paused,
+html[data-theme="material"] .m-play-btn.paused {
   border-radius: 50%;
 }
 
@@ -346,7 +282,7 @@ html[data-corners="square"] *::after {
 /* Round avatars and the online dot stay round: they are faces, not panels. */
 html[data-corners="square"] .soc-avatar,
 html[data-corners="square"] .soc-online {
-  border-radius: 0 !important;
+  border-radius: 50% !important;
 }
 
 html[data-corners="soft"] .sidebar,
@@ -395,15 +331,13 @@ html[data-corners="soft"] .m-mini {
   box-shadow: 0 0 0 2px var(--bg-base), 0 0 0 4px var(--accent);
 }
 
-@media (prefers-reduced-motion: reduce) {
-  .btn-ghost:active,
-  .theme-card:active,
-  .theme-card:hover,
-  .seg-tab:active,
-  .chrome-pill:active,
-  .soc-friend-open:active {
-    transform: none;
-  }
+html[data-still] .btn-ghost:active,
+html[data-still] .theme-card:active,
+html[data-still] .theme-card:hover,
+html[data-still] .seg-tab:active,
+html[data-still] .chrome-pill:active,
+html[data-still] .soc-friend-open:active {
+  transform: none;
 }
 
 /* ---------- Own style editor ---------- */
@@ -439,7 +373,8 @@ html[data-corners="soft"] .m-mini {
   gap: 8px;
   min-width: 0;
   height: 48px;
-  padding: 0 12px;
+  padding: 0 10px;
+  overflow: hidden;
   border-radius: 12px;
   background: var(--bg-elevated);
   font-size: 13px;
@@ -535,12 +470,6 @@ html[data-corners="soft"] .m-mini {
     width: 100%;
     max-width: none;
   }
-}
-
-/* Settings sections become panels in the glass world. */
-html[data-theme="liquid-glass"] .settings-group {
-  padding: 16px 24px 24px;
-  border-radius: 20px;
 }
 
 /* ---------- Sync: own server, folded away ---------- */

@@ -6,6 +6,7 @@ import { useT } from "../../i18n/translations";
 import { formatTime } from "../../lib/format";
 import { SquareShelfCard } from "../TrackCard";
 import { Artwork } from "../Artwork";
+import { LiveBars } from "../Live";
 import type { Track } from "../../types/music";
 
 /**
@@ -40,11 +41,7 @@ const CollectionRow = memo(function CollectionRow({
     >
       <div style={{ textAlign: "center", fontSize: 12, color: "var(--text-muted)" }}>
         {showEq ? (
-          <div className="mini-eq">
-            <span />
-            <span />
-            <span />
-          </div>
+          <LiveBars />
         ) : (
           idx + 1
         )}

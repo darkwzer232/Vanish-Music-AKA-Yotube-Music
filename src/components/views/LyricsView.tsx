@@ -4,6 +4,7 @@ import { useAppStore } from "../../store/useAppStore";
 import { useShallow } from "zustand/react/shallow";
 import { useT } from "../../i18n/translations";
 import { useLyricAutoScroll } from "../../lib/useLyricAutoScroll";
+import { useVoice } from "../Live";
 
 export const LyricsView: React.FC = () => {
   const {
@@ -29,6 +30,7 @@ export const LyricsView: React.FC = () => {
   const activeRef = useRef<HTMLButtonElement | null>(null);
 
   useLyricAutoScroll(activeRef, activeLyricIndex);
+  useVoice(activeRef);
 
   const track = playback.track;
 

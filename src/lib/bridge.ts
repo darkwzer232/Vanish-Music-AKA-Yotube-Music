@@ -36,6 +36,10 @@ declare global {
       playTrack: (track: Track, startSec?: number, autoplay?: boolean) => Promise<void>;
       togglePlay: (wantPlaying?: boolean) => Promise<void>;
       seekTo: (seconds: number) => Promise<void>;
+      getLevels?: () => Promise<number[] | null>;
+      savePosition?: (trackId: string, sec: number, atOnce: boolean) => Promise<void>;
+      gameRunning?: () => Promise<boolean>;
+      systemBars?: (light: boolean) => Promise<void>;
       setVolume: (volume: number) => Promise<void>;
       setMuted: (muted: boolean) => Promise<void>;
       setPlaybackRate: (rate: number) => Promise<void>;
@@ -273,7 +277,7 @@ const PREVIEW_SHELVES: HomeShelf[] = [
 
 export const DEFAULT_SETTINGS: AppSettings = {
   theme: "obsidian-glass",
-  fontFamily: "Golos Text",
+  fontFamily: "theme",
   accentMode: "dynamic",
   accentColor: "#ff8a4c",
   language: "ru",
@@ -281,6 +285,8 @@ export const DEFAULT_SETTINGS: AppSettings = {
   discordClientId: "1177081335727267940",
   minimizeToTray: true,
   memorySaver: true,
+  motion: "full",
+  gameMode: true,
   autoCheckUpdates: true,
   githubRepo: "darkwzer232/Vanish-Music-AKA-Youtube-Music",
   autoplayRadio: true,
@@ -489,6 +495,31 @@ export const api = {
   async seekTo(seconds: number): Promise<void> {
     if (!window.vanish) return;
     return window.vanish.seekTo(seconds);
+  },
+
+  /** Keeps the place in the song across a restart, also without an account. */
+  savePosition(trackId: string, sec: number, atOnce = false): void {
+    void window.vanish?.savePosition?.(trackId, sec, atOnce);
+  },
+  /** A full-screen game or film is in front (Windows). */
+  async gameRunning(): Promise<boolean> {
+    return (await window.vanish?.gameRunning?.()) ?? false;
+  },
+  /** Android: dark icons in the system bars over a light theme, white ones over a dark one. */
+  systemBars(light: boolean) {
+    void window.vanish?.systemBars?.(light).catch(() => {});
+  },
+  /** Twelve live frequency levels (0-255), or null when nothing can be measured. */
+  async getLevels(): Promise<number[] | null> {
+    if (window.vanish) return (await window.vanish.getLevels?.()) ?? null;
+    // Browser preview: a made-up beat at 118 bpm.
+    const t = performance.now() / 1000;
+    const beat = Math.exp(-((t * 118) / 60 % 1) * 4);
+    const off = Math.exp(-(((t * 118) / 60 + 0.5) % 1) * 6);
+    return Array.from({ length: 12 }, (_, i) => {
+      const drum = i < 4 ? beat : i > 8 ? off : 0;
+      return 70 + 105 * drum + 60 * Math.abs(Math.sin(t * (1.3 + i * 0.37) + i));
+    });
   },
 
   async setVolume(volume: number): Promise<void> {

@@ -307,6 +307,11 @@ mod imp {
         fire(app, "notice", notice);
     }
 
+    /// Colour of the system bar icons: dark ones over a light theme.
+    pub fn bars(app: &AppHandle, light: bool) {
+        fire(app, "bars", json!({ "light": light }));
+    }
+
     /// Hands a downloaded update to Android's installer (updates.rs). Returns once the installer
     /// has its own copy of the file. Blocks: call off the UI thread.
     pub fn install_apk(app: &AppHandle, path: &str) -> Result<(), String> {

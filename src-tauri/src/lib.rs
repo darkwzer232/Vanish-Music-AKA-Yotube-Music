@@ -25,6 +25,66 @@ use tauri::Manager;
 #[cfg(desktop)]
 use tauri::WindowEvent;
 
+/// Whether a full-screen game is in front, so the interface can rest (game mode).
+/// Windows tells that something fills the screen; a browser or a film player does not count.
+#[tauri::command]
+fn game_running() -> bool {
+    #[cfg(windows)]
+    {
+        use windows_sys::Win32::UI::Shell::{SHQueryUserNotificationState, QUNS_BUSY, QUNS_RUNNING_D3D_FULL_SCREEN};
+        let mut state = 0;
+        // SAFETY: the call only writes the state into the variable.
+        let ok = unsafe { SHQueryUserNotificationState(&mut state) } >= 0;
+        ok && (state == QUNS_BUSY || state == QUNS_RUNNING_D3D_FULL_SCREEN)
+            && front_program().is_some_and(|exe| !shows_video(&exe))
+    }
+    #[cfg(not(windows))]
+    false
+}
+
+/// File name of the program whose window is in front.
+#[cfg(windows)]
+fn front_program() -> Option<String> {
+    use windows_sys::Win32::Foundation::CloseHandle;
+    use windows_sys::Win32::System::Threading::{
+        OpenProcess, QueryFullProcessImageNameW, PROCESS_QUERY_LIMITED_INFORMATION,
+    };
+    use windows_sys::Win32::UI::WindowsAndMessaging::{GetForegroundWindow, GetWindowThreadProcessId};
+    let mut path = [0u16; 1024];
+    let mut len = path.len() as u32;
+    // SAFETY: plain queries; `len` is the buffer's size and the handle is closed once.
+    let ok = unsafe {
+        let mut pid = 0;
+        GetWindowThreadProcessId(GetForegroundWindow(), &mut pid);
+        let process = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, pid);
+        if process.is_null() {
+            return None;
+        }
+        let ok = QueryFullProcessImageNameW(process, 0, path.as_mut_ptr(), &mut len);
+        CloseHandle(process);
+        ok
+    };
+    (ok != 0).then(|| String::from_utf16_lossy(&path[..len as usize]).rsplit('\\').next().unwrap_or("").to_lowercase())
+}
+
+#[cfg(any(windows, test))]
+fn shows_video(exe: &str) -> bool {
+    const SHOW: [&str; 14] = [
+        "chrome.exe", "msedge.exe", "firefox.exe", "opera.exe", "opera_gx.exe", "brave.exe", "browser.exe",
+        "vivaldi.exe", "vlc.exe", "mpc-hc64.exe", "mpv.exe", "potplayermini64.exe", "discord.exe", "explorer.exe",
+    ];
+    SHOW.contains(&exe)
+}
+
+#[cfg(test)]
+mod game_tests {
+    #[test]
+    fn a_film_in_the_browser_is_not_a_game() {
+        assert!(super::shows_video("chrome.exe"));
+        assert!(!super::shows_video("hollow_knight.exe"));
+    }
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     #[cfg(all(windows, not(debug_assertions)))]
@@ -92,6 +152,8 @@ pub fn run() {
             ytm::player_play_track,
             ytm::player_toggle,
             ytm::player_seek,
+            ytm::player_levels,
+            game_running,
             ytm::player_set_volume,
             ytm::player_set_muted,
             ytm::player_set_rate,
@@ -125,6 +187,7 @@ pub fn run() {
             updates::check_updates,
             updates::update_install,
             notify::social_notify,
+            notify::system_bars,
             sync::sync_status,
             handoff::handoff_send,
             handoff::handoff_receive,

@@ -174,7 +174,7 @@ export const GoogleAuthModal: React.FC = () => {
             </div>
 
             {!ONLY_EMBEDDED && (
-            <div className="seg-tabs" style={{ alignSelf: "flex-start" }}>
+            <div className="seg-tabs" style={{ alignSelf: "flex-start", maxWidth: "100%" }}>
               <button
                 className={`seg-tab ${tab === "auto" ? "active" : ""}`}
                 onClick={() => setTab("auto")}

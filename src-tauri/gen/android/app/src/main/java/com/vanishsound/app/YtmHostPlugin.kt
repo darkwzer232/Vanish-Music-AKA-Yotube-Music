@@ -14,6 +14,7 @@ import android.webkit.WebStorage
 import android.webkit.WebView
 import android.webkit.WebViewClient
 import android.widget.FrameLayout
+import androidx.core.view.WindowCompat
 import androidx.webkit.WebViewCompat
 import androidx.webkit.WebViewFeature
 import app.tauri.annotation.Command
@@ -51,6 +52,11 @@ class MediaArgs {
   var playing: Boolean = false
   var positionMs: Long = 0
   var durationMs: Long = 0
+}
+
+@InvokeArg
+class BarsArgs {
+  var light: Boolean = false
 }
 
 @InvokeArg
@@ -286,6 +292,19 @@ class YtmHostPlugin(private val activity: Activity) : Plugin(activity) {
   fun notice(invoke: Invoke) {
     Notices.show(activity, invoke.parseArgs(NoticeArgs::class.java))
     invoke.resolve()
+  }
+
+  /** The clock and the battery over the app: dark on a light theme, white on a dark one. */
+  @Command
+  fun bars(invoke: Invoke) {
+    val light = invoke.parseArgs(BarsArgs::class.java).light
+    activity.runOnUiThread {
+      WindowCompat.getInsetsController(activity.window, activity.window.decorView).apply {
+        isAppearanceLightStatusBars = light
+        isAppearanceLightNavigationBars = light
+      }
+      invoke.resolve()
+    }
   }
 
   @Command

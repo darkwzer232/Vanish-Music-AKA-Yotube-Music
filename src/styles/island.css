@@ -132,9 +132,11 @@ body.island-body,
 
 .island-viz-bar {
   width: 2.5px;
+  height: 100%;
   border-radius: 999px;
   background: var(--accent);
-  transition: height 0.2s ease;
+  /* As long as the pause between two measurements, so the bars never stop halfway. */
+  transition: transform 0.45s ease-out;
 }
 
 /* ---------------- Expanded Interactive Card ---------------- */

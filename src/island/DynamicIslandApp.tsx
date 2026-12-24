@@ -226,7 +226,7 @@ export const DynamicIslandApp: React.FC = () => {
   const duration = playback.duration || track?.durationSec || 0;
   const spectrum = playback.spectrum?.length
     ? playback.spectrum
-    : [0.22, 0.48, 0.34, 0.62, 0.3];
+    : [0, 0, 0, 0, 0];
 
   const isBottom = settings.island.position === "bottom-center";
 
@@ -304,9 +304,7 @@ export const DynamicIslandApp: React.FC = () => {
                       key={i}
                       className="island-viz-bar"
                       style={{
-                        height: `${
-                          playback.isPlaying ? Math.max(24, Math.round(val * 100)) : 22
-                        }%`,
+                        transform: `scaleY(${playback.isPlaying ? Math.max(0.18, Math.min(1, val)).toFixed(2) : 0.18})`,
                       }}
                     />
                   ))}
@@ -402,9 +400,7 @@ export const DynamicIslandApp: React.FC = () => {
                           key={i}
                           className="island-viz-bar"
                           style={{
-                            height: `${
-                              playback.isPlaying ? Math.max(24, Math.round(val * 100)) : 20
-                            }%`,
+                            transform: `scaleY(${playback.isPlaying ? Math.max(0.18, Math.min(1, val)).toFixed(2) : 0.18})`,
                           }}
                         />
                       ))}

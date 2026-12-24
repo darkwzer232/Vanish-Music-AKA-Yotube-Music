@@ -305,9 +305,7 @@
   }
 }
 
-@media (prefers-reduced-motion: reduce) {
-  .karaoke,
-  .k-current {
-    animation: none;
-  }
+html[data-still] .karaoke,
+html[data-still] .k-current {
+  animation: none;
 }

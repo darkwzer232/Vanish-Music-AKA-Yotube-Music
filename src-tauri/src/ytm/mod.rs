@@ -761,6 +761,33 @@ fn seek_to(app: &AppHandle, player: &Player, seconds: f64) {
     agent(&app, &format!("seek({target}, {playing})"));
 }
 
+/// Live frequency levels for the interface's motion; `None` when nothing sounds or the page is
+/// slow. The interface asks only while it is visible, so nothing runs in the background.
+#[tauri::command]
+pub async fn player_levels(app: AppHandle) -> Option<Vec<u8>> {
+    use std::sync::atomic::{AtomicU64, Ordering};
+    // One question at a time, until the page answers: on Android these share a queue with pause
+    // and seek, and a stalled page must not fill it. A question lost with its page expires.
+    static ASKED: AtomicU64 = AtomicU64::new(0);
+    let now = now_ms();
+    let before = ASKED.load(Ordering::Acquire);
+    if before != 0 && now.saturating_sub(before) < 5000 {
+        return None;
+    }
+    let w = window(&app)?;
+    ASKED.store(now, Ordering::Release);
+    let (tx, rx) = tokio::sync::oneshot::channel();
+    let tx = std::sync::Mutex::new(Some(tx));
+    w.eval_with_callback("window.__vanish ? window.__vanish.levels() : null".into(), move |res| {
+        let _ = ASKED.compare_exchange(now, 0, Ordering::AcqRel, Ordering::Relaxed);
+        if let Some(tx) = tx.lock().unwrap_or_else(|e| e.into_inner()).take() {
+            let _ = tx.send(res);
+        }
+    });
+    let res = tokio::time::timeout(Duration::from_millis(400), rx).await.ok()?.ok()?;
+    serde_json::from_str(&res).ok()
+}
+
 #[tauri::command]
 pub async fn player_set_volume(app: AppHandle, player: State<'_, Player>, volume: f64) -> Result<(), String> {
     let mut s = player.lock();

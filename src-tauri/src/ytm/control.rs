@@ -376,8 +376,8 @@ impl Controller {
         };
         let spectrum = match &snap.live_spectrum {
             Some(bands) => bands.clone(),
-            None if is_playing => idle_wave(current_time, now),
-            None => vec![0.14, 0.18, 0.15, 0.2, 0.14],
+            // No measurement: show rest, never an invented wave.
+            None => vec![0.0; 5],
         };
 
         // Report the end only once the expected track loaded first (never a stale end event).
@@ -411,18 +411,6 @@ impl Controller {
             actions,
         )
     }
-}
-
-/// Spectrum bars while playing without a live analyser (EQ graph not attached yet).
-fn idle_wave(time: f64, now: u64) -> Vec<f64> {
-    let t = time * 4.4 + now as f64 * 0.0024;
-    (0..5)
-        .map(|i| {
-            let i = i as f64;
-            let wave = 0.46 + 0.28 * (t * (1.08 + i * 0.34) + i * 1.35).sin() + 0.18 * (t * (1.8 - i * 0.22) + i * 0.65).cos();
-            (wave.clamp(0.16, 0.98) * 1000.0).round() / 1000.0
-        })
-        .collect()
 }
 
 #[cfg(test)]

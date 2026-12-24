@@ -11,7 +11,8 @@ import {
 import { chooseOriginal, knownOriginal } from "../lib/originals";
 import { useProgressStore, type PlaybackTick } from "./useProgressStore";
 import { extractDominantRgb } from "../lib/colorExtract";
-import { applyThemeAttrs } from "../lib/themes";
+import { applyThemeAttrs, fontFace, isLightFrame } from "../lib/themes";
+import { createSettingsQueue, type SettingsEdit } from "../lib/settingsQueue";
 import { findActiveLyricIndex, hexToRgb } from "../lib/format";
 import type {
   AppSettings,
@@ -55,6 +56,10 @@ interface AppStoreState {
   queueOpen: boolean;
   eqOpen: boolean;
   karaokeOpen: boolean;
+  /** Only the song on screen: no rail, no search. */
+  focusMode: boolean;
+  /** A full-screen game is in front: everything that moves rests. */
+  gaming: boolean;
   authModalOpen: boolean;
 
   lyrics: LyricsResponse | null;
@@ -104,6 +109,7 @@ interface AppStoreState {
   setQueueOpen: (open: boolean) => void;
   setEqOpen: (open: boolean) => void;
   setKaraokeOpen: (open: boolean) => void;
+  setFocusMode: (on: boolean) => void;
   setAuthModalOpen: (open: boolean) => void;
   updateEqualizer: (next: AppSettings["equalizer"]) => Promise<void>;
 
@@ -116,7 +122,10 @@ interface AppStoreState {
   clearHistory: () => Promise<void>;
   syncYtmPlaylists: () => Promise<void>;
 
-  saveSettings: (next: AppSettings) => Promise<void>;
+  /** Applies at once, saves behind; resolves to whether it was saved. */
+  changeSettings: (edit: SettingsEdit) => Promise<boolean>;
+  /** Waits for changes still being saved; false when that failed. */
+  settingsSaved: () => Promise<boolean>;
   toggleIsland: () => Promise<void>;
   openGoogleLogin: (route?: "ytm-first" | "direct") => Promise<void>;
   logoutGoogle: () => Promise<void>;
@@ -154,20 +163,49 @@ const shufflePlayed = new Set<string>();
 let pendingEq: AppSettings["equalizer"] | null = null;
 let eqFlushTimer: number | null = null;
 
-function applyThemeToDom(settings: AppSettings, accentRgb: [number, number, number]) {
+type Rgb = [number, number, number];
+const DEFAULT_ACCENT: Rgb = [255, 138, 76];
+/** The cover's own colour. `playback.accentRgb` is what every window shows, so it holds the fixed
+ *  colour while one is chosen, and going back to "from the cover" needs the original. */
+let coverRgb: Rgb = DEFAULT_ACCENT;
+let sentAccent = "";
+
+const accentOf = (settings: AppSettings): Rgb =>
+  settings.accentMode === "custom" ? hexToRgb(settings.accentColor) : coverRgb;
+
+/** Shows settings in this window and tells the player (and so the island) about a new accent. */
+function showSettings(set: StoreSet, settings: AppSettings) {
+  const accentRgb = accentOf(settings);
+  set((s) => ({ settings, playback: { ...s.playback, accentRgb } }));
+  applyThemeToDom(settings);
+  if (sentAccent === accentRgb.join()) return;
+  sentAccent = accentRgb.join();
+  void api.syncUiMetadata({ accentRgb });
+}
+
+const settingsQueue = createSettingsQueue({
+  current: () => useAppStore.getState().settings,
+  load: () => api.getSettings(),
+  save: (settings) => api.saveSettings(settings),
+  show: (settings) => {
+    // The equaliser and the speed have their own saving, and may be ahead of what is stored.
+    const { equalizer, playbackRate } = useAppStore.getState().settings;
+    showSettings(useAppStore.setState, { ...settings, equalizer, playbackRate });
+  },
+  failed: (err) => useAppStore.getState().pushToast(errorText(err), "error"),
+});
+
+function applyThemeToDom(settings: AppSettings) {
   const root = document.documentElement;
   applyThemeAttrs(settings);
-  // Only bundled faces (fontsource); fonts picked in older versions fall back to Golos Text.
-  const face =
-    settings.fontFamily === "Roboto Flex"
-      ? '"Roboto Flex Variable", "Golos Text Variable", system-ui, sans-serif'
-      : settings.fontFamily === "JetBrains Mono"
-      ? '"JetBrains Mono Variable", ui-monospace, monospace'
-      : settings.fontFamily === "system"
-        ? '"Segoe UI", system-ui, sans-serif'
-        : '"Golos Text Variable", "Segoe UI", system-ui, sans-serif';
-  root.style.setProperty("--font-main", face);
-  const rgb = settings.accentMode === "custom" ? hexToRgb(settings.accentColor) : accentRgb;
+  if (isMobile) api.systemBars(isLightFrame(settings));
+  const face = fontFace(settings.fontFamily);
+  for (const name of ["--font-main", "--font-display"]) {
+    // No choice made: the theme's own fonts, from the stylesheet.
+    if (face) root.style.setProperty(name, face);
+    else root.style.removeProperty(name);
+  }
+  const rgb = accentOf(settings);
   root.style.setProperty("--accent-r", String(rgb[0]));
   root.style.setProperty("--accent-g", String(rgb[1]));
   root.style.setProperty("--accent-b", String(rgb[2]));
@@ -217,6 +255,8 @@ export const useAppStore = create<AppStoreState>((rawSet, get) => {
   queueOpen: false,
   eqOpen: false,
   karaokeOpen: false,
+  focusMode: false,
+  gaming: false,
   authModalOpen: false,
 
   lyrics: null,
@@ -637,6 +677,7 @@ export const useAppStore = create<AppStoreState>((rawSet, get) => {
   setQueueOpen: (open) => set((s) => ({ queueOpen: open, eqOpen: open ? false : s.eqOpen })),
   setEqOpen: (open) => set((s) => ({ eqOpen: open, queueOpen: open ? false : s.queueOpen })),
   setKaraokeOpen: (open) => set({ karaokeOpen: open }),
+  setFocusMode: (on) => (on ? (get().setTab("now-playing"), set({ focusMode: true })) : set({ focusMode: false })),
   // Phones: Google blocks sign-in inside apps, so there is no sign-in window to open.
   setAuthModalOpen: (open) => set({ authModalOpen: open && !isMobile }),
 
@@ -754,24 +795,8 @@ export const useAppStore = create<AppStoreState>((rawSet, get) => {
     }
   },
 
-  saveSettings: async (next) => {
-    let saved: AppSettings;
-    try {
-      saved = await api.saveSettings(next);
-    } catch (err) {
-      get().pushToast(errorText(err), "error");
-      return;
-    }
-    set({ settings: saved });
-    applyThemeToDom(saved, get().playback.accentRgb);
-    if (saved.accentMode === "custom") {
-      void api.syncUiMetadata({ accentRgb: hexToRgb(saved.accentColor) });
-    }
-    get().pushToast(
-      saved.language === "en" ? "Settings applied" : "Настройки применены",
-      "accent"
-    );
-  },
+  changeSettings: (edit) => settingsQueue.change(edit),
+  settingsSaved: () => settingsQueue.settled(),
 
   toggleIsland: async () => {
     const visible = await api.toggleIsland();
@@ -926,7 +951,8 @@ export const useAppStore = create<AppStoreState>((rawSet, get) => {
     }
 
     set({
-      playback: { ...pb, currentLyric: activeText },
+      // The accent is decided here; the player only passes it on and may still have the old one.
+      playback: { ...pb, currentLyric: activeText, accentRgb: accentOf(prev.settings) },
       activeLyricIndex: activeIdx,
     });
 
@@ -976,7 +1002,7 @@ async function runBootstrap(get: StoreGet, set: StoreSet): Promise<void> {
     spectrum: playback.spectrum,
   });
 
-  applyThemeToDom(settings, playback.accentRgb);
+  showSettings(set, settings);
 
   if (playback.track) {
     void fetchTrackSideEffects(playback.track, get, set);
@@ -1009,8 +1035,7 @@ async function runBootstrap(get: StoreGet, set: StoreSet): Promise<void> {
   });
 
   api.listenEvent<AppSettings>("settings-updated", (nextSettings) => {
-    set({ settings: nextSettings });
-    applyThemeToDom(nextSettings, get().playback.accentRgb);
+    showSettings(set, settingsQueue.withUnsaved(nextSettings));
   });
 
   api.listenEvent<LibraryData>("library-updated", (lib) => {
@@ -1106,6 +1131,30 @@ async function runBootstrap(get: StoreGet, set: StoreSet): Promise<void> {
     }, 400);
   }
 
+  // The place in the song: every half minute, on pause and when the window hides.
+  const keepPlace = (atOnce = false) => {
+    const track = get().playback.track;
+    if (track) api.savePosition(track.id, useProgressStore.getState().currentTime, atOnce);
+  };
+  window.setInterval(() => useProgressStore.getState().isPlaying && keepPlace(), 30_000);
+  useProgressStore.subscribe((s, was) => {
+    // A moment later: on a track change the new track itself arrives just after this.
+    if (was.isPlaying && !s.isPlaying) window.setTimeout(keepPlace, 0);
+  });
+  document.addEventListener("visibilitychange", () => document.hidden && keepPlace(true));
+
+  // Game mode. Asked only while another window is in front and this one is still visible.
+  if (!isMobile) {
+    const look = async () => {
+      const away = () => get().settings.gameMode !== false && !document.hidden && !document.hasFocus();
+      // Asked again after the answer: the user may have come back meanwhile.
+      const on = away() && (await api.gameRunning().catch(() => false)) && away();
+      if (on !== get().gaming) set({ gaming: on });
+    };
+    window.setInterval(() => void look(), 4000);
+    window.addEventListener("focus", () => get().gaming && set({ gaming: false }));
+  }
+
   window.setInterval(() => {
     const end = get().sleepTimerEndMs;
     if (end && Date.now() >= end) {
@@ -1140,11 +1189,8 @@ async function fetchTrackSideEffects(
     lastAccentTrackId = track.id;
     const rgb = await extractDominantRgb(track.thumbnail, track.id);
     if (!stillCurrent()) return;
-    const settings = get().settings;
-    applyThemeToDom(settings, rgb);
-    set((s) => ({ playback: { ...s.playback, accentRgb: rgb } }));
-    const effective = settings.accentMode === "custom" ? hexToRgb(settings.accentColor) : rgb;
-    void api.syncUiMetadata({ accentRgb: effective });
+    coverRgb = rgb;
+    showSettings(set, get().settings);
   };
 
   const lyrics = async () => {

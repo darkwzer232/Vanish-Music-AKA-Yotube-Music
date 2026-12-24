@@ -36,7 +36,8 @@ export function useSmoothProgress(
       if (base.isPlaying && !document.hidden) raf = window.setTimeout(frame, 250);
     };
     const kick = () => {
-      if (!raf) raf = window.setTimeout(frame, 0);
+      // Hidden: nothing to draw; becoming visible starts it again.
+      if (!raf && !document.hidden) raf = window.setTimeout(frame, 0);
     };
 
     const unsub = useProgressStore.subscribe((s) => {

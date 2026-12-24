@@ -52,9 +52,11 @@ export const ContextMenu: React.FC = () => {
     const close = () => closeContextMenu();
     window.addEventListener("click", close);
     window.addEventListener("keydown", close);
+    window.addEventListener("resize", close);
     return () => {
       window.removeEventListener("click", close);
       window.removeEventListener("keydown", close);
+      window.removeEventListener("resize", close);
     };
   }, [closeContextMenu]);
 
@@ -67,9 +69,12 @@ export const ContextMenu: React.FC = () => {
       {contextMenu && track && (
         <motion.div
           className="context-menu"
-          style={{
-            left: Math.min(contextMenu.x, window.innerWidth - 236),
-            top: Math.min(contextMenu.y, window.innerHeight - 300),
+          // How tall and wide it is depends on the font, the theme and the playlists in it.
+          ref={(el) => {
+            if (!el) return;
+            const at = (from: number, size: number, room: number) => `${Math.max(8, Math.min(from, room - size - 8))}px`;
+            el.style.left = at(contextMenu.x, el.offsetWidth, window.innerWidth);
+            el.style.top = at(contextMenu.y, el.offsetHeight, window.innerHeight);
           }}
           initial={{ opacity: 0, scale: 0.95, y: -4 }}
           animate={{ opacity: 1, scale: 1, y: 0 }}

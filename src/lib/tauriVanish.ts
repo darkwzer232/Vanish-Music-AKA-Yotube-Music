@@ -466,6 +466,19 @@ function createApi(): VanishApi {
       if (starting) starting.startSec = seconds;
       else await playerCall("player_seek", { seconds });
     },
+    getLevels: () => invoke<number[] | null>("player_levels"),
+    gameRunning: () => invoke<boolean>("game_running"),
+    systemBars: (light) => invoke("system_bars", { light }),
+    async savePosition(trackId, sec, atOnce) {
+      if (!isMainWindow()) return;
+      await changeLibrary(
+        (l) => {
+          if (l.lastSession.track?.id === trackId) l.lastSession = { ...l.lastSession, positionSec: Math.floor(sec) };
+        },
+        // Hidden, the app may be ended at any moment: no waiting then.
+        { lazy: !atOnce, broadcast: false }
+      );
+    },
     async setVolume(volume) {
       // Applied live; saved lazily (a slider drag sends dozens of these).
       await playerCall("player_set_volume", { volume });

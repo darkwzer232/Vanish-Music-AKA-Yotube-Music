@@ -32,8 +32,10 @@ import { ScrubBar } from "./ScrubBar";
 import { isMobile } from "../lib/platform";
 import { useDismiss } from "../lib/useDismiss";
 import { RoomChip } from "../social/RoomChip";
+import { useLens } from "./Glass";
 
 export const PlayerBar: React.FC = () => {
+  const lens = useLens<HTMLElement>(30, 56);
   const {
     playback,
     settings,
@@ -90,7 +92,7 @@ export const PlayerBar: React.FC = () => {
   const [showSleep, setShowSleep] = useState(false);
   const sleepRef = useRef<HTMLDivElement | null>(null);
   const closeSleep = useCallback(() => setShowSleep(false), []);
-  // Also closes on a tap outside: touch screens never fire onMouseLeave.
+  // Also closes on a tap outside: leaving with the mouse keeps it open.
   useDismiss(sleepRef, showSleep, closeSleep);
   const volWrapRef = useRef<HTMLDivElement | null>(null);
   const volumeRef = useRef(playback.volume);
@@ -130,7 +132,7 @@ export const PlayerBar: React.FC = () => {
   const expanded = canExpand && !collapsed;
 
   return (
-    <footer className={`player-bar${expanded ? " expanded" : ""}${canExpand ? " has-handle" : ""}`}>
+    <footer ref={lens} className={`player-bar${expanded ? " expanded" : ""}${canExpand ? " has-handle" : ""}`}>
       {canExpand && (
         <button
           className="player-handle"
@@ -208,7 +210,7 @@ export const PlayerBar: React.FC = () => {
           </button>
           <motion.button
             whileTap={{ scale: 0.9 }}
-            className="play-btn"
+            className={`play-btn ${isPlayingNow ? "" : "paused"}`}
             onClick={() => void togglePlay()}
             title={isPlayingNow ? t.tipPause : t.tipPlay}
             aria-label={isPlayingNow ? t.tipPause : t.tipPlay}
@@ -226,6 +228,7 @@ export const PlayerBar: React.FC = () => {
           </button>
           <button
             className={`icon-btn ${playback.repeatMode !== "off" ? "liked" : ""}`}
+            aria-pressed={playback.repeatMode !== "off"}
             onClick={cycleRepeat}
             title={playback.repeatMode === "one" ? t.tipRepeatOne : playback.repeatMode === "all" ? t.tipRepeatAll : t.tipRepeatOff}
             aria-label={playback.repeatMode === "one" ? t.tipRepeatOne : playback.repeatMode === "all" ? t.tipRepeatAll : t.tipRepeatOff}
@@ -303,7 +306,6 @@ export const PlayerBar: React.FC = () => {
                 animate={{ opacity: 1, y: 0, scale: 1 }}
                 exit={{ opacity: 0, y: 6, scale: 0.96 }}
                 transition={{ duration: 0.14 }}
-                onMouseLeave={() => setShowSleep(false)}
               >
                 {[
                   { label: t.sleepOff, val: null as number | "end" | null },
@@ -468,6 +470,7 @@ const SeekLine: React.FC<SeekLineProps> = React.memo(
           ariaLabel={seekLabel}
           formatValue={formatTime}
           fillRef={fillRef}
+          live
           onDragStateChange={(d) => {
             isScrubbingRef.current = d;
           }}

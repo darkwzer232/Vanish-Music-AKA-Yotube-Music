@@ -1,11 +1,12 @@
 import React, { useRef, useState } from "react";
 import { motion } from "motion/react";
-import { Heart, Radio, AlignLeft, ListMusic, Disc3, Maximize2, MicVocal } from "lucide-react";
+import { Heart, Radio, AlignLeft, ListMusic, Disc3, Maximize2, MicVocal, Focus, Minimize2 } from "lucide-react";
 import { useAppStore } from "../../store/useAppStore";
 import { useShallow } from "zustand/react/shallow";
 import { useT } from "../../i18n/translations";
 import { useLyricAutoScroll } from "../../lib/useLyricAutoScroll";
 import { Artwork } from "../Artwork";
+import { LiveBars, LiveMeter, useVoice } from "../Live";
 
 export const NowPlayingView: React.FC = () => {
   const {
@@ -21,6 +22,8 @@ export const NowPlayingView: React.FC = () => {
     seekTo,
     playTrack,
     setTab,
+    focusMode,
+    setFocusMode,
   } = useAppStore(
     useShallow((s) => ({
       playback: s.playback,
@@ -35,6 +38,8 @@ export const NowPlayingView: React.FC = () => {
       seekTo: s.seekTo,
       playTrack: s.playTrack,
       setTab: s.setTab,
+      focusMode: s.focusMode,
+      setFocusMode: s.setFocusMode,
     }))
   );
   const t = useT(settings.language);
@@ -42,6 +47,7 @@ export const NowPlayingView: React.FC = () => {
   const activeRef = useRef<HTMLButtonElement | null>(null);
 
   useLyricAutoScroll(activeRef, activeLyricIndex, rightPanel === "lyrics");
+  useVoice(activeRef);
 
   const track = playback.track;
 
@@ -79,18 +85,13 @@ export const NowPlayingView: React.FC = () => {
           <Artwork src={track.thumbnail} alt={track.title} iconSize={54} />
         </motion.div>
 
-        <div style={{ maxWidth: 360 }}>
-          <h1
-            style={{
-              fontSize: 23,
-              fontWeight: 800,
-              letterSpacing: "-0.03em",
-              lineHeight: 1.2,
-            }}
-          >
+        <LiveMeter className="np-meter" hang gap={4} bar={4} />
+
+        <div>
+          <h1 className="np-title" title={track.title}>
             {track.title}
           </h1>
-          <div style={{ fontSize: 14, color: "var(--text-secondary)", marginTop: 5 }}>
+          <div className="np-artist">
             {track.artist}
             {track.album ? ` · ${track.album}` : ""}
             {track.year ? ` · ${track.year}` : ""}
@@ -105,6 +106,10 @@ export const NowPlayingView: React.FC = () => {
               style={{ color: playback.isFavorite ? "var(--accent)" : undefined }}
             />
             {playback.isFavorite ? t.favoritesTab : t.toggleFavorite}
+          </button>
+          <button className="btn-ghost" aria-pressed={focusMode} title="F" onClick={() => setFocusMode(!focusMode)}>
+            {focusMode ? <Minimize2 size={15} /> : <Focus size={15} />}
+            {focusMode ? t.focusOff : t.focusOn}
           </button>
           <button className="btn-ghost" onClick={() => void startRadioFromTrack(track)}>
             <Radio size={15} />
@@ -213,11 +218,7 @@ export const NowPlayingView: React.FC = () => {
                     <div className="item-sub">{item.artist}</div>
                   </div>
                   {idx === queueIndex && (
-                    <div className="mini-eq" style={{ marginRight: 8 }}>
-                      <span />
-                      <span />
-                      <span />
-                    </div>
+                    <LiveBars />
                   )}
                 </div>
               ))}

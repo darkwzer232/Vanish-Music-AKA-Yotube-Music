@@ -3,7 +3,7 @@
 // can be pasted into a friend's app.
 import type { AppSettings } from "../types/music";
 
-export type BaseTheme = "obsidian-glass" | "midnight-black" | "emerald-classic" | "alabaster-light" | "liquid-glass" | "material";
+export type BaseTheme = "obsidian-glass" | "midnight-black" | "emerald-classic" | "alabaster-light" | "liquid-glass" | "material" | "hi-fi";
 
 export interface CustomTheme {
   base: BaseTheme;
@@ -21,7 +21,17 @@ export interface CustomTheme {
 
 export const THEMES: { id: BaseTheme | "custom"; name: string; preview: string }[] = [
   { id: "obsidian-glass", name: "Graphite", preview: "linear-gradient(135deg, #0d0c0b, #221c17 60%, #ff8a4c)" },
-  { id: "liquid-glass", name: "Liquid Glass", preview: "radial-gradient(circle at 25% 30%, #7aa7ff, transparent 55%), radial-gradient(circle at 75% 70%, #ff7ab6, transparent 55%), #0a0c14" },
+  { id: "liquid-glass", name: "Liquid Glass", preview: "linear-gradient(180deg, transparent 46%, rgba(255,255,255,.55) 47% 49%, rgba(255,255,255,.2) 50%), linear-gradient(120deg, #2f6bd8, #7a4bd0 45%, #e8636f)" },
+  {
+    id: "hi-fi",
+    name: "Hi-Fi",
+    preview:
+      "linear-gradient(90deg, #ced1d2 0 26%, transparent 26%), " +
+      [30, 55, 85, 60, 95, 70, 40, 62, 28]
+        .map((h, i) => `linear-gradient(#ff8a4c, #ff8a4c) ${38 + i * 6.6}% 100% / 5px ${h * 0.8}% no-repeat`)
+        .join(", ") +
+      ", #0c0d0e",
+  },
   { id: "material", name: "Material You", preview: "linear-gradient(135deg, #1d2024 0 40%, #3b4a63 40% 70%, #d6e3ff 70%)" },
   { id: "midnight-black", name: "OLED Black", preview: "linear-gradient(135deg, #000, #121216, #000)" },
   { id: "emerald-classic", name: "Emerald", preview: "linear-gradient(135deg, #070f0b, #122a1f, #34d399)" },
@@ -33,16 +43,21 @@ export const DEFAULT_CUSTOM: CustomTheme = {
   bg: "#0a0c14",
   surface: "#ffffff",
   text: "#f4f6fb",
-  blur: 24,
+  blur: 8,
   corners: "round",
   wallpaper: "",
   dim: 0.35,
 };
 
 const HEX = /^#[0-9a-f]{6}$/i;
-const BASES: BaseTheme[] = ["obsidian-glass", "midnight-black", "emerald-classic", "alabaster-light", "liquid-glass", "material"];
+const BASES: BaseTheme[] = ["obsidian-glass", "midnight-black", "emerald-classic", "alabaster-light", "liquid-glass", "material", "hi-fi"];
 /** Ids from earlier versions. */
 const RENAMED: Record<string, BaseTheme> = { pixel: "material" };
+
+/** Liquid Glass itself, or the user's own style built on it. */
+export function isGlass(settings: Pick<AppSettings, "theme" | "customTheme">): boolean {
+  return settings.theme === "liquid-glass" || (settings.theme === "custom" && cleanCustom(settings.customTheme).base === "liquid-glass");
+}
 
 /** A style from settings or a pasted code, with every field checked and clamped. */
 export function cleanCustom(raw: unknown): CustomTheme {
@@ -135,6 +150,13 @@ export function customVars(t: CustomTheme): Record<string, string> {
   };
 }
 
+/** Whether the frame around the content is light: Alabaster, Hi-Fi's metal, a light custom style. */
+export function isLightFrame(settings: Pick<AppSettings, "theme" | "customTheme">): boolean {
+  if (settings.theme !== "custom") return settings.theme === "alabaster-light" || settings.theme === "hi-fi";
+  const t = cleanCustom(settings.customTheme);
+  return t.base === "hi-fi" || luminance(t.bg) > 0.5;
+}
+
 /** Sets data-theme (and, for a custom style, its variables) on <html>. */
 export function applyThemeAttrs(settings: AppSettings) {
   const root = document.documentElement;
@@ -144,10 +166,12 @@ export function applyThemeAttrs(settings: AppSettings) {
     root.setAttribute("data-theme", t.base);
     root.setAttribute("data-custom", "");
     root.setAttribute("data-corners", t.corners);
+    root.toggleAttribute("data-light", luminance(t.bg) > 0.5);
     for (const [k, v] of Object.entries(customVars(t))) root.style.setProperty(k, v);
   } else {
     root.setAttribute("data-theme", RENAMED[settings.theme] ?? settings.theme);
     root.removeAttribute("data-custom");
+    root.removeAttribute("data-light");
     root.setAttribute("data-corners", "round");
   }
 }
@@ -155,7 +179,7 @@ export function applyThemeAttrs(settings: AppSettings) {
 /** Runs a theme change as a circular reveal from (x, y) where the browser can; instantly otherwise. */
 export function withThemeReveal(x: number, y: number, change: () => Promise<unknown> | void) {
   const doc = document as Document & { startViewTransition?: (cb: () => Promise<unknown> | void) => { ready: Promise<void> } };
-  const reduced = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+  const reduced = document.documentElement.hasAttribute("data-still");
   if (!doc.startViewTransition || reduced) {
     void change();
     return;
@@ -168,4 +192,21 @@ export function withThemeReveal(x: number, y: number, change: () => Promise<unkn
       { duration: 520, easing: "cubic-bezier(0.16, 1, 0.3, 1)", pseudoElement: "::view-transition-new(root)" },
     );
   });
+}
+
+/** The user's own font, or null for the theme's. Older versions stored "Golos Text" for "never
+ *  touched", so that name means the theme's font and a deliberate Golos is "Golos". */
+export function fontFace(name: string): string | null {
+  switch (name) {
+    case "Golos":
+      return '"Golos Text Variable", "Segoe UI", system-ui, sans-serif';
+    case "Roboto Flex":
+      return '"Roboto Flex Variable", "Golos Text Variable", system-ui, sans-serif';
+    case "JetBrains Mono":
+      return '"JetBrains Mono Variable", ui-monospace, monospace';
+    case "system":
+      return '"Segoe UI", system-ui, sans-serif';
+    default:
+      return null;
+  }
 }

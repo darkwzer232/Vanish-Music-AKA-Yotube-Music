@@ -3,10 +3,10 @@ import { AnimatePresence, motion } from "motion/react";
 import { X, RotateCcw, SlidersHorizontal, Shield } from "lucide-react";
 import { useAppStore } from "../store/useAppStore";
 import { useShallow } from "zustand/react/shallow";
-import { useProgressStore } from "../store/useProgressStore";
 import { ScrubBar } from "./ScrubBar";
 import type { EqualizerConfig } from "../types/music";
 import { useT } from "../i18n/translations";
+import { LiveMeter } from "./Live";
 
 const FREQ_LABELS = ["32", "64", "125", "250", "500", "1K", "2K", "4K", "8K", "16K"];
 
@@ -153,27 +153,6 @@ const VerticalFader: React.FC<VerticalFaderProps> = ({ label, value, disabled, o
   );
 };
 
-/**
- * The live spectrum bars. Their own component so only they re-render on each playback tick,
- * and only while the panel is open (the panel used to subscribe even when closed).
- */
-const LiveSpectrumBars: React.FC = () => {
-  const spectrum = useProgressStore((s) => s.spectrum);
-  const isPlaying = useProgressStore((s) => s.isPlaying);
-  return (
-    <div className="eq-live-bars" aria-hidden="true">
-      {(spectrum.length ? spectrum : [0.2, 0.3, 0.25, 0.35, 0.2]).map((v, i) => (
-        <span
-          key={i}
-          style={{
-            height: `${isPlaying ? Math.max(10, Math.round(v * 76)) : 8}%`,
-          }}
-        />
-      ))}
-    </div>
-  );
-};
-
 export const EqualizerPanel: React.FC = () => {
   const { eqOpen, setEqOpen, settings, updateEqualizer } = useAppStore(
     useShallow((s) => ({
@@ -302,7 +281,7 @@ export const EqualizerPanel: React.FC = () => {
 
           {/* Live Frequency Response Curve + Subtle Real-Time Spectrum */}
           <div className="eq-curve-box">
-            <LiveSpectrumBars />
+            <LiveMeter className="eq-live-bars" gap={8} bar={14} />
             <svg viewBox={`0 0 ${svgW} ${svgH}`} className="eq-svg" preserveAspectRatio="none">
               <defs>
                 <linearGradient id="eqFillGrad" x1="0" y1="0" x2="0" y2="1">

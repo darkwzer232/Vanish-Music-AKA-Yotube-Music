@@ -11,7 +11,7 @@ pub const MAX_SEARCH_HISTORY: usize = 20;
 
 /// Settings that belong to one device (keys, window position, tray, Discord, the sync setup).
 pub const LOCAL_SETTINGS: &[&str] =
-    &["hotkeys", "island", "minimizeToTray", "memorySaver", "discordRpc", "discordClientId", "syncUrl", "syncKey"];
+    &["hotkeys", "island", "minimizeToTray", "memorySaver", "motion", "gameMode", "discordRpc", "discordClientId", "syncUrl", "syncKey"];
 
 /// Generic merge: equal sides, or one side unchanged, settle it; objects merge key by key;
 /// anything else that changed on both sides keeps the local value.

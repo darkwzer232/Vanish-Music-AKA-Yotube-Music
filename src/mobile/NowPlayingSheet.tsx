@@ -22,6 +22,8 @@ import { useAppStore } from "../store/useAppStore";
 import { useProgressStore } from "../store/useProgressStore";
 import { formatTime } from "../lib/format";
 import { Img } from "./components";
+import { LiveLine, LiveMeter } from "../components/Live";
+import { pokePulse } from "../lib/pulse";
 import { useSmoothProgress } from "./progress";
 import { useBackLayer } from "./backStack";
 import { useStrings } from "./strings";
@@ -56,7 +58,7 @@ const PlayerBody: React.FC<Props> = ({ onClose, lyricsMode, setLyricsMode, onQue
   const accent = useAppStore((s) => s.playback.accentRgb);
   const shuffle = useAppStore((s) => s.playback.shuffle);
   const repeatMode = useAppStore((s) => s.playback.repeatMode);
-  const isFav = useAppStore((s) => !!track && s.library.favorites.some((f) => f.id === track.id));
+  const isFav = useAppStore((s) => !!track && s.favoriteIds.has(track.id));
   const sleepOn = useAppStore((s) => s.sleepTimerEndMs !== null || s.sleepAtTrackEnd);
   const eqOn = useAppStore((s) => s.settings.equalizer.enabled);
   const store = useAppStore.getState;
@@ -112,6 +114,7 @@ const PlayerBody: React.FC<Props> = ({ onClose, lyricsMode, setLyricsMode, onQue
       ) : (
         <div className="m-player-art-wrap" onPointerDown={startDrag}>
           <Img src={track?.thumbnail} size={720} className="m-player-art" eager />
+          <LiveMeter className="m-player-meter" hang gap={4} bar={4} />
         </div>
       )}
 
@@ -155,7 +158,7 @@ const PlayerBody: React.FC<Props> = ({ onClose, lyricsMode, setLyricsMode, onQue
           <SkipBack size={30} fill="currentColor" />
         </button>
         <button
-          className="m-play-btn"
+          className={`m-play-btn ${isPlaying ? "" : "paused"}`}
           aria-label={isPlaying ? t.tipPause : t.tipPlay}
           onClick={() => void store().togglePlay()}
         >
@@ -202,11 +205,12 @@ const PlayerBody: React.FC<Props> = ({ onClose, lyricsMode, setLyricsMode, onQue
   );
 };
 
-/** Touch-draggable seek bar; position painted from rAF, not React state. */
+/** Touch-draggable seek bar; drawn as the living line, not from React state. */
 const SeekBar: React.FC<{ fallbackDuration: number }> = ({ fallbackDuration }) => {
+  const { t } = useStrings();
   const railRef = useRef<HTMLDivElement | null>(null);
-  const fillRef = useRef<HTMLDivElement | null>(null);
-  const thumbRef = useRef<HTMLDivElement | null>(null);
+  const hitRef = useRef<HTMLDivElement | null>(null);
+  const played = useRef(0);
   const curRef = useRef<HTMLSpanElement | null>(null);
   const durRef = useRef<HTMLSpanElement | null>(null);
   /** Fraction while the finger is down (and shortly after, until the player catches up). */
@@ -218,12 +222,20 @@ const SeekBar: React.FC<{ fallbackDuration: number }> = ({ fallbackDuration }) =
 
   const paint = (time: number, duration: number) => {
     const frac = duration > 0 ? Math.max(0, Math.min(1, time / duration)) : 0;
-    if (fillRef.current) fillRef.current.style.transform = `scaleX(${frac})`;
-    if (thumbRef.current) thumbRef.current.style.transform = `translateX(${frac * 100}%)`;
+    if (frac !== played.current) {
+      played.current = frac;
+      pokePulse();
+    }
     const cur = formatTime(time);
     const dur = formatTime(duration);
     if (cur !== lastText.current.cur && curRef.current) curRef.current.textContent = cur;
     if (dur !== lastText.current.dur && durRef.current) durRef.current.textContent = dur;
+    if (cur !== lastText.current.cur || dur !== lastText.current.dur) {
+      const slider = hitRef.current;
+      slider?.setAttribute("aria-valuemax", String(Math.round(duration)));
+      slider?.setAttribute("aria-valuenow", String(Math.round(Math.min(time, duration))));
+      slider?.setAttribute("aria-valuetext", `${cur} / ${dur}`);
+    }
     lastText.current = { cur, dur };
   };
 
@@ -254,7 +266,21 @@ const SeekBar: React.FC<{ fallbackDuration: number }> = ({ fallbackDuration }) =
   return (
     <div className="m-seek">
       <div
+        ref={hitRef}
         className="m-seek-hit"
+        role="slider"
+        tabIndex={0}
+        aria-label={t.tipSeek}
+        aria-valuemin={0}
+        aria-valuenow={0}
+        onKeyDown={(e) => {
+          const by = e.key === "ArrowRight" || e.key === "ArrowUp" ? 5 : e.key === "ArrowLeft" || e.key === "ArrowDown" ? -5 : 0;
+          const length = durationNow();
+          if (!by || !(length > 0)) return;
+          e.preventDefault();
+          const to = Math.max(0, Math.min(length, useProgressStore.getState().currentTime + by));
+          void useAppStore.getState().seekTo(to);
+        }}
         onPointerDown={(e) => {
           if (holdTimer.current) window.clearTimeout(holdTimer.current);
           e.currentTarget.setPointerCapture(e.pointerId);
@@ -281,10 +307,7 @@ const SeekBar: React.FC<{ fallbackDuration: number }> = ({ fallbackDuration }) =
         }}
       >
         <div ref={railRef} className="m-seek-rail">
-          <div ref={fillRef} className="m-seek-fill" />
-          <div ref={thumbRef} className="m-seek-thumbrail">
-            <div className="m-seek-thumb" />
-          </div>
+          <LiveLine fraction={() => played.current} rise={22} />
         </div>
       </div>
       <div className="m-seek-times">

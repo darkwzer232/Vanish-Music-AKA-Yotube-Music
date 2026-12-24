@@ -4,6 +4,7 @@ import type { ShelfItem, Track } from "../types/music";
 import { useAppStore } from "../store/useAppStore";
 import { useShallow } from "zustand/react/shallow";
 import { Artwork } from "./Artwork";
+import { LiveBars } from "./Live";
 import { useT } from "../i18n/translations";
 
 interface CompactTrackCardProps {
@@ -63,7 +64,10 @@ export const CompactTrackCard = memo(function CompactTrackCard({
         <Artwork src={track.thumbnail} alt={track.title} iconSize={16} />
         <div className="thumb-play-mask">
           {isPlayingThis ? (
-            <Pause size={17} fill="currentColor" />
+            <>
+              <LiveBars />
+              <Pause size={17} fill="currentColor" />
+            </>
           ) : (
             <Play size={17} fill="currentColor" style={{ marginLeft: 2 }} />
           )}
