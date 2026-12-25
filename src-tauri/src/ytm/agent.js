@@ -69,11 +69,14 @@
       const el = e.target;
       const byPage = el.__vanishPagePause;
       el.__vanishPagePause = false;
+      if (el !== video()) return;
       window.__VANISH_SYS_PAUSE__ = !byPage && !el.ended && el.isConnected && el.paused;
     },
     true
   );
-  document.addEventListener("play", () => (window.__VANISH_SYS_PAUSE__ = false), true);
+  document.addEventListener("play", (e) => {
+    if (e.target === video()) window.__VANISH_SYS_PAUSE__ = false;
+  }, true);
 
   const player = () => document.querySelector("#movie_player");
   const video = () => document.querySelector("video.html5-main-video") || document.querySelector("video");
@@ -143,7 +146,7 @@
      *  Read about ten times a second while the interface is on screen, so it stays this small. */
     levels() {
       const g = window.__vanishActiveGraph;
-      if (!g || !g.analyser || g.el.paused || g.ctx.state !== "running") return null;
+      if (!g || !g.analyser || g.el !== video() || g.el.paused || g.ctx.state !== "running") return null;
       return bandLevels(g, LEVEL_EDGES);
     },
     /** Switch tracks inside the loaded watch page. "navigate" = caller must load the watch URL. */
@@ -370,16 +373,8 @@
           }
           window.__vanishAudioCtx = ctx;
         }
-        const prevGraph = window.__vanishActiveGraph;
-        if (prevGraph && prevGraph.el !== v) {
-          try {
-            prevGraph.source.disconnect();
-            prevGraph.analyser.disconnect();
-          } catch {}
-        }
         const source = ctx.createMediaElementSource(v);
         const norm = ctx.createGain(); // loudness normalisation, driven by poll()
-        source.connect(norm);
         const preamp = ctx.createGain();
         const bassShelf = ctx.createBiquadFilter();
         bassShelf.type = "lowshelf";
@@ -408,12 +403,22 @@
           prev.connect(f);
           prev = f;
         }
-        analyser.connect(ctx.destination);
         graph = {
           el: v, ctx, source, norm, normTarget: 1, preamp, bassShelf, filters, compressor, analyser,
           lastFilter: prev, route: "", bins: new Uint8Array(analyser.frequencyBinCount),
         };
         v.__vanishEqGraph = graph;
+      }
+      // YTM can swap A -> B -> A. Each element can have only one source, so restore
+      // both ends of its existing graph when it becomes the current video again.
+      const previous = window.__vanishActiveGraph;
+      if (previous !== graph) {
+        if (previous) {
+          previous.source.disconnect();
+          previous.analyser.disconnect();
+        }
+        graph.source.connect(graph.norm);
+        graph.analyser.connect(graph.ctx.destination);
         window.__vanishActiveGraph = graph;
       }
       if (graph.ctx.state === "suspended") graph.ctx.resume().catch(() => {});
@@ -507,7 +512,7 @@
       window.__VANISH_ADS_HIT__ = 0;
 
       // Instant end detection, so YTM's own autoplay never takes over the next song.
-      const markEnded = () => {
+      const markEnded = (p) => {
         if (isAd()) return false;
         const vd = p && typeof p.getVideoData === "function" ? p.getVideoData() : null;
         const vid = (vd && vd.video_id) || "";
@@ -518,10 +523,12 @@
       if (!v.__vanishEndedHooked) {
         v.__vanishEndedHooked = true;
         v.addEventListener("ended", () => {
-          if (!markEnded()) return;
+          if (v !== video()) return;
+          const current = player();
+          if (!markEnded(current)) return;
           try {
             v.pause();
-            if (p && p.pauseVideo) p.pauseVideo();
+            if (current && current.pauseVideo) current.pauseVideo();
           } catch {}
         });
       }
@@ -529,7 +536,7 @@
         p.__vanishStateHooked = true;
         try {
           p.addEventListener("onStateChange", (st) => {
-            if (st === 0 && markEnded()) {
+            if (st === 0 && p === player() && markEnded(p)) {
               try {
                 if (p.pauseVideo) p.pauseVideo();
               } catch {}
@@ -548,7 +555,8 @@
       const videoId = (vData && vData.video_id) || new URLSearchParams(location.search).get("v") || "";
 
       let liveSpectrum = null;
-      const g = v.__vanishEqGraph;
+      // A cached but disconnected graph needs ApplyEq just like a fresh element.
+      const g = v.__vanishEqGraph === window.__vanishActiveGraph ? v.__vanishEqGraph : null;
       // Loudness normalisation: attenuate tracks YouTube reports as louder than reference.
       // Never boost (clips), and skip when YouTube already lowered the element volume itself.
       let normDb = 0;
