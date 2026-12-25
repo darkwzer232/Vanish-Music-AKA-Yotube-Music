@@ -265,14 +265,6 @@ export const PlayerBar: React.FC = () => {
         </button>
 
         <button
-          className={`icon-btn ${eqOpen || settings.equalizer?.enabled ? "liked" : ""}`}
-          onClick={() => setEqOpen(!eqOpen)}
-          title={t.tipEqualizer}
-        >
-          <SlidersHorizontal size={15} />
-        </button>
-
-        <button
           className={`icon-btn ${queueOpen ? "liked" : ""}`}
           onClick={() => setQueueOpen(!queueOpen)}
           title={t.queueTitle}

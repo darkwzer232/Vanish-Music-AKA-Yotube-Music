@@ -263,7 +263,7 @@ pub fn player_report(
     }
     let pb = s.pb.clone();
     drop(s);
-    if before != (pb.is_playing, pb.is_buffering, pb.duration) || status == "ended" {
+    if before != (pb.is_playing, pb.is_buffering, pb.duration) || matches!(status.as_str(), "ended" | "closed") {
         emit_state(&app, &pb);
     }
     emit_tick(&app, &pb);

@@ -54,6 +54,8 @@ function mode(): MotionMode {
 }
 
 function sounding(): boolean {
+  // The cross-origin embed cannot supply samples. Don't wake the render loop for silence.
+  if ("__TAURI_INTERNALS__" in window) return false;
   const s = useProgressStore.getState();
   // Karaoke covers the whole window: nothing here can be seen under it.
   return s.isPlaying && !s.isBuffering && !useAppStore.getState().karaokeOpen && mode() !== "off";

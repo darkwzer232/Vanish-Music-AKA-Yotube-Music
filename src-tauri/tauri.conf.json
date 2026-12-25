@@ -1,6 +1,6 @@
 {
   "$schema": "../node_modules/@tauri-apps/cli/config.schema.json",
-  "productName": "Vanish Sound",
+  "productName": "Vanish Sound Beta",
   "version": "../package.json",
   "identifier": "com.vanishsound.app",
   "build": {
@@ -13,7 +13,7 @@
     "windows": [
       {
         "label": "main",
-        "title": "Vanish Sound",
+        "title": "Vanish Sound Beta",
         "url": "index.html",
         "width": 1280,
         "height": 800,
@@ -35,13 +35,13 @@
         "connect-src": "'self' ipc: http://ipc.localhost https://*.supabase.co wss://*.supabase.co",
         "object-src": "'none'",
         "base-uri": "'none'",
-        "frame-src": "'none'"
+        "frame-src": "https://www.youtube.com"
       }
     }
   },
   "bundle": {
     "active": true,
-    "createUpdaterArtifacts": true,
+    "createUpdaterArtifacts": false,
     "targets": [
       "nsis"
     ],

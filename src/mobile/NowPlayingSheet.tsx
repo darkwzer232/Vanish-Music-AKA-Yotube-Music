@@ -197,9 +197,6 @@ const PlayerBody: React.FC<Props> = ({ onClose, lyricsMode, setLyricsMode, onQue
         <button className={`m-pill icon ${sleepOn ? "on" : ""}`} aria-label={t.sleepTimer} onClick={onSleep}>
           <Moon size={18} />
         </button>
-        <button className={`m-pill icon ${eqOn ? "on" : ""}`} aria-label={m.eqTitle} onClick={onEq}>
-          <SlidersHorizontal size={18} />
-        </button>
       </div>
     </motion.div>
   );

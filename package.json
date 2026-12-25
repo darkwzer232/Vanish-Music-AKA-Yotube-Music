@@ -1,8 +1,8 @@
 {
   "name": "vanish-sound",
   "private": true,
-  "version": "2.0.18",
-  "description": "Vanish Sound — Ad-free YouTube Music desktop client built on Electron (Chromium) with Obsidian Glass UI, Motion spring physics, working Google Sign-In, and floating Desktop Dynamic Island",
+  "version": "2.1.0-beta.1",
+  "description": "Vanish Sound Beta — music library with a visible YouTube player for Windows and Android",
   "main": "dist-electron/main.cjs",
   "author": "darkwzer232",
   "repository": {

@@ -190,7 +190,7 @@ function initPlayer(): Promise<PlaybackState> {
         track: last.track ?? null,
         videoId: last.track ? knownOriginal(last.track.id, s.uncensored !== false) : null,
         positionSec: last.positionSec || 0,
-        volume: last.volume || 75,
+        volume: last.volume ?? 75,
         rate: s.playbackRate || 1,
         normalize: Boolean(s.normalizeVolume),
         equalizer: s.equalizer,
@@ -466,7 +466,7 @@ function createApi(): VanishApi {
       if (starting) starting.startSec = seconds;
       else await playerCall("player_seek", { seconds });
     },
-    getLevels: () => invoke<number[] | null>("player_levels"),
+    getLevels: async () => null,
     gameRunning: () => invoke<boolean>("game_running"),
     systemBars: (light) => invoke("system_bars", { light }),
     async savePosition(trackId, sec, atOnce) {
@@ -570,7 +570,7 @@ function createApi(): VanishApi {
       return invoke<DiscordStatus>("discord_reconnect").catch(() => NO_DISCORD);
     },
 
-    // Google sign-in happens in the player window itself (its cookies are the player's)
+    // Interactive sign-in only. No background player window.
     openGoogleLogin: () => playerCall("player_open_login"),
     getDetectedBrowsers: async () => [],
     getExternalAuthProgress: async () => ({ active: false, browserName: null, status: "idle", message: null }),

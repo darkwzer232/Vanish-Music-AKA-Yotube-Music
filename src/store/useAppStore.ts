@@ -417,7 +417,7 @@ export const useAppStore = create<AppStoreState>((rawSet, get) => {
   },
 
   playTrack: async (track, newQueue, startSec = 0, options) => {
-    playIntentSeq += 1;
+    const intent = ++playIntentSeq;
     const paused = Boolean(options?.paused);
     if (newQueue && newQueue !== get().queue) shufflePlayed.clear();
     lastPlayStartedAt = Date.now();
@@ -460,7 +460,12 @@ export const useAppStore = create<AppStoreState>((rawSet, get) => {
     if (shouldClearShuffle) {
       void api.syncUiMetadata({ shuffle: false });
     }
-    void api.playTrack(track, startSec, !paused);
+    void api.playTrack(track, startSec, !paused).catch(() => {
+      if (intent !== playIntentSeq) return;
+      set((s) => ({ playback: { ...s.playback, isPlaying: false, isBuffering: false } }));
+      useProgressStore.getState().setTick({ isPlaying: false, isBuffering: false });
+      get().pushToast(get().settings.language === "en" ? "Cannot open this track" : "Не удалось открыть трек", "error");
+    });
     void api.saveSession(queue, idx);
     void fetchTrackSideEffects(track, get, set);
   },
@@ -1010,10 +1015,7 @@ async function runBootstrap(get: StoreGet, set: StoreSet): Promise<void> {
 
   void get().loadHome("all");
 
-  if (settings.autoCheckUpdates) {
-    void get().checkUpdates(true);
-    window.setInterval(() => void get().checkUpdates(true), 6 * 3600_000);
-  }
+  // Beta installations never download stable installers or APKs.
 
   api.listenEvent<PlaybackState>("playback-state", (pb) => {
     get().applyExternalPlayback(pb);
@@ -1063,9 +1065,10 @@ async function runBootstrap(get: StoreGet, set: StoreSet): Promise<void> {
     if (error) get().pushToast(error, "error");
   });
 
-  api.listenEvent<void>("track-ended", () => {
+  api.listenEvent<string | undefined>("track-ended", (id) => {
+    if (id && id !== get().playback.track?.id) return;
     // Guard against stale track-ended events arriving right after user manually starts a new track/playlist
-    if (Date.now() - lastPlayStartedAt < 2000) return;
+    if (!id && Date.now() - lastPlayStartedAt < 2000) return;
     if (trackEndGuard?.() && !get().sleepAtTrackEnd) return;
     if (get().sleepAtTrackEnd) {
       set({ sleepAtTrackEnd: false });

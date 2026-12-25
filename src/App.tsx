@@ -1,4 +1,5 @@
 import React, { Suspense, lazy, useEffect, useLayoutEffect, useRef } from "react";
+import { VisiblePlayer } from "./components/VisiblePlayer";
 import { motion } from "motion/react";
 import { isMobile } from "./lib/platform";
 import { useAppStore } from "./store/useAppStore";
@@ -33,6 +34,7 @@ const MobileApp = lazy(() => import("./mobile/MobileApp"));
 
 export const App: React.FC = () => (
   <>
+    <VisiblePlayer />
     <FxBackdrop />
     {isMobile ? (
       <Suspense fallback={null}>
@@ -114,8 +116,6 @@ const DesktopApp: React.FC = () => {
         if (s.focusMode && !s.queueOpen && !s.eqOpen && !s.karaokeOpen) s.setFocusMode(false);
       } else if (e.code === "KeyQ") {
         setQueueOpen(!queueOpen);
-      } else if (e.code === "KeyE") {
-        setEqOpen(!eqOpen);
       }
     };
     window.addEventListener("keydown", onKeyDown);

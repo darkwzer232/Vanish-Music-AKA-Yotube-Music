@@ -1,0 +1,80 @@
+/* A separate region keeps the whole video visible, including when a sheet opens.
+   The app's fixed controls and dialogs stay inside the remaining viewport. */
+.with-embed {
+  --vs-rail: clamp(300px, 28vw, 460px);
+  --vs-head: calc(206px + env(safe-area-inset-top, 0px));
+}
+.with-embed #root {
+  width: calc(100% - var(--vs-rail));
+  contain: layout paint;
+}
+.vs-embed {
+  position: fixed;
+  inset: 0 0 0 auto;
+  width: var(--vs-rail);
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  align-items: stretch;
+  background: var(--bg-base, #101114);
+  border-left: 1px solid rgb(128 128 128 / 22%);
+  color: var(--text-primary);
+  padding: 8px;
+  padding-right: max(8px, env(safe-area-inset-right, 0px));
+}
+.vs-video {
+  width: 100%;
+  aspect-ratio: 16 / 9;
+  min-height: 200px;
+  min-width: 200px;
+  background: #090909;
+}
+.vs-video iframe { width: 100%; height: 100%; border: 0; display: block; }
+.vs-embed-tools, .vs-embed button, .vs-embed-error {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+}
+.vs-embed-tools { margin-top: 6px; }
+.vs-embed-tools span { flex: 1; padding-inline: 8px; font-size: 13px; font-weight: 600; }
+.vs-embed button {
+  min-height: 42px;
+  min-width: 42px;
+  border-radius: 12px;
+  color: inherit;
+  background: rgb(128 128 128 / 14%);
+}
+.vs-embed button:is(:hover, :focus-visible) { background: rgb(128 128 128 / 32%); }
+.vs-embed-error { height: 100%; padding: 12px; color: #fafafa; flex-direction: column; font-size: 13px; text-align: center; }
+.vs-embed-error button { padding: 0 12px; }
+
+/* Portrait phones and compact desktop windows. */
+@media (max-width: 1079px) and (min-height: 540px), (max-width: 659px) {
+  .with-embed #root {
+    width: 100%;
+    height: calc(100% - var(--vs-head));
+    position: relative;
+    top: var(--vs-head);
+  }
+  .with-embed .m-app { --m-safe-top: 0px; }
+  .vs-embed {
+    inset: 0 0 auto 0;
+    height: var(--vs-head);
+    width: 100%;
+    border: 0;
+    padding: env(safe-area-inset-top, 0px) 6px 6px;
+    flex-direction: row;
+    gap: 6px;
+  }
+  .vs-video { height: 200px; width: min(100% - 50px, 440px); }
+  .vs-embed-tools { flex-direction: column-reverse; margin-top: 0; }
+  .vs-embed-tools span { display: none; }
+}
+@media (max-height: 539px) and (min-width: 540px) {
+  .with-embed { --vs-rail: max(232px, 37vw); }
+  .with-embed #root { top: 0; height: 100%; width: calc(100% - var(--vs-rail)); }
+  .vs-embed { inset: 0 0 0 auto; width: var(--vs-rail); height: 100%; padding: 6px; flex-direction: column; }
+  .vs-video { height: 200px; width: 100%; }
+  .vs-embed-tools { flex-direction: row; margin-top: 4px; }
+}

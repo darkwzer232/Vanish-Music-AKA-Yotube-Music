@@ -570,14 +570,11 @@ export const SettingsView: React.FC = () => {
 
         <div className="setting-row">
           <div className="setting-text">
-            <span className="setting-label">{t.normalizeLabel}</span>
-            <span className="setting-desc">{t.normalizeDesc}</span>
+            <span className="setting-label">YouTube · Beta</span>
+            <span className="setting-desc">{settings.language === "en"
+              ? "Playback stops when hidden. The embedded player has its own audio controls."
+              : "При сворачивании музыка останавливается. Звуком управляет плеер YouTube."}</span>
           </div>
-          <Switch
-            label={t.normalizeLabel}
-            value={settings.normalizeVolume}
-            onChange={(normalizeVolume) => change({ normalizeVolume })}
-          />
         </div>
 
         <div className="setting-row">
@@ -602,19 +599,10 @@ export const SettingsView: React.FC = () => {
         </div>
 
         <div className="setting-row">
-          <span className="setting-label">
-            {updateInfo?.hasUpdate
-              ? `${t.updateAvailable}: v${updateInfo.latestVersion}`
-              : updateInfo ? `${t.upToDate} (v${updateInfo.currentVersion})` : t.updateUnknown}
-          </span>
-          <button className="btn-ghost" onClick={() => void checkUpdates()}>
-            <RefreshCw size={14} /> {t.checkUpdatesBtn}
+          <span className="setting-label">Vanish Sound 2.1.0 Beta 1</span>
+          <button className="btn-ghost" onClick={() => void window.vanish?.openExternal("https://github.com/darkwzer232/Vanish-Music-AKA-Youtube-Music/releases")}>
+            <Download size={14} /> GitHub
           </button>
-          {updateInfo?.hasUpdate && (
-            <button className="btn-ghost" disabled={updateProgress !== null} onClick={() => void useAppStore.getState().installUpdate()}>
-              <Download size={14} /> {updateProgress === null ? "Обновить" : `${Math.round(updateProgress * 100)}%`}
-            </button>
-          )}
         </div>
       </section>
     </div>
