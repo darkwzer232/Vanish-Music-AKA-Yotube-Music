@@ -54,7 +54,7 @@ const CollectionRow = memo(function CollectionRow({
         <div className="item-sub">{track.artist}</div>
       </div>
       <div className="item-sub">{track.album || ""}</div>
-      <div className="time-txt right">
+      <div className="row-time">
         {track.durationSec > 0 ? formatTime(track.durationSec) : ""}
       </div>
       <button
