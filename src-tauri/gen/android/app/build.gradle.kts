@@ -31,7 +31,7 @@ android {
     namespace = "com.vanishsound.app"
     defaultConfig {
         manifestPlaceholders["usesCleartextTraffic"] = "false"
-        applicationId = "com.vanishsound.app"
+        applicationId = "com.vanishsound.app.beta"
         minSdk = 24
         targetSdk = 37
         versionCode = tauriProperties.getProperty("tauri.android.versionCode", "1").toInt()

@@ -4,6 +4,8 @@ const COMMANDS: &[&str] = &[
     "store_get",
     "store_set",
     "player_init",
+    "player_view",
+    "player_report",
     "player_state",
     "player_play_track",
     "player_toggle",

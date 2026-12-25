@@ -13,7 +13,7 @@ import android.os.Build
 import java.io.File
 
 /**
- * Notifications about friends. A button or a tap is queued in [MediaService.actions] as
+ * Notifications about friends. A button or a tap is queued in [AppActions.pending] as
  * "social:<action>:<friend id>", like the player's buttons; Rust collects them (src/notify.rs).
  */
 object Notices {
@@ -66,7 +66,7 @@ object Notices {
 
 class NoticeReceiver : BroadcastReceiver() {
   override fun onReceive(ctx: Context, intent: Intent) {
-    intent.getStringExtra(Notices.EXTRA)?.let { MediaService.actions.add(it) }
+    intent.getStringExtra(Notices.EXTRA)?.let { AppActions.pending.add(it) }
     intent.getStringExtra("who")?.let { Notices.cancel(ctx, it) }
   }
 }
@@ -104,13 +104,19 @@ class InstallReceiver : BroadcastReceiver() {
         @Suppress("DEPRECATION")
         val ask = intent.getParcelableExtra<Intent>(Intent.EXTRA_INTENT)
         runCatching { ctx.startActivity(ask!!.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }
-          .onFailure { MediaService.actions.add("update:Android не показал окно установки. Откройте приложение и нажмите «Обновить» ещё раз") }
+          .onFailure { AppActions.pending.add("update:Android не показал окно установки. Откройте приложение и нажмите «Обновить» ещё раз") }
       }
       PackageInstaller.STATUS_SUCCESS -> {}
-      PackageInstaller.STATUS_FAILURE_ABORTED -> MediaService.actions.add("update:Установка обновления отменена")
-      else -> MediaService.actions.add(
+      PackageInstaller.STATUS_FAILURE_ABORTED -> AppActions.pending.add("update:Установка обновления отменена")
+      else -> AppActions.pending.add(
         "update:" + (intent.getStringExtra(PackageInstaller.EXTRA_STATUS_MESSAGE) ?: "Android не установил обновление")
       )
     }
   }
+}
+
+
+/** Tap and reply actions for the main window. No foreground audio service. */
+internal object AppActions {
+  val pending = java.util.concurrent.ConcurrentLinkedQueue<String>()
 }

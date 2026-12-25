@@ -13,6 +13,8 @@
     "allow-store-get",
     "allow-store-set",
     "allow-player-init",
+    "allow-player-view",
+    "allow-player-report",
     "allow-player-state",
     "allow-player-play-track",
     "allow-player-toggle",

@@ -10,7 +10,7 @@ class MainActivity : TauriActivity() {
   override fun onCreate(savedInstanceState: Bundle?) {
     enableEdgeToEdge()
     super.onCreate(savedInstanceState)
-    // Android 13+: the player notification needs the user's permission.
+    // Android 13+: friend notifications needs the user's permission.
     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
       checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
     ) {
@@ -21,7 +21,7 @@ class MainActivity : TauriActivity() {
   // Hardware Back: wry first walks the WebView history (the UI pushes an entry for every
   // open sheet / sub-page, so Back closes those). Only when there is nothing left to go back
   // to does it land here - send the app to the background instead of finishing the activity,
-  // so the music keeps playing like in other players.
+  // the visible embed is stopped when the activity loses visibility.
   @Deprecated("Called by WryActivity's OnBackPressedCallback when the WebView can't go back")
   @Suppress("DEPRECATION")
   override fun onBackPressed() {

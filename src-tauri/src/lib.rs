@@ -88,9 +88,9 @@ mod game_tests {
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     #[cfg(all(windows, not(debug_assertions)))]
-    smtc::set_app_id("com.vanishsound.app");
+    smtc::set_app_id("com.vanishsound.app.beta");
     let builder = tauri::Builder::default().plugin(tauri_plugin_opener::init());
-    // Android: the hidden YouTube Music view behind the app (ytm/host.rs).
+    // Android: notifications, system bars and account integration.
     #[cfg(mobile)]
     let builder = builder.plugin(ytm::host::plugin()).plugin(tauri_plugin_deep_link::init());
     builder
@@ -99,6 +99,8 @@ pub fn run() {
             app.manage(Store::new(dir)?);
             app.manage(sync::Sync::start(app.handle()));
             app.manage(ytm::Player::default());
+            #[cfg(mobile)]
+            ytm::host::watch_actions(app.handle().clone());
             app.manage(lyrics::Lyrics::default());
             app.manage(island::Island::default());
             app.manage(import::Import::default());
@@ -136,9 +138,6 @@ pub fn run() {
                     api.prevent_close();
                     let _ = window.hide();
                 }
-                // The hidden player window keeps running: quit with the main window.
-                // Desktop only: Android destroys the Activity (and this window) while
-                // background playback must go on.
                 #[cfg(desktop)]
                 WindowEvent::Destroyed => window.app_handle().exit(0),
                 _ => {}
@@ -148,6 +147,8 @@ pub fn run() {
             store::store_get,
             store::store_set,
             ytm::player_init,
+            ytm::player_view,
+            ytm::player_report,
             ytm::player_state,
             ytm::player_play_track,
             ytm::player_toggle,

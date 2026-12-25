@@ -1,7 +1,4 @@
-//! Vanish Sound as a player in Windows' own media controls (volume flyout, lock screen, media
-//! keys, and other apps that list or control what is playing). The hidden YouTube Music page
-//! would register itself there as "msedgewebview2.exe" with half of the buttons off, so its own
-//! session is switched off (BROWSER_ARGS in ytm/mod.rs).
+//! Windows media transport controls for the visible player.
 
 use crate::ytm::host::NowPlaying;
 use souvlaki::{MediaControlEvent as Event, MediaControls, MediaMetadata, MediaPlayback, MediaPosition, PlatformConfig};

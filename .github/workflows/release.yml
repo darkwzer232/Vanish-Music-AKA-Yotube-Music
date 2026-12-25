@@ -41,7 +41,7 @@ jobs:
 
   windows:
     needs: verify
-    if: needs.verify.outputs.tag != '' && github.ref == 'refs/heads/beta/visible-player-2.1'
+    if: github.ref == 'refs/heads/beta/visible-player-2.1'
     runs-on: windows-latest
     steps:
       # actions/checkout cannot fetch from SHA-256 repositories (this one is), so clone with plain git
@@ -67,12 +67,14 @@ jobs:
 
       - run: cargo test --locked --manifest-path src-tauri/Cargo.toml --lib
       - name: Build Windows installer
+        if: needs.verify.outputs.tag != ''
         env:
           TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
           TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
         run: pnpm tauri build
 
       - uses: actions/upload-artifact@v4
+        if: needs.verify.outputs.tag != ''
         with:
           name: windows
           path: |

@@ -1,26 +1,15 @@
-//! The player: YouTube Music's own web player in a hidden WebView (see host.rs: a window on
-//! Windows, a view behind the app on Android), driven by agent.js. The page gets no access to
-//! Tauri commands: Rust reads it with `eval_with_callback`, and the capability file grants
-//! commands to the "main" window only.
-
-pub mod control;
+//! The UI owns one visible YouTube embed. Rust orders commands from the UI, Windows
+//! media keys and the Island, and publishes confirmed playback to sync and the queue.
 pub mod host;
 
-use control::{Action, Controller, Snapshot};
 use host::Page;
 use serde::Serialize;
 use serde_json::{json, Value};
 use std::sync::Mutex;
-use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use tauri::{AppHandle, Emitter, Manager, State, Url};
-
-const AGENT: &str = include_str!("agent.js");
 const HOME: &str = "https://music.youtube.com/";
+#[cfg(desktop)]
 const LOGIN_URL: &str = "https://accounts.google.com/ServiceLogin?ltmpl=music&service=youtube&continue=https%3A%2F%2Fwww.youtube.com%2Fsignin%3Faction_handle_signin%3Dtrue%26next%3Dhttps%253A%252F%252Fmusic.youtube.com%252F";
-/// Own WebView2 profile, so these flags do not have to match the main window's.
-const BROWSER_ARGS: &str = "--disable-features=msWebOOUI,msPdfOOUI,msSmartScreenProtection,HardwareMediaKeyHandling \
---autoplay-policy=no-user-gesture-required --disable-background-timer-throttling \
---disable-renderer-backgrounding --disable-backgrounding-occluded-windows";
 
 /// The UI's PlaybackState (src/types/music.ts).
 #[derive(Debug, Clone, Serialize)]
@@ -72,7 +61,7 @@ impl Default for Playback {
             memory_saver_active: false,
             ad_blocked_count: 0,
             is_favorite: false,
-            spectrum: vec![0.18, 0.34, 0.26, 0.44, 0.24],
+            spectrum: vec![0.0; 5],
             toast_text: None,
             toast_seq: 0,
         }
@@ -81,30 +70,19 @@ impl Default for Playback {
 
 #[derive(Default)]
 struct Inner {
-    ctl: Controller,
     pb: Playback,
-    eq: Value,
-    english: bool,
+    video_id: String,
     started: bool,
+    active: bool,
+    revision: u64,
+    session: u64,
+    seek_id: u64,
+    ended: bool,
     logging_in: bool,
 }
 
 #[derive(Default)]
 pub struct Player(Mutex<Inner>);
-
-fn now_ms() -> u64 {
-    SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_millis() as u64).unwrap_or(0)
-}
-
-fn watch_url(video_id: &str) -> Url {
-    let mut u = Url::parse("https://music.youtube.com/watch").expect("static url");
-    u.query_pairs_mut().append_pair("v", video_id);
-    u
-}
-
-fn js_str(s: &str) -> String {
-    serde_json::to_string(s).unwrap_or_else(|_| "\"\"".into())
-}
 
 impl Player {
     fn lock(&self) -> std::sync::MutexGuard<'_, Inner> {
@@ -114,17 +92,6 @@ impl Player {
 
 fn window(app: &AppHandle) -> Option<Page> {
     host::page(app)
-}
-
-/// Run `window.__vanish.<call>` in the player page, if the agent is there.
-fn agent(app: &AppHandle, call: &str) {
-    if let Some(w) = window(app) {
-        w.eval(format!("window.__vanish && window.__vanish.{call};"));
-    }
-}
-
-fn on_music_page(w: &Page) -> Option<Url> {
-    w.url().filter(|u| u.host_str() == Some("music.youtube.com"))
 }
 
 /// Playback state goes to the main window and the Dynamic Island.
@@ -174,226 +141,138 @@ fn emit_tick(app: &AppHandle, pb: &Playback) {
     tell_listeners(app, pb);
 }
 
-fn create_window(app: &AppHandle, warmup: Option<&str>) -> tauri::Result<()> {
-    if window(app).is_some() {
-        return Ok(());
-    }
-    let url = warmup.map(watch_url).unwrap_or_else(|| Url::parse(HOME).expect("static url"));
-    let profile = app.path().app_local_data_dir()?.join("ytm-webview");
-    #[allow(unused_mut)]
-    let mut args = BROWSER_ARGS.to_string();
-    // Debug builds only: VANISH_YTM_CDP_PORT=9333 opens DevTools protocol on the player page.
-    #[cfg(debug_assertions)]
-    if let Ok(port) = std::env::var("VANISH_YTM_CDP_PORT") {
-        if port.parse::<u16>().is_ok() {
-            args.push_str(&format!(" --remote-debugging-port={port}"));
-        }
-    }
-    host::create(
-        app,
-        host::Spec {
-            url,
-            profile,
-            browser_args: &args,
-            script: AGENT,
-            on_ready: on_page_ready,
-            on_close: finish_login,
-            on_media,
-        },
-    )
+
+// An event for the visible frame is separate from the public playback-state event.
+// In particular an old iframe cannot end, pause or seek a newer session.
+#[derive(Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct View {
+    revision: u64,
+    session: u64,
+    seek_id: u64,
+    video_id: String,
+    active: bool,
+    play: bool,
+    position: f64,
+    volume: u8,
+    muted: bool,
+    rate: f64,
 }
 
-fn on_page_ready(app: &AppHandle, url: &Url) {
-    if url.host_str() != Some("music.youtube.com") {
-        return;
+fn time(value: f64) -> f64 {
+    if value.is_finite() { value.max(0.0) } else { 0.0 }
+}
+
+fn volume(value: f64) -> u8 {
+    if value.is_finite() { value.round().clamp(0.0, 100.0) as u8 } else { 75 }
+}
+
+fn rate(value: f64) -> f64 {
+    if value.is_finite() { value.clamp(0.5, 2.0) } else { 1.0 }
+}
+
+fn valid_id(id: &str) -> bool {
+    id.len() == 11 && id.bytes().all(|c| c.is_ascii_alphanumeric() || matches!(c, b'_' | b'-'))
+}
+
+impl Inner {
+    fn view(&self) -> View {
+        View {
+            revision: self.revision,
+            session: self.session,
+            seek_id: self.seek_id,
+            video_id: self.video_id.clone(),
+            active: self.active,
+            play: self.pb.is_playing,
+            position: self.pb.current_time,
+            volume: self.pb.volume,
+            muted: self.pb.muted,
+            rate: self.pb.playback_rate,
+        }
     }
-    let player = app.state::<Player>();
-    let mut s = player.lock();
-    if !s.pb.ytm_ready {
-        s.pb.ytm_ready = true;
-        emit_state(app, &s.pb);
+
+    fn set_play(&mut self, play: bool) {
+        let play = play && self.pb.track.is_some() && valid_id(&self.video_id);
+        if play && (!self.active || (self.ended && status != "closed")) {
+            if self.ended {
+                self.pb.current_time = 0.0;
+                self.ended = false;
+            }
+            self.session += 1;
+            self.active = true;
+        }
+        self.pb.is_playing = play;
+        self.pb.is_buffering = play;
     }
-    let eq = s.eq.to_string();
-    let vid = url.query_pairs().find(|(k, _)| k == "v").map(|(_, v)| v.into_owned());
-    if let Some(p) = s.ctl.pending.clone().filter(|p| vid.as_deref() == Some(p.video_id.as_str())) {
-        let c = &s.ctl;
-        let call = format!(
-            "ensure({}, {}, {}, {}, {}, {}).then(() => window.__vanish.eq({eq}))",
-            js_str(&p.video_id), p.start_sec, p.autoplay, c.volume, c.muted, c.rate
-        );
-        drop(s);
-        agent(app, &call);
+
+    fn seek(&mut self, seconds: f64) {
+        self.seek_id += 1;
+        self.ended = false;
+        self.pb.current_time = time(seconds);
+        if self.pb.duration > 0.0 {
+            self.pb.current_time = self.pb.current_time.min(self.pb.duration);
+        }
+    }
+
+    fn report(&mut self, revision: u64, status: &str, position: Option<f64>, duration: Option<f64>) -> bool {
+        if self.revision != revision || !self.active || self.ended {
+            return false;
+        }
+        match status {
+            "playing" => { self.pb.is_playing = true; self.pb.is_buffering = false; }
+            "paused" => self.set_play(false),
+            "buffering" => self.pb.is_buffering = true,
+            "progress" => {}
+            "closed" => { self.active = false; self.set_play(false); }
+            "ended" => { self.ended = true; self.set_play(false); }
+            _ => return false,
+        }
+        if let Some(d) = duration.filter(|d| d.is_finite() && *d > 0.0) {
+            self.pb.duration = d;
+        }
+        if let Some(t) = position.filter(|t| t.is_finite() && *t >= 0.0) {
+            self.pb.current_time = if self.pb.duration > 0.0 { t.min(self.pb.duration) } else { t };
+        }
+        true
     }
 }
 
-/// The stream stopped arriving (network lost, expired link): load the track again.
-fn reload_stream(app: &AppHandle, r: control::Reload) {
-    let Some(w) = window(app) else { return };
-    let url = watch_url(&r.track.video_id);
-    // A sign-in page is open in the player window: leave it alone.
-    if w.url().is_some_and(|u| u.scheme() == "https" && u.host_str() != Some("music.youtube.com")) {
-        return;
-    }
-    if !app.state::<Player>().lock().ctl.wants(&r.track.video_id) {
-        return;
-    }
-    if r.whole_page || !on_music_page(&w).is_some_and(|u| u.path() == "/watch") {
-        let _ = w.navigate(url.clone());
-        return;
-    }
-    let call = {
-        let player = app.state::<Player>();
-        let s = player.lock();
-        let c = &s.ctl;
-        if !c.wants(&r.track.video_id) {
-            return;
-        }
-        format!(
-            "window.__vanish ? window.__vanish.load({}, {}, true, {}, {}, {}) : 'navigate'",
-            js_str(&r.track.video_id), r.track.start_sec, c.volume, c.muted, c.rate
-        )
-    };
-    let handle = app.clone();
-    w.eval_with_callback(call, move |res| {
-        if res.trim_matches('"') != "loaded" && handle.state::<Player>().lock().ctl.wants(&r.track.video_id) {
-            if let Some(w) = window(&handle) {
-                let _ = w.navigate(url.clone());
-            }
-        }
-    });
-}
-
-fn start_poll_loop(app: AppHandle) {
-    use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
-    use std::sync::Arc;
-    use std::time::Instant;
-    // Poll often while playing (seek bar, spectrum), rarely when paused or stopped.
-    // One poll at a time: skip a tick while the previous one has not answered (up to 5 s).
-    let in_flight = Arc::new(AtomicBool::new(false));
-    let latest = Arc::new(AtomicU64::new(0));
-    let mut last = Instant::now();
-    let mut sent = Instant::now();
-    std::thread::spawn(move || loop {
-        std::thread::sleep(Duration::from_millis(450));
-        let (playing, reload) = {
-            let player = app.state::<Player>();
-            let mut s = player.lock();
-            let reload = s.ctl.on_tick(now_ms());
-            (s.ctl.playing, reload)
-        };
-        if let Some(r) = reload {
-            reload_stream(&app, r);
-            continue;
-        }
-        if !playing && last.elapsed() < Duration::from_millis(2500) {
-            continue;
-        }
-        if in_flight.load(Ordering::Acquire) && sent.elapsed() < Duration::from_secs(5) {
-            continue;
-        }
-        last = Instant::now();
-        let Some(w) = window(&app) else { continue };
-        let Some(url) = on_music_page(&w) else { continue };
-        if url.path() != "/watch" {
-            continue;
-        }
-        let call = {
-            let s = app.state::<Player>();
-            let s = s.lock();
-            let c = &s.ctl;
-            format!(
-                "window.__vanish ? window.__vanish.poll({}, {}, {}, {}) : null",
-                c.playing, c.muted, c.volume, c.normalize
-            )
-        };
-        let handle = app.clone();
-        let flag = in_flight.clone();
-        let newest = latest.clone();
-        let seq = latest.fetch_add(1, Ordering::AcqRel) + 1;
-        in_flight.store(true, Ordering::Release);
-        sent = Instant::now();
-        // A poll that never answers frees the slot after 5 s (see above).
-        w.eval_with_callback(call, move |res| {
-            // A late answer to a poll already given up: old news.
-            if newest.load(Ordering::Acquire) != seq {
-                return;
-            }
-            flag.store(false, Ordering::Release);
-            on_snapshot(&handle, &res);
-        });
-    });
-}
-
-fn on_snapshot(app: &AppHandle, raw: &str) {
-    let Ok(snap) = serde_json::from_str::<Snapshot>(raw) else { return };
-    let player = app.state::<Player>();
-    let mut s = player.lock();
-    let (t, actions) = s.ctl.on_snapshot(&snap, now_ms());
-
-    let pb = &mut s.pb;
-    pb.ytm_ready = true;
-    if t.current_time > 0.0 || !pb.is_buffering {
-        pb.current_time = t.current_time;
-    }
-    if t.duration > 0.0 {
-        pb.duration = t.duration;
-    }
-    let (was_playing, was_buffering) = (pb.is_playing, pb.is_buffering);
-    pb.is_buffering = t.is_buffering;
-    if !t.is_buffering {
-        pb.is_playing = t.is_playing;
-    }
-    pb.spectrum = t.spectrum;
-    let tick = pb.clone();
-    let mut state_changed = was_playing != pb.is_playing || was_buffering != pb.is_buffering;
-
-    let (vol, muted, eq) = (s.ctl.volume, s.ctl.muted, s.eq.to_string());
-    let is_playing = s.pb.is_playing;
-    // Apply state changes under the lock, then emit and call the page without it: emitting
-    // and the page can wait on the main thread, which may be waiting for this lock.
-    let mut ended_state = None;
-    for a in &actions {
-        match a {
-            Action::Ended => {
-                // State first: the UI's "repeat one" resumes only when it sees playback stopped.
-                s.pb.is_playing = false;
-                s.pb.is_buffering = false;
-                ended_state = Some(s.pb.clone());
-                state_changed = false;
-            }
-            Action::AdsBlocked(n) => {
-                s.pb.ad_blocked_count += u64::from(*n);
-                state_changed = true;
-            }
-            _ => {}
-        }
-    }
-    let final_state = state_changed.then(|| s.pb.clone());
+fn dispatch(app: &AppHandle, mut s: std::sync::MutexGuard<'_, Inner>) {
+    s.revision += 1;
+    let (view, pb) = (s.view(), s.pb.clone());
     drop(s);
+    let _ = app.emit_to("main", "player-view", view);
+    emit_state(app, &pb);
+    emit_tick(app, &pb);
+}
 
-    emit_tick(app, &tick);
-    for a in actions {
-        match a {
-            Action::Pause => agent(app, "pause()"),
-            Action::Resume => agent(app, &format!("resume({vol}, {muted})")),
-            Action::Release => agent(app, "release()"),
-            Action::ApplyEq => agent(app, &format!("eq({eq})")),
-            Action::Ended => {
-                if let Some(pb) = &ended_state {
-                    emit_state(app, pb);
-                }
-                let _ = app.emit_to("main", "track-ended", ());
-            }
-            Action::AdsBlocked(_) => {}
-            Action::Media(m) => media_key(app, &m, is_playing),
-        }
+#[tauri::command]
+pub fn player_view(player: State<'_, Player>) -> View {
+    player.lock().view()
+}
+
+#[tauri::command]
+pub fn player_report(
+    app: AppHandle, player: State<'_, Player>, revision: u64, status: String,
+    position: Option<f64>, duration: Option<f64>,
+) {
+    let mut s = player.lock();
+    let before = (s.pb.is_playing, s.pb.is_buffering, s.pb.duration);
+    if !s.report(revision, &status, position, duration) {
+        return;
     }
-    if let Some(pb) = final_state {
-        emit_state(app, &pb);
+    let pb = s.pb.clone();
+    drop(s);
+    if before != (pb.is_playing, pb.is_buffering, pb.duration) || status == "ended" {
+        emit_state(&app, &pb);
+    }
+    emit_tick(&app, &pb);
+    if status == "ended" {
+        let _ = app.emit_to("main", "track-ended", pb.track.as_ref().and_then(|t| t.get("id")).cloned());
     }
 }
 
-/// Windows media keys (through the page's media session): the UI owns the queue.
+/// The UI owns the queue.
 fn media_key(app: &AppHandle, m: &str, is_playing: bool) {
     let act = match m {
         "play" if !is_playing => Some("play_pause"),
@@ -407,8 +286,7 @@ fn media_key(app: &AppHandle, m: &str, is_playing: bool) {
     }
 }
 
-/// Android notification buttons. Play, pause and seek run here, so they work while the app's
-/// page sleeps in the background; next and previous need the UI's queue.
+
 pub(crate) fn on_media(app: &AppHandle, m: &str) {
     let player = app.state::<Player>();
     if m == "play" || m == "pause" || m.starts_with("seek:") {
@@ -425,15 +303,6 @@ pub(crate) fn on_media(app: &AppHandle, m: &str) {
     }
     if let Some(error) = m.strip_prefix("update:") {
         let _ = app.emit_to("main", "update-error", error);
-        return;
-    }
-    if let Some(other) = m.strip_prefix("audio:") {
-        let other = match other {
-            "call" => control::OtherAudio::Call,
-            "music" => control::OtherAudio::Music,
-            _ => control::OtherAudio::None,
-        };
-        player.lock().ctl.on_other_audio(other, now_ms());
         return;
     }
     match m {
@@ -475,14 +344,13 @@ pub fn export_cookies(app: &AppHandle) -> Vec<crate::handoff::Cookie> {
 /// Android: sign in with the computer's cookies (see handoff.rs), then reload the player.
 #[cfg(mobile)]
 pub async fn import_cookies(app: &AppHandle, cookies: Vec<crate::handoff::Cookie>) -> Result<(), String> {
-    create_window(app, None).map_err(|e| e.to_string())?;
     let w = window(app).ok_or("player window missing")?;
     let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs() as i64).unwrap_or(0);
     // Skip expired cookies (expires 0 = session cookie).
     let lines: Vec<(String, String)> =
         cookies.iter().filter(|c| c.expires == 0 || c.expires > now).map(|c| cookie_line(c, now)).collect();
     tauri::async_runtime::spawn_blocking(move || w.set_cookies(lines)).await.map_err(|e| e.to_string())??;
-    // finish_login sees the new cookies, reloads the page with them and reads the account.
+    // Refresh catalogue state after the handoff.
     app.state::<Player>().lock().logging_in = true;
     let handle = app.clone();
     tauri::async_runtime::spawn_blocking(move || finish_login(&handle)).await.map_err(|e| e.to_string())?;
@@ -530,8 +398,10 @@ pub fn set_account(app: &AppHandle, name: Option<String>, avatar: Option<String>
     }
     s.pb.account_name = name.clone();
     s.pb.account_avatar = avatar.clone();
-    let _ = app.emit_to("main", "auth-changed", json!({ "loggedIn": s.pb.logged_in, "accountName": name, "accountAvatar": avatar }));
-    emit_state(app, &s.pb);
+    let pb = s.pb.clone();
+    drop(s);
+    let _ = app.emit_to("main", "auth-changed", json!({ "loggedIn": pb.logged_in, "accountName": name, "accountAvatar": avatar }));
+    emit_state(app, &pb);
 }
 
 fn refresh_account(app: &AppHandle) {
@@ -557,18 +427,12 @@ fn finish_login(app: &AppHandle) {
     let was_logging_in = std::mem::replace(&mut s.logging_in, false);
     let changed = s.pb.logged_in != logged_in;
     s.pb.logged_in = logged_in;
-    if was_logging_in {
-        if let Some(w) = window(app) {
-            let _ = w.show(false);
-            let target = s.ctl.pending.as_ref().map(|p| watch_url(&p.video_id));
-            let _ = w.navigate(target.unwrap_or_else(|| Url::parse(HOME).expect("static url")));
-        }
-    }
+    let pb = s.pb.clone();
+    drop(s);
     if changed || was_logging_in {
         let _ = app.emit_to("main", "auth-changed", json!({ "loggedIn": logged_in, "accountName": null }));
-        emit_state(app, &s.pb);
+        emit_state(app, &pb);
     }
-    drop(s);
     if logged_in {
         refresh_account(app);
     }
@@ -576,7 +440,8 @@ fn finish_login(app: &AppHandle) {
 
 // ───────────── commands ─────────────
 
-/// First call from the UI: restore the last session and start the hidden player (paused).
+
+/// Restore the last selection without loading any remote player.
 #[tauri::command]
 pub async fn player_init(
     app: AppHandle,
@@ -590,42 +455,28 @@ pub async fn player_init(
     equalizer: Value,
     language: String,
 ) -> Result<Playback, String> {
-    let warmup = {
-        let mut s = player.lock();
-        if s.started {
-            return Ok(s.pb.clone());
-        }
-        s.started = true;
-        let vol = s.ctl.set_volume(if volume > 0.0 { volume } else { 75.0 });
-        let rate = s.ctl.set_rate(rate);
-        s.ctl.normalize = normalize;
-        s.eq = equalizer;
-        s.english = language == "en";
-        let id = video_id.or_else(|| track.as_ref().and_then(|t| t.get("id")).and_then(Value::as_str).map(str::to_owned));
-        if let Some(id) = &id {
-            s.ctl.pending = Some(control::PendingTrack { video_id: id.clone(), start_sec: position_sec, autoplay: false });
-        }
-        s.pb.duration = track.as_ref().and_then(|t| t.get("durationSec")).and_then(Value::as_f64).unwrap_or(0.0);
-        s.pb.track = track;
-        s.pb.current_time = position_sec;
-        s.pb.volume = vol;
-        s.pb.muted = s.ctl.muted;
-        s.pb.playback_rate = rate;
-        id
-    };
-    if let Err(e) = create_window(&app, warmup.as_deref()) {
-        // Let a later init retry.
-        player.lock().started = false;
-        return Err(e.to_string());
-    }
-    start_poll_loop(app.clone());
+    let _ = (normalize, equalizer, language);
     let logged_in = has_auth_cookies(&app);
+    let mut s = player.lock();
+    if s.started {
+        return Ok(s.pb.clone());
+    }
+    s.started = true;
+    s.video_id = video_id.or_else(|| track.as_ref()?.get("id")?.as_str().map(str::to_owned)).unwrap_or_default();
+    s.pb.duration = track.as_ref().and_then(|t| t.get("durationSec")).and_then(Value::as_f64).unwrap_or(0.0);
+    s.pb.track = track;
+    s.pb.current_time = time(position_sec);
+    s.pb.volume = self::volume(volume);
+    s.pb.muted = s.pb.volume == 0;
+    s.pb.playback_rate = self::rate(rate);
+    s.pb.logged_in = logged_in;
+    s.pb.ytm_ready = true;
+    let pb = s.pb.clone();
+    drop(s);
     if logged_in {
         refresh_account(&app);
     }
-    let mut s = player.lock();
-    s.pb.logged_in = logged_in;
-    Ok(s.pb.clone())
+    Ok(pb)
 }
 
 #[tauri::command]
@@ -648,49 +499,20 @@ pub async fn player_play_track(
         Some(v) => v,
         None => track.get("id").and_then(Value::as_str).ok_or("track without id")?.to_owned(),
     };
-    let start = if start_sec.is_finite() { start_sec.max(0.0) } else { 0.0 };
-    let call = {
-        let mut s = player.lock();
-        let title = track.get("title").and_then(Value::as_str).unwrap_or_default();
-        let artist = track.get("artist").and_then(Value::as_str).unwrap_or_default();
-        s.pb.toast_text = Some(format!("{title} — {artist}"));
-        s.pb.toast_seq += 1;
-        s.pb.duration = track.get("durationSec").and_then(Value::as_f64).unwrap_or(0.0);
-        s.pb.track = Some(track);
-        s.pb.current_time = start;
-        s.pb.is_playing = autoplay;
-        s.pb.is_buffering = autoplay;
-        s.pb.is_favorite = is_favorite;
-        s.pb.current_lyric = Value::Null;
-        emit_state(&app, &s.pb);
-        s.ctl.on_play_track(&id, start, autoplay, now_ms());
-        let c = &s.ctl;
-        format!(
-            "window.__vanish ? window.__vanish.load({}, {start}, {autoplay}, {}, {}, {}) : 'navigate'",
-            js_str(&id), c.volume, c.muted, c.rate
-        )
-    };
-    if window(&app).is_none() {
-        create_window(&app, Some(&id)).map_err(|e| e.to_string())?;
-        return Ok(());
-    }
-    let w = window(&app).ok_or("player window missing")?;
-    let on_watch = on_music_page(&w).is_some_and(|u| u.path() == "/watch");
-    if !on_watch {
-        return w.navigate(watch_url(&id));
-    }
-    let handle = app.clone();
-    w.eval_with_callback(call, move |res| {
-        if res.trim_matches('"') == "loaded" {
-            let eq = handle.state::<Player>().lock().eq.to_string();
-            agent(&handle, &format!("eq({eq})"));
-        } else if handle.state::<Player>().lock().ctl.expects(&id) {
-            // Unless another track was chosen meanwhile.
-            if let Some(w) = window(&handle) {
-                let _ = w.navigate(watch_url(&id));
-            }
-        }
-    });
+    if !valid_id(&id) { return Err("Invalid YouTube video ID".into()); }
+    let mut s = player.lock();
+    s.video_id = id;
+    s.active = false;
+    s.ended = false;
+    s.pb.toast_text = Some(format!("{} - {}", track["title"].as_str().unwrap_or(""), track["artist"].as_str().unwrap_or("")));
+    s.pb.toast_seq += 1;
+    s.pb.duration = track["durationSec"].as_f64().unwrap_or(0.0);
+    s.pb.track = Some(track);
+    s.pb.current_time = time(start_sec);
+    s.pb.is_favorite = is_favorite;
+    s.pb.current_lyric = Value::Null;
+    s.set_play(autoplay);
+    dispatch(&app, s);
     Ok(())
 }
 
@@ -698,47 +520,9 @@ pub async fn player_play_track(
 pub async fn player_toggle(app: AppHandle, player: State<'_, Player>, want_playing: Option<bool>) -> Result<(), String> {
     let mut s = player.lock();
     let next = want_playing.unwrap_or(!s.pb.is_playing);
-    s.pb.is_playing = next;
-    s.pb.is_buffering = false;
-    let pb = s.pb.clone();
-    let now = now_ms();
-    if !next {
-        s.ctl.on_pause(now);
-        drop(s);
-        emit_state(&app, &pb);
-        emit_tick(&app, &pb);
-        agent(&app, "pause()");
-        return Ok(());
-    }
-    if s.pb.track.is_none() {
-        drop(s);
-        emit_state(&app, &pb);
-        emit_tick(&app, &pb);
-        return Ok(());
-    }
-    s.ctl.on_play(now);
-    let (vol, muted, pending) = (s.ctl.volume, s.ctl.muted, s.ctl.pending.clone());
-    let page_vid = s.ctl.page_video_id.clone();
-    drop(s);
-    emit_state(&app, &pb);
-    emit_tick(&app, &pb);
-    // Restored session, a page that left the watch view, or YouTube Music's own autoplay
-    // replaced the track after it ended: load our track first.
-    let w = window(&app).ok_or("player window missing")?;
-    let on_watch = on_music_page(&w).is_some_and(|u| u.path() == "/watch");
-    match pending {
-        Some(p) if !on_watch || (!page_vid.is_empty() && page_vid != p.video_id) => {
-            // Replaced by autoplay = our track had ended: start it over, with end detection re-armed.
-            let ended = on_watch && page_vid != p.video_id;
-            let start = if ended { 0.0 } else { p.start_sec };
-            player.lock().ctl.on_play_track(&p.video_id, start, true, now_ms());
-            w.navigate(watch_url(&p.video_id))
-        }
-        _ => {
-            agent(&app, &format!("play({vol}, {muted})"));
-            Ok(())
-        }
-    }
+    s.set_play(next);
+    dispatch(&app, s);
+    Ok(())
 }
 
 #[tauri::command]
@@ -748,98 +532,46 @@ pub async fn player_seek(app: AppHandle, player: State<'_, Player>, seconds: f64
 }
 
 fn seek_to(app: &AppHandle, player: &Player, seconds: f64) {
-    let app = app.clone();
-    let target = if seconds.is_finite() { seconds.max(0.0) } else { 0.0 };
     let mut s = player.lock();
-    s.pb.current_time = target;
-    let pb = s.pb.clone();
-    s.ctl.on_seek(target, now_ms());
-    let playing = s.ctl.playing;
-    drop(s);
-    emit_tick(&app, &pb);
-    emit_state(&app, &pb);
-    agent(&app, &format!("seek({target}, {playing})"));
+    s.seek(seconds);
+    dispatch(app, s);
 }
 
-/// Live frequency levels for the interface's motion; `None` when nothing sounds or the page is
-/// slow. The interface asks only while it is visible, so nothing runs in the background.
+// IFrame playback exposes controls and progress, but never raw audio samples.
 #[tauri::command]
-pub async fn player_levels(app: AppHandle) -> Option<Vec<u8>> {
-    use std::sync::atomic::{AtomicU64, Ordering};
-    // One question at a time, until the page answers: on Android these share a queue with pause
-    // and seek, and a stalled page must not fill it. A question lost with its page expires.
-    static ASKED: AtomicU64 = AtomicU64::new(0);
-    let now = now_ms();
-    let before = ASKED.load(Ordering::Acquire);
-    if before != 0 && now.saturating_sub(before) < 5000 {
-        return None;
-    }
-    let w = window(&app)?;
-    ASKED.store(now, Ordering::Release);
-    let (tx, rx) = tokio::sync::oneshot::channel();
-    let tx = std::sync::Mutex::new(Some(tx));
-    w.eval_with_callback("window.__vanish ? window.__vanish.levels() : null".into(), move |res| {
-        let _ = ASKED.compare_exchange(now, 0, Ordering::AcqRel, Ordering::Relaxed);
-        if let Some(tx) = tx.lock().unwrap_or_else(|e| e.into_inner()).take() {
-            let _ = tx.send(res);
-        }
-    });
-    let res = tokio::time::timeout(Duration::from_millis(400), rx).await.ok()?.ok()?;
-    serde_json::from_str(&res).ok()
+pub fn player_levels() -> Option<Vec<u8>> { None }
+
+#[tauri::command]
+pub fn player_set_volume(app: AppHandle, player: State<'_, Player>, volume: f64) -> Result<(), String> {
+    let mut s = player.lock();
+    s.pb.volume = self::volume(volume);
+    s.pb.muted = s.pb.volume == 0;
+    dispatch(&app, s);
+    Ok(())
 }
 
 #[tauri::command]
-pub async fn player_set_volume(app: AppHandle, player: State<'_, Player>, volume: f64) -> Result<(), String> {
+pub fn player_set_muted(app: AppHandle, player: State<'_, Player>, muted: bool) -> Result<(), String> {
     let mut s = player.lock();
-    let vol = s.ctl.set_volume(volume);
-    let muted = s.ctl.muted;
-    s.pb.volume = vol;
     s.pb.muted = muted;
-    s.pb.toast_text = Some(if s.english { format!("Volume {vol}%") } else { format!("Громкость {vol}%") });
-    s.pb.toast_seq += 1;
-    emit_state(&app, &s.pb);
-    drop(s);
-    agent(&app, &format!("volume({vol}, {muted})"));
+    dispatch(&app, s);
     Ok(())
 }
 
 #[tauri::command]
-pub async fn player_set_muted(app: AppHandle, player: State<'_, Player>, muted: bool) -> Result<(), String> {
+pub fn player_set_rate(app: AppHandle, player: State<'_, Player>, rate: f64) -> Result<(), String> {
     let mut s = player.lock();
-    s.ctl.muted = muted;
-    s.pb.muted = muted;
-    emit_state(&app, &s.pb);
-    drop(s);
-    agent(&app, &format!("mute({muted})"));
+    s.pb.playback_rate = self::rate(rate);
+    dispatch(&app, s);
     Ok(())
 }
 
+// Keep the shared settings bridge compatible when applying a synced profile.
 #[tauri::command]
-pub async fn player_set_rate(app: AppHandle, player: State<'_, Player>, rate: f64) -> Result<(), String> {
-    let mut s = player.lock();
-    let r = s.ctl.set_rate(rate);
-    s.pb.playback_rate = r;
-    emit_state(&app, &s.pb);
-    drop(s);
-    agent(&app, &format!("rate({r})"));
-    Ok(())
-}
+pub fn player_set_eq(equalizer: Value) { let _ = equalizer; }
 
 #[tauri::command]
-pub async fn player_set_eq(app: AppHandle, player: State<'_, Player>, equalizer: Value) -> Result<(), String> {
-    let eq = equalizer.to_string();
-    player.lock().eq = equalizer;
-    agent(&app, &format!("eq({eq})"));
-    Ok(())
-}
-
-/// Settings the engine follows: loudness normalisation and toast language.
-#[tauri::command]
-pub fn player_set_options(player: State<'_, Player>, normalize: bool, language: String) {
-    let mut s = player.lock();
-    s.ctl.normalize = normalize;
-    s.english = language == "en";
-}
+pub fn player_set_options(normalize: bool, language: String) { let _ = (normalize, language); }
 
 /// UI-owned fields shown by other windows: accent colour, lyric line, shuffle, repeat, favourite.
 #[tauri::command]
@@ -860,65 +592,105 @@ pub fn player_sync_meta(app: AppHandle, player: State<'_, Player>, meta: Value) 
     if let Some(v) = meta.get("isFavorite").and_then(Value::as_bool) {
         s.pb.is_favorite = v;
     }
-    emit_state(&app, &s.pb);
+    let pb = s.pb.clone();
+    drop(s);
+    emit_state(&app, &pb);
 }
 
-/// Show the player window on Google's sign-in page. Closing it (or finishing) reloads the player.
 #[tauri::command]
 pub async fn player_open_login(app: AppHandle, player: State<'_, Player>) -> Result<(), String> {
-    // Phones: Google refuses sign-in inside apps, and the shown page would cover the app with
-    // no way back. The player page stays hidden there.
     #[cfg(mobile)]
     {
         let _ = (app, player);
-        return Err("Google sign-in is not available on phones".into());
+        Err("Google sign-in is not available on phones".into())
     }
-    #[allow(unreachable_code)]
-    create_window(&app, None).map_err(|e| e.to_string())?;
-    let w = window(&app).ok_or("player window missing")?;
-    player.lock().logging_in = true;
-    w.navigate(Url::parse(LOGIN_URL).expect("static url"))?;
-    w.show(true)?;
-    // Close the window by itself once YouTube Music has the account cookies.
-    let handle = app.clone();
-    std::thread::spawn(move || {
-        for _ in 0..900 {
-            std::thread::sleep(Duration::from_secs(1));
-            if !handle.state::<Player>().lock().logging_in {
-                return;
-            }
-            let on_music = window(&handle).and_then(|w| on_music_page(&w)).is_some();
-            if on_music && has_auth_cookies(&handle) {
-                finish_login(&handle);
-                return;
-            }
-        }
-    });
-    Ok(())
+    #[cfg(desktop)]
+    {
+        host::login(&app, Url::parse(LOGIN_URL).expect("static url")).map_err(|e| e.to_string())?;
+        player.lock().logging_in = true;
+        Ok(())
+    }
 }
 
 #[tauri::command]
 pub async fn player_logout(app: AppHandle, player: State<'_, Player>) -> Result<Playback, String> {
-    {
-        // The page goes away: without this the stall recovery would start the music again.
-        let mut s = player.lock();
-        s.ctl.on_pause(now_ms());
-        s.pb.is_playing = false;
-        s.pb.is_buffering = false;
-        emit_state(&app, &s.pb);
-    }
-    // In case the data cannot be cleared and the page stays.
-    agent(&app, "pause()");
     if let Some(w) = window(&app) {
         w.clear_data()?;
-        let _ = w.navigate(Url::parse(HOME).expect("static url"));
     }
     crate::innertube::forget_cookies();
     let mut s = player.lock();
     s.pb.logged_in = false;
     s.pb.account_name = None;
     s.pb.account_avatar = None;
+    s.active = false;
+    s.set_play(false);
+    let pb = s.pb.clone();
+    dispatch(&app, s);
     let _ = app.emit_to("main", "auth-changed", json!({ "loggedIn": false, "accountName": null }));
-    emit_state(&app, &s.pb);
-    Ok(s.pb.clone())
+    Ok(pb)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn active() -> Inner {
+        let mut s = Inner { video_id: "abc_def-123".into(), revision: 3, ..Default::default() };
+        s.pb.track = Some(json!({"id": "abc_def-123"}));
+        s.set_play(true);
+        s
+    }
+
+    #[test]
+    fn zero_volume_is_silent_after_restart() {
+        assert_eq!(volume(0.0), 0);
+        assert_eq!(volume(140.0), 100);
+        assert_eq!(volume(f64::NAN), 75);
+    }
+
+    #[test]
+    fn invalid_or_empty_selection_cannot_start() {
+        let mut s = Inner::default();
+        s.set_play(true);
+        assert!(!s.active && !s.pb.is_playing);
+        assert!(!valid_id("x?autoplay=1"));
+        assert!(!valid_id("12345/78901"));
+        assert!(valid_id("abc_def-123"));
+    }
+
+    #[test]
+    fn old_player_cannot_change_position_or_end_new_track() {
+        let mut s = active();
+        s.seek(85.0);
+        assert!(!s.report(2, "ended", Some(120.0), Some(120.0)));
+        assert_eq!(s.pb.current_time, 85.0);
+        assert!(s.pb.is_playing);
+        assert!(s.report(3, "playing", Some(87.0), Some(230.0)));
+        assert!(!s.pb.is_buffering);
+        assert_eq!(s.pb.current_time, 87.0);
+    }
+
+    #[test]
+    fn closing_pauses_and_reopening_resumes_at_saved_position() {
+        let mut s = active();
+        let initial = s.session;
+        assert!(s.report(3, "closed", Some(42.0), None));
+        assert!(!s.active && !s.pb.is_playing);
+        assert!(!s.report(3, "playing", None, None));
+        s.set_play(true);
+        assert!(s.session > initial);
+        assert_eq!(s.pb.current_time, 42.0);
+    }
+
+    #[test]
+    fn queue_end_fires_once_and_replay_starts_from_zero() {
+        let mut s = active();
+        assert!(s.report(3, "ended", Some(150.0), Some(150.0)));
+        assert!(!s.report(3, "ended", None, None));
+        s.set_play(true);
+        assert_eq!(s.pb.current_time, 0.0);
+        assert!(!s.ended);
+        s.seek(250.0);
+        assert_eq!(s.pb.current_time, 150.0);
+    }
 }

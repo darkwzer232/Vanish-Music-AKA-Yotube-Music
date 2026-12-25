@@ -1,27 +1,4 @@
-//! Where YouTube Music's player page lives. Windows: a hidden WebView window ("ytm").
-//! Android: a hidden WebView behind the app's page, owned by YtmHostPlugin.kt (one window
-//! only on phones). The player code in mod.rs talks to the page only through `Page`.
-
-use tauri::{AppHandle, Url};
-
-/// What `create` needs: first URL, profile folder (Windows), browser flags (Windows),
-/// the agent script run at document start, and the page-loaded callback.
-// Some fields are read on one platform only.
-#[allow(dead_code)]
-pub struct Spec<'a> {
-    pub url: Url,
-    pub profile: std::path::PathBuf,
-    pub browser_args: &'a str,
-    pub script: &'a str,
-    pub on_ready: fn(&AppHandle, &Url),
-    /// Windows only: the user closed the window (sign-in finished or given up).
-    pub on_close: fn(&AppHandle),
-    /// Android only: a button of the media notification ("play", "pause", "next_track",
-    /// "prev_track", "seek:<seconds>").
-    pub on_media: fn(&AppHandle, &str),
-}
-
-/// What the media notification shows (Android; Windows has its own media controls).
+//! OS integrations and account sign-in. Playback lives in the main UI.
 #[cfg_attr(desktop, allow(dead_code))]
 pub struct NowPlaying<'a> {
     pub title: &'a str,
@@ -36,46 +13,29 @@ pub use imp::*;
 
 #[cfg(desktop)]
 mod imp {
-    use super::Spec;
-    use tauri::webview::PageLoadEvent;
-    use tauri::{AppHandle, Manager, Url, WebviewUrl, WebviewWindow, WebviewWindowBuilder, WindowEvent};
-
-    const LABEL: &str = "ytm";
+    use tauri::{AppHandle, Manager, Url, WebviewUrl, WebviewWindow, WebviewWindowBuilder};
 
     pub struct Page(WebviewWindow);
 
     pub fn page(app: &AppHandle) -> Option<Page> {
-        app.get_webview_window(LABEL).map(Page)
+        app.get_webview_window("main").map(Page)
     }
 
-    pub fn create(app: &AppHandle, spec: Spec<'_>) -> tauri::Result<()> {
-        if page(app).is_some() {
-            return Ok(());
+    // Only opened on an explicit login request. No injected scripts or Tauri permissions.
+    pub fn login(app: &AppHandle, url: Url) -> tauri::Result<()> {
+        if let Some(w) = app.get_webview_window("ytm-login") {
+            return w.set_focus();
         }
-        let on_ready = spec.on_ready;
-        let w = WebviewWindowBuilder::new(app, LABEL, WebviewUrl::External(spec.url))
-            .title("YouTube Music — Vanish Sound")
-            .inner_size(1024.0, 720.0)
-            .visible(false)
-            .skip_taskbar(true)
-            .data_directory(spec.profile)
-            .additional_browser_args(spec.browser_args)
-            .initialization_script(spec.script)
+        let win = WebviewWindowBuilder::new(app, "ytm-login", WebviewUrl::External(url))
+            .title("YouTube Music — Vanish Sound Beta")
+            .inner_size(900.0, 700.0)
             .on_navigation(|url| url.scheme() == "https")
-            .on_page_load(move |w, payload| {
-                if payload.event() == PageLoadEvent::Finished {
-                    on_ready(w.app_handle(), payload.url());
-                }
-            })
             .build()?;
-        // Closing the player window only hides it (it is the sound engine).
-        let (handle, win, on_close) = (app.clone(), w.clone(), spec.on_close);
-        w.on_window_event(move |e| {
-            if let WindowEvent::CloseRequested { api, .. } = e {
-                api.prevent_close();
-                let _ = win.hide();
+        let handle = app.clone();
+        win.on_window_event(move |event| {
+            if matches!(event, tauri::WindowEvent::Destroyed) {
                 let app = handle.clone();
-                std::thread::spawn(move || on_close(&app));
+                std::thread::spawn(move || super::super::finish_login(&app));
             }
         });
         Ok(())
@@ -89,22 +49,6 @@ mod imp {
     }
 
     impl Page {
-        pub fn eval(&self, js: String) {
-            let _ = self.0.eval(js);
-        }
-
-        pub fn eval_with_callback(&self, js: String, done: impl Fn(String) + Send + 'static) {
-            let _ = self.0.eval_with_callback(js, move |res| done(res));
-        }
-
-        pub fn navigate(&self, url: Url) -> Result<(), String> {
-            self.0.navigate(url).map_err(|e| e.to_string())
-        }
-
-        pub fn url(&self) -> Option<Url> {
-            self.0.url().ok()
-        }
-
         /// Call off the main thread: cookie reads block it on Windows.
         pub fn cookies(&self, url: Url) -> Vec<(String, String)> {
             self.0
@@ -133,29 +77,23 @@ mod imp {
                 .unwrap_or_default()
         }
 
-        /// Show the page as a normal window (Google sign-in) or hide it again.
-        pub fn show(&self, visible: bool) -> Result<(), String> {
-            if visible {
-                let _ = self.0.set_skip_taskbar(false);
-                self.0.show().map_err(|e| e.to_string())?;
-                let _ = self.0.center();
-                let _ = self.0.set_focus();
-            } else {
-                let _ = self.0.set_skip_taskbar(true);
-                let _ = self.0.hide();
-            }
-            Ok(())
-        }
 
         pub fn clear_data(&self) -> Result<(), String> {
-            self.0.clear_all_browsing_data().map_err(|e| e.to_string())
+            // The login shares the main browser profile. Leave app storage intact.
+            let cookies = self.0.cookies().map_err(|e| e.to_string())?;
+            for cookie in cookies {
+                let domain = cookie.domain().unwrap_or("").trim_start_matches('.');
+                if ["youtube.com", "google.com"].iter().any(|d| domain == *d || domain.ends_with(&format!(".{d}"))) {
+                    self.0.delete_cookie(cookie).map_err(|e| e.to_string())?;
+                }
+            }
+            Ok(())
         }
     }
 }
 
 #[cfg(mobile)]
 mod imp {
-    use super::Spec;
     use serde::Deserialize;
     use serde_json::{json, Value};
     use std::sync::mpsc;
@@ -176,14 +114,7 @@ mod imp {
 
     struct Host {
         handle: PluginHandle<Wry>,
-        /// Plugin calls go through one worker thread, so they run in the order they were made
-        /// (pause after play, navigate after clear) and a slow answer cannot pile up threads.
         jobs: Mutex<mpsc::Sender<Job>>,
-        /// Last URL seen by the watcher: `url()` must not block (it is read with locks held).
-        url: Mutex<Option<Url>>,
-        created: Mutex<bool>,
-        /// Last notification sent: (track, playing, duration, position, when).
-        shown: Mutex<Option<(String, bool, u64, f64, std::time::Instant)>>,
     }
 
     /// Registers YtmHostPlugin.kt. Its commands get no capability, so only Rust can call them.
@@ -201,13 +132,7 @@ mod imp {
                         }
                     }
                 })?;
-                app.manage(Host {
-                    handle,
-                    jobs: Mutex::new(tx),
-                    url: Mutex::new(None),
-                    created: Mutex::new(false),
-                    shown: Mutex::new(None),
-                });
+                app.manage(Host { handle, jobs: Mutex::new(tx) });
                 Ok(())
             })
             .build()
@@ -221,9 +146,7 @@ mod imp {
     }
 
     pub fn page(app: &AppHandle) -> Option<Page> {
-        let h = host(app)?;
-        let created = *h.created.lock().unwrap_or_else(|e| e.into_inner());
-        created.then(|| Page(app.clone()))
+        host(app).map(|_| Page(app.clone()))
     }
 
     /// The plugin answers on Android's UI thread, so never wait for it there. Direct call, for
@@ -257,49 +180,21 @@ mod imp {
         serde_json::from_value(res).ok()
     }
 
-    #[derive(Deserialize)]
-    struct PageState {
-        url: String,
-        loads: u64,
-        #[serde(default)]
-        actions: Vec<String>,
-        /// What else uses the sound: "call", "music" or "".
-        #[serde(default)]
-        audio: String,
-    }
 
-    /// Updates the media notification when something it shows changed: track, play/pause,
-    /// duration, or a jump in position (Android moves the bar by itself while playing).
-    pub fn now_playing(app: &AppHandle, np: super::NowPlaying<'_>) {
-        let Some(h) = host(app) else { return };
-        if np.title.is_empty() {
-            return;
-        }
-        let now = std::time::Instant::now();
-        let key = format!("{}\u{1}{}", np.title, np.artist);
-        let dur = np.duration.max(0.0).round() as u64;
-        {
-            let mut shown = h.shown.lock().unwrap_or_else(|e| e.into_inner());
-            if let Some((k, playing, d, pos, at)) = shown.as_ref() {
-                let expected = if *playing { pos + at.elapsed().as_secs_f64() } else { *pos };
-                if *k == key && *playing == np.playing && *d == dur && (np.position - expected).abs() < 3.0 {
-                    return;
+    pub fn now_playing(_app: &AppHandle, _np: super::NowPlaying<'_>) {}
+
+    // Only social notifications and installer responses remain in the native queue.
+    pub fn watch_actions(app: AppHandle) {
+        std::thread::spawn(move || loop {
+            std::thread::sleep(Duration::from_millis(1500));
+            if let Some(response) = call::<Value>(&app, "state", json!({})) {
+                if let Some(actions) = response["actions"].as_array() {
+                    for action in actions.iter().filter_map(Value::as_str) {
+                        super::super::on_media(&app, action);
+                    }
                 }
             }
-            *shown = Some((key, np.playing, dur, np.position, now));
-        }
-        fire(
-            app,
-            "media",
-            json!({
-                "title": np.title,
-                "artist": np.artist,
-                "art": np.art,
-                "playing": np.playing,
-                "positionMs": (np.position.max(0.0) * 1000.0) as u64,
-                "durationMs": dur * 1000,
-            }),
-        );
+        });
     }
 
     /// A notification about a friend (notify.rs).
@@ -319,84 +214,7 @@ mod imp {
         h.handle.run_mobile_plugin::<Value>("installApk", json!({ "path": path })).map(|_| ()).map_err(|e| e.to_string())
     }
 
-    pub fn create(app: &AppHandle, spec: Spec<'_>) -> tauri::Result<()> {
-        let Some(h) = host(app) else { return Ok(()) };
-        {
-            let mut created = h.created.lock().unwrap_or_else(|e| e.into_inner());
-            if *created {
-                return Ok(());
-            }
-            *created = true;
-        }
-        *h.url.lock().unwrap_or_else(|e| e.into_inner()) = Some(spec.url.clone());
-        fire(app, "create", json!({ "url": spec.url.as_str(), "script": spec.script }));
-        // Page loads and in-page navigation: poll the plugin (it cannot call Rust by itself).
-        let (app, on_ready, on_media) = (app.clone(), spec.on_ready, spec.on_media);
-        std::thread::spawn(move || {
-            let mut seen = 0;
-            let mut audio = String::new();
-            loop {
-                // Fast while playing (notification buttons, page loads), slower when paused.
-                let playing = host(&app)
-                    .and_then(|h| h.shown.lock().unwrap_or_else(|e| e.into_inner()).as_ref().map(|s| s.1))
-                    .unwrap_or(false);
-                std::thread::sleep(Duration::from_millis(if playing { 300 } else { 1500 }));
-                let Some(st) = call::<PageState>(&app, "state", json!({})) else { continue };
-                for a in &st.actions {
-                    on_media(&app, a);
-                }
-                if st.audio != audio {
-                    on_media(&app, &format!("audio:{}", st.audio));
-                    audio = st.audio.clone();
-                }
-                let Ok(url) = Url::parse(&st.url) else { continue };
-                if let Some(h) = host(&app) {
-                    *h.url.lock().unwrap_or_else(|e| e.into_inner()) = Some(url.clone());
-                }
-                if st.loads != seen {
-                    seen = st.loads;
-                    on_ready(&app, &url);
-                }
-            }
-        });
-        Ok(())
-    }
-
     impl Page {
-        pub fn eval(&self, js: String) {
-            fire(&self.0, "eval", json!({ "js": js }));
-        }
-
-        pub fn eval_with_callback(&self, js: String, done: impl Fn(String) + Send + 'static) {
-            #[derive(Deserialize)]
-            struct Res {
-                result: String,
-            }
-            enqueue(
-                &self.0,
-                "eval",
-                json!({ "js": js }),
-                Some(Box::new(move |res| {
-                    if let Some(r) = res.and_then(|v| serde_json::from_value::<Res>(v).ok()) {
-                        done(r.result);
-                    }
-                })),
-            );
-        }
-
-        pub fn navigate(&self, url: Url) -> Result<(), String> {
-            if let Some(h) = host(&self.0) {
-                *h.url.lock().unwrap_or_else(|e| e.into_inner()) = Some(url.clone());
-            }
-            fire(&self.0, "navigate", json!({ "url": url.as_str() }));
-            Ok(())
-        }
-
-        pub fn url(&self) -> Option<Url> {
-            host(&self.0)?.url.lock().unwrap_or_else(|e| e.into_inner()).clone()
-        }
-
-        /// Blocks: call off the UI thread (commands are async, loops have their own threads).
         pub fn cookies(&self, url: Url) -> Vec<(String, String)> {
             #[derive(Deserialize)]
             struct Res {
@@ -409,7 +227,7 @@ mod imp {
                 .collect()
         }
 
-        /// Sets cookies on the player page: (page URL, Set-Cookie line). Blocks: off the UI thread.
+        /// Sets account cookies: (page URL, Set-Cookie line). Blocks: off the UI thread.
         pub fn set_cookies(&self, cookies: Vec<(String, String)>) -> Result<(), String> {
             let (urls, lines): (Vec<_>, Vec<_>) = cookies.into_iter().unzip();
             request::<Value>(&self.0, "setCookies", json!({ "urls": urls, "lines": lines }))
@@ -417,14 +235,8 @@ mod imp {
                 .ok_or_else(|| "cookies not set".to_string())
         }
 
-        pub fn show(&self, visible: bool) -> Result<(), String> {
-            fire(&self.0, "show", json!({ "visible": visible }));
-            Ok(())
-        }
-
         pub fn clear_data(&self) -> Result<(), String> {
-            fire(&self.0, "clear", json!({}));
-            Ok(())
+            request::<Value>(&self.0, "clear", json!({})).map(|_| ()).ok_or_else(|| "Cannot clear cookies".into())
         }
     }
 }
