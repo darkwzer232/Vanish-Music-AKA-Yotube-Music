@@ -1,10 +1,33 @@
-import { defineConfig } from "vite";
+import { defineConfig, type Plugin } from "vite";
 import react from "@vitejs/plugin-react";
 import { resolve } from "path";
 
+// Content-Security-Policy for the packaged app only (Vite's dev server needs inline scripts).
+// The UI never runs remote scripts: only images (covers) and Google Fonts come from the network.
+const CSP = [
+  "default-src 'self'",
+  "script-src 'self'",
+  "style-src 'self' 'unsafe-inline' https://fonts.googleapis.com",
+  "font-src 'self' data: https://fonts.gstatic.com",
+  "img-src 'self' data: blob: https:",
+  "media-src 'self' blob: https:",
+  "connect-src 'self'",
+  "object-src 'none'",
+  "base-uri 'none'",
+  "form-action 'none'",
+  "frame-src 'none'",
+].join("; ");
+
+const cspPlugin = (): Plugin => ({
+  name: "vanish-csp",
+  apply: "build",
+  transformIndexHtml: (html) =>
+    html.replace("<head>", `<head>\n    <meta http-equiv="Content-Security-Policy" content="${CSP}" />`),
+});
+
 export default defineConfig({
   base: "./",
-  plugins: [react()],
+  plugins: [react(), cspPlugin()],
   clearScreen: false,
   server: {
     port: 1420,

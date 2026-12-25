@@ -13,7 +13,10 @@ jobs:
   build-windows:
     runs-on: windows-latest
     steps:
-      - uses: actions/checkout@v4
+      # actions/checkout cannot fetch from SHA-256 repositories (this one is), so clone with plain git
+      - name: Checkout
+        shell: bash
+        run: git clone --depth 1 --branch "${{ github.ref_name }}" "https://github.com/${{ github.repository }}.git" .
 
       - uses: pnpm/action-setup@v4
         with:
@@ -41,6 +44,7 @@ jobs:
         if: startsWith(github.ref, 'refs/tags/v')
         uses: softprops/action-gh-release@v2
         with:
+          body_path: RELEASE_NOTES.md
           generate_release_notes: true
           name: "Vanish Sound ${{ github.ref_name }}"
           files: |

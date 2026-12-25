@@ -23,6 +23,7 @@ export const DEFAULT_SETTINGS: AppSettings = {
   autoCheckUpdates: true,
   githubRepo: "darkwzer232/Vanish-Music-AKA-Yotube-Music",
   autoplayRadio: true,
+  normalizeVolume: true,
   playbackRate: 1.0,
   island: {
     enabled: true,
