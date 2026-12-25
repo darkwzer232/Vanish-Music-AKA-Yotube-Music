@@ -24,11 +24,11 @@ export function findActiveLyricIndex(lines: LyricLine[], currentTimeSec: number)
 
 export function hexToRgb(hex: string): [number, number, number] {
   const clean = hex.replace("#", "").trim();
-  if (clean.length !== 6) return [139, 92, 246];
+  if (clean.length !== 6) return [255, 138, 76];
   const r = parseInt(clean.slice(0, 2), 16);
   const g = parseInt(clean.slice(2, 4), 16);
   const b = parseInt(clean.slice(4, 6), 16);
-  if ([r, g, b].some(Number.isNaN)) return [139, 92, 246];
+  if ([r, g, b].some(Number.isNaN)) return [255, 138, 76];
   return [r, g, b];
 }
 

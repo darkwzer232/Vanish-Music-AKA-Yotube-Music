@@ -1,11 +1,18 @@
 import React, { useCallback, useEffect, useRef, useState } from "react";
 import { motion } from "motion/react";
-import { RefreshCw, Loader2, ChevronLeft, ChevronRight } from "lucide-react";
+import { RefreshCw, Loader2, ChevronLeft, ChevronRight, Pause, Play, Radio } from "lucide-react";
 import { useAppStore } from "../../store/useAppStore";
+import { useProgressStore } from "../../store/useProgressStore";
+import { Artwork } from "../Artwork";
+import { LiveMeter } from "../Live";
 import { useShallow } from "zustand/react/shallow";
 import { useT } from "../../i18n/translations";
 import { CompactTrackCard, SquareShelfCard } from "../TrackCard";
 import type { Track } from "../../types/music";
+
+/** Touch devices: shelves appear at once (a staggered entrance per shelf stutters on phones). */
+const COARSE_POINTER =
+  typeof window !== "undefined" && window.matchMedia?.("(pointer: coarse)").matches === true;
 
 function getGreeting(lang: string): string {
   const h = new Date().getHours();
@@ -30,6 +37,7 @@ const ShelfCarousel: React.FC<{ title: string; subtitle?: string | null; childre
   subtitle,
   children,
 }) => {
+  const t = useT(useAppStore((s) => s.settings.language));
   const scrollerRef = useRef<HTMLDivElement | null>(null);
   const [edges, setEdges] = useState({ start: true, end: true });
 
@@ -73,7 +81,8 @@ const ShelfCarousel: React.FC<{ title: string; subtitle?: string | null; childre
               className="icon-btn"
               onClick={() => page(-1)}
               disabled={edges.start}
-              aria-label="Scroll left"
+              aria-label={t.tipScrollLeft}
+              title={t.tipScrollLeft}
             >
               <ChevronLeft size={17} />
             </button>
@@ -81,7 +90,8 @@ const ShelfCarousel: React.FC<{ title: string; subtitle?: string | null; childre
               className="icon-btn"
               onClick={() => page(1)}
               disabled={edges.end}
-              aria-label="Scroll right"
+              aria-label={t.tipScrollRight}
+              title={t.tipScrollRight}
             >
               <ChevronRight size={17} />
             </button>
@@ -95,6 +105,48 @@ const ShelfCarousel: React.FC<{ title: string; subtitle?: string | null; childre
         {children}
       </div>
     </>
+  );
+};
+
+/** The song that plays, first on the screen, with its sound. */
+const HomeStage: React.FC = () => {
+  const { track, language, setTab, togglePlay, startRadio } = useAppStore(
+    useShallow((s) => ({
+      track: s.playback.track,
+      language: s.settings.language,
+      setTab: s.setTab,
+      togglePlay: s.togglePlay,
+      startRadio: s.startRadioFromTrack,
+    }))
+  );
+  const playing = useProgressStore((s) => s.isPlaying);
+  const t = useT(language);
+  if (!track) return null;
+  return (
+    <section className="home-stage" aria-label={t.navNowPlaying}>
+      <button className="home-stage-cover" onClick={() => setTab("now-playing")} aria-label={t.navNowPlaying}>
+        <Artwork src={track.thumbnail} alt={track.title} iconSize={40} />
+      </button>
+      <div className="home-stage-main">
+        <LiveMeter className="home-stage-meter" gap={5} bar={6} />
+        <h2 className="home-stage-title" title={track.title}>
+          {track.title}
+        </h2>
+        <div className="home-stage-row">
+          <div className="home-stage-artist">{track.artist}</div>
+          <div className="home-stage-actions">
+            <button className="btn-primary" onClick={() => void togglePlay()}>
+              {playing ? <Pause size={15} fill="currentColor" /> : <Play size={15} fill="currentColor" />}
+              {playing ? t.tipPause : t.tipPlay}
+            </button>
+            <button className="btn-ghost" onClick={() => void startRadio(track)}>
+              <Radio size={15} />
+              {t.startRadio}
+            </button>
+          </div>
+        </div>
+      </div>
+    </section>
   );
 };
 
@@ -160,6 +212,8 @@ export const HomeView: React.FC = () => {
         </div>
       </div>
 
+      <HomeStage />
+
       {homeLoading && homeShelves.length === 0 && (
         <div
           style={{
@@ -198,7 +252,7 @@ export const HomeView: React.FC = () => {
           <motion.section
             key={shelf.id}
             className="shelf-block"
-            initial={{ opacity: 0, y: 12 }}
+            initial={COARSE_POINTER ? false : { opacity: 0, y: 12 }}
             animate={{ opacity: 1, y: 0 }}
             transition={{ duration: 0.28, delay: Math.min(sIdx * 0.06, 0.24), ease: [0.22, 1, 0.36, 1] }}
           >

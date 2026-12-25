@@ -1,8 +1,10 @@
-import React, { useEffect, useRef } from "react";
-import { X, Music2 } from "lucide-react";
+import React, { useRef } from "react";
+import { X, Music2, MicVocal } from "lucide-react";
 import { useAppStore } from "../../store/useAppStore";
 import { useShallow } from "zustand/react/shallow";
 import { useT } from "../../i18n/translations";
+import { useLyricAutoScroll } from "../../lib/useLyricAutoScroll";
+import { useVoice } from "../Live";
 
 export const LyricsView: React.FC = () => {
   const {
@@ -27,11 +29,8 @@ export const LyricsView: React.FC = () => {
   const t = useT(settings.language);
   const activeRef = useRef<HTMLButtonElement | null>(null);
 
-  useEffect(() => {
-    if (activeRef.current) {
-      activeRef.current.scrollIntoView({ behavior: "smooth", block: "center" });
-    }
-  }, [activeLyricIndex]);
+  useLyricAutoScroll(activeRef, activeLyricIndex);
+  useVoice(activeRef);
 
   const track = playback.track;
 
@@ -58,9 +57,21 @@ export const LyricsView: React.FC = () => {
             </div>
           )}
         </div>
-        <button className="icon-btn" onClick={goBack} title="Close">
-          <X size={18} />
-        </button>
+        <div style={{ display: "flex", gap: 8, flex: "none" }}>
+          {track && (
+            <button
+              className="icon-btn"
+              onClick={() => useAppStore.getState().setKaraokeOpen(true)}
+              title={`${t.karaoke} (K)`}
+              aria-label={t.karaoke}
+            >
+              <MicVocal size={18} />
+            </button>
+          )}
+          <button className="icon-btn" onClick={goBack} title={t.tipClose} aria-label={t.tipClose}>
+            <X size={18} />
+          </button>
+        </div>
       </div>
 
       {!track ? (

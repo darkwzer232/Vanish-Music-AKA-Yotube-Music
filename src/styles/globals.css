@@ -1,35 +1,41 @@
 :root,
 [data-theme="obsidian-glass"] {
-  --font-main: "Manrope", "Inter", -apple-system, BlinkMacSystemFont, sans-serif;
-  --accent-r: 167;
-  --accent-g: 139;
-  --accent-b: 250;
+  /* Warm graphite and one ember accent: a room with the lights down, not a dashboard. */
+  --font-main: "Golos Text Variable", "Segoe UI", system-ui, sans-serif;
+  --font-mono: "JetBrains Mono Variable", ui-monospace, Consolas, monospace;
+  /* Titles only: wide and round, with a full Cyrillic set. */
+  --font-display: "Unbounded Variable", var(--font-main);
+  --ease-out: cubic-bezier(0.22, 1, 0.36, 1);
+  --player-h: 84px;
+  --accent-r: 255;
+  --accent-g: 138;
+  --accent-b: 76;
   --accent: rgb(var(--accent-r), var(--accent-g), var(--accent-b));
   --accent-10: rgba(var(--accent-r), var(--accent-g), var(--accent-b), 0.11);
   --accent-18: rgba(var(--accent-r), var(--accent-g), var(--accent-b), 0.18);
   --accent-30: rgba(var(--accent-r), var(--accent-g), var(--accent-b), 0.32);
 
-  --bg-base: #09090b;
-  --bg-rail: rgba(12, 12, 16, 0.78);
-  --bg-chrome: rgba(10, 10, 13, 0.72);
-  --bg-elevated: rgba(255, 255, 255, 0.042);
-  --bg-hover: rgba(255, 255, 255, 0.072);
-  --bg-popover: rgba(18, 18, 24, 0.94);
-  --hairline: rgba(255, 255, 255, 0.068);
-  --hairline-strong: rgba(255, 255, 255, 0.125);
+  --bg-base: #0d0c0b;
+  --bg-rail: transparent;
+  --bg-chrome: #0d0c0b;
+  --bg-elevated: rgba(255, 240, 225, 0.045);
+  --bg-hover: rgba(255, 240, 225, 0.08);
+  --bg-popover: rgba(26, 23, 20, 0.97);
+  --hairline: rgba(255, 240, 225, 0.075);
+  --hairline-strong: rgba(255, 240, 225, 0.14);
 
-  --text-primary: #f5f5f7;
-  --text-secondary: #a1a1aa;
-  --text-muted: #7c7c88;
-  --play-bg: #ffffff;
-  --play-fg: #09090b;
+  --text-primary: #f6f1ea;
+  --text-secondary: #b0a79d;
+  --text-muted: #8c8379;
+  --play-bg: #f6f1ea;
+  --play-fg: #0d0c0b;
   --cover-ambient-opacity: 0.22;
 }
 
 [data-theme="midnight-black"] {
   --bg-base: #000000;
-  --bg-rail: rgba(6, 6, 8, 0.92);
-  --bg-chrome: rgba(4, 4, 6, 0.9);
+  --bg-rail: transparent;
+  --bg-chrome: #000000;
   --bg-elevated: rgba(255, 255, 255, 0.04);
   --bg-hover: rgba(255, 255, 255, 0.075);
   --bg-popover: rgba(12, 12, 15, 0.97);
@@ -48,8 +54,8 @@
   --accent-g: 222;
   --accent-b: 148;
   --bg-base: #070f0b;
-  --bg-rail: rgba(10, 20, 15, 0.84);
-  --bg-chrome: rgba(8, 17, 13, 0.82);
+  --bg-rail: transparent;
+  --bg-chrome: #070f0b;
   --bg-elevated: rgba(130, 255, 195, 0.045);
   --bg-hover: rgba(130, 255, 195, 0.085);
   --bg-popover: rgba(13, 25, 19, 0.95);
@@ -65,8 +71,8 @@
 
 [data-theme="alabaster-light"] {
   --bg-base: #f5f5f7;
-  --bg-rail: rgba(255, 255, 255, 0.78);
-  --bg-chrome: rgba(255, 255, 255, 0.8);
+  --bg-rail: transparent;
+  --bg-chrome: #f5f5f7;
   --bg-elevated: rgba(15, 23, 42, 0.04);
   --bg-hover: rgba(15, 23, 42, 0.075);
   --bg-popover: rgba(255, 255, 255, 0.96);
@@ -109,6 +115,10 @@ textarea {
   font-family: inherit;
 }
 
+select {
+  font-family: inherit;
+}
+
 button {
   font-family: inherit;
   color: inherit;
@@ -137,8 +147,8 @@ button {
 .app-shell {
   position: relative;
   display: grid;
-  grid-template-columns: 226px 1fr;
-  grid-template-rows: 52px 1fr 78px;
+  grid-template-columns: 226px minmax(0, 1fr);
+  grid-template-rows: 52px minmax(0, 1fr) var(--player-h);
   grid-template-areas:
     "sidebar titlebar"
     "sidebar content"
@@ -149,7 +159,8 @@ button {
   overflow: hidden;
 }
 
-/* Zero-lag GPU-accelerated Ambient Glow (0.1ms GPU vs 18ms full-screen blur(110px)) */
+/* The light behind everything: three lobes standing on the player's line, moved by the music
+   (components/Live.tsx). Painted once; only transform and opacity change. */
 .ambient-canvas {
   position: fixed;
   inset: 0;
@@ -159,33 +170,88 @@ button {
   contain: strict;
 }
 
-.ambient-glow-layer {
+.music-field {
   position: absolute;
-  inset: 0;
-  background:
-    radial-gradient(
-      ellipse 72% 48% at 54% -6%,
-      rgba(var(--accent-r), var(--accent-g), var(--accent-b), 0.2),
-      transparent 72%
-    ),
-    radial-gradient(
-      ellipse 46% 36% at 88% 98%,
-      rgba(var(--accent-r), var(--accent-g), var(--accent-b), 0.08),
-      transparent 68%
-    );
-  transition: background 0.9s ease;
-  transform: translateZ(0);
+  inset: auto 0 var(--field-floor, var(--player-h)) 0;
+  height: 72vh;
+  opacity: var(--field-strength, 0.62);
+  pointer-events: none;
 }
 
-[data-theme="midnight-black"] .ambient-glow-layer {
-  opacity: 0.45;
+.music-field i {
+  position: absolute;
+  bottom: 0;
+  width: 78%;
+  height: 100%;
+  transform-origin: 50% 100%;
+  transform: scaleY(0.62);
+  opacity: 0.5;
+  will-change: transform, opacity;
+  background: radial-gradient(ellipse 50% 100% at 50% 100%, var(--lobe), transparent 72%);
 }
 
-[data-theme="alabaster-light"] .ambient-glow-layer {
-  opacity: 0.65;
+.music-field i:nth-child(1) {
+  left: -16%;
+  --lobe: rgba(var(--accent-r), var(--accent-g), var(--accent-b), 0.42);
+}
+.music-field i:nth-child(2) {
+  left: 18%;
+  --lobe: rgba(var(--accent-r), var(--accent-g), var(--accent-b), 0.24);
+}
+.music-field i:nth-child(3) {
+  left: 48%;
+  --lobe: rgba(var(--accent-r), var(--accent-g), var(--accent-b), 0.3);
 }
 
-/* ---------------- Left Translucent Rail ---------------- */
+[data-theme="midnight-black"] {
+  --field-strength: 0.42;
+}
+
+[data-theme="alabaster-light"] {
+  --field-strength: 0.7;
+}
+
+/* ---------------- Pieces that move with the music ---------------- */
+
+.live-line {
+  position: absolute;
+  left: 0;
+  top: 50%;
+  width: 100%;
+  height: 64px;
+  margin-top: -32px;
+  color: var(--accent);
+  --line-rest: var(--hairline-strong);
+  pointer-events: none;
+}
+
+.live-meter {
+  /* A canvas is as tall as its last drawing: keep that out of the layout. */
+  contain: strict;
+  display: block;
+  width: 100%;
+  color: var(--accent);
+  pointer-events: none;
+}
+
+.live-bars {
+  display: inline-flex;
+  align-items: flex-end;
+  gap: 2px;
+  height: 14px;
+  flex: none;
+}
+
+.live-bars i {
+  width: 3px;
+  height: 100%;
+  border-radius: 1.5px;
+  background: var(--accent);
+  transform: scaleY(0.2);
+  transform-origin: 50% 100%;
+}
+
+/* ---------------- Left Rail ---------------- */
 
 .sidebar {
   grid-area: sidebar;
@@ -194,7 +260,6 @@ button {
   display: flex;
   flex-direction: column;
   background: var(--bg-rail);
-  border-right: 1px solid var(--hairline);
   min-height: 0;
   overflow: hidden;
   contain: layout style;
@@ -217,9 +282,10 @@ button {
 }
 
 .sidebar-brand-name {
-  font-size: 14px;
-  font-weight: 800;
-  letter-spacing: -0.025em;
+  font-family: var(--font-display);
+  font-size: 12.5px;
+  font-weight: 600;
+  letter-spacing: -0.02em;
 }
 
 .nav-section {
@@ -251,30 +317,36 @@ button {
 
 .nav-item.active {
   color: var(--text-primary);
+  font-weight: 700;
 }
 
 .nav-active-pill {
   position: absolute;
-  inset: 0;
-  border-radius: 10px;
-  background: var(--bg-hover);
+  inset: 9px auto 9px 0;
+  width: 3px;
+  border-radius: 2px;
+  background: var(--accent);
   z-index: -1;
 }
 
-.nav-active-bar {
-  position: absolute;
-  left: 0;
-  top: 8px;
-  bottom: 8px;
-  width: 3px;
-  border-radius: 999px;
+.nav-badge {
+  margin-left: auto;
+  min-width: 20px;
+  height: 20px;
+  padding: 0 4px;
+  border-radius: 10px;
   background: var(--accent);
+  color: #160d07;
+  font-size: 11px;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  display: inline-grid;
+  place-items: center;
 }
 
 .sidebar-sep {
-  height: 1px;
-  background: var(--hairline);
-  margin: 8px 14px;
+  height: 0;
+  margin: 10px 0;
 }
 
 .sidebar-subhead {
@@ -282,10 +354,8 @@ button {
   align-items: center;
   justify-content: space-between;
   padding: 4px 16px 6px;
-  font-size: 11px;
-  font-weight: 700;
-  letter-spacing: 0.05em;
-  text-transform: uppercase;
+  font-size: 12.5px;
+  font-weight: 600;
   color: var(--text-muted);
 }
 
@@ -345,7 +415,8 @@ button {
 
 .sidebar-footnote {
   padding: 10px 16px;
-  border-top: 1px solid var(--hairline);
+  /* Room for the living line, which rises over the rail. */
+  margin-bottom: 26px;
   display: flex;
   align-items: center;
   justify-content: space-between;
@@ -364,8 +435,7 @@ button {
   justify-content: space-between;
   gap: 14px;
   padding: 0 10px 0 22px;
-  background: var(--bg-chrome);
-  border-bottom: 1px solid var(--hairline);
+  background: transparent;
   -webkit-app-region: drag;
   contain: layout style;
 }
@@ -516,12 +586,17 @@ button {
   min-width: 0;
   overflow-y: auto;
   overflow-x: hidden;
-  padding: 24px 32px 36px;
+  padding: 24px 32px 62px;
+  /* The song's line rises over the last pixels of the page: they fade so it crosses no text. */
+  -webkit-mask-image: linear-gradient(to top, transparent 20px, #000 60px);
+  mask-image: linear-gradient(to top, transparent 20px, #000 60px);
 }
 
 .content-stage.no-pad {
   padding: 0;
   overflow: hidden;
+  -webkit-mask-image: none;
+  mask-image: none;
 }
 
 /* ---------------- Editorial Home & Mood Strip ---------------- */
@@ -536,9 +611,12 @@ button {
 }
 
 .greeting-title {
+  font-family: var(--font-display);
   font-size: 26px;
-  font-weight: 800;
+  font-weight: 600;
   letter-spacing: -0.035em;
+  line-height: 1.15;
+  text-wrap: balance;
 }
 
 .mood-bar {
@@ -565,15 +643,92 @@ button {
 }
 
 .mood-chip.active {
-  color: var(--play-fg);
+  color: var(--text-primary);
 }
 
 .mood-chip-bg {
   position: absolute;
-  inset: 0;
-  border-radius: 999px;
-  background: var(--play-bg);
+  inset: auto 14px 1px;
+  height: 2.5px;
+  border-radius: 2px;
+  background: var(--accent);
   z-index: -1;
+}
+
+/* What plays now, on the first screen: the bars fill the panel behind the title. */
+.home-stage {
+  position: relative;
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  gap: 24px;
+  height: 208px;
+  margin-bottom: 36px;
+}
+
+.home-stage-cover {
+  height: 100%;
+  aspect-ratio: 1;
+  border-radius: 18px;
+  overflow: hidden;
+  transition: transform 0.2s var(--ease-out);
+}
+
+.home-stage-cover:active {
+  transform: scale(0.97);
+}
+
+.home-stage-main {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+}
+
+.home-stage-meter {
+  flex: 1 1 0;
+  height: 0;
+  min-height: 0;
+  margin-bottom: 18px;
+  opacity: 0.9;
+}
+
+.home-stage-title {
+  font-family: var(--font-display);
+  font-size: clamp(22px, 2.7vw, 34px);
+  font-weight: 600;
+  letter-spacing: -0.04em;
+  line-height: 1.12;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  padding-bottom: 3px;
+}
+
+.home-stage-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  margin-top: 6px;
+  /* The buttons go under a name that would not fit beside them. */
+  flex-wrap: wrap;
+}
+
+.home-stage-artist {
+  flex: 1 1 140px;
+  color: var(--text-secondary);
+  font-size: 15px;
+  min-width: 0;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.home-stage-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
 }
 
 .shelf-block {
@@ -588,9 +743,11 @@ button {
 }
 
 .shelf-title {
-  font-size: 18px;
-  font-weight: 800;
+  font-family: var(--font-display);
+  font-size: 16px;
+  font-weight: 600;
   letter-spacing: -0.025em;
+  line-height: 1.25;
 }
 
 .shelf-sub {
@@ -613,13 +770,20 @@ button {
   padding: 7px 10px 7px 7px;
   border-radius: 11px;
   background: transparent;
-  transition: background 0.16s ease;
+  transition:
+    background 0.16s ease,
+    transform 0.12s ease;
   cursor: pointer;
   min-width: 0;
 }
 
 .compact-row:hover {
   background: var(--bg-elevated);
+}
+
+/* Press effect (was a motion.div whileTap per row) */
+.compact-row:active {
+  transform: scale(0.99);
 }
 
 .compact-row.playing {
@@ -656,6 +820,26 @@ button {
   opacity: 1;
 }
 
+/* The playing song shows its sound; the pause sign takes over under the pointer. */
+.thumb-play-mask > * {
+  grid-area: 1 / 1;
+}
+.thumb-play-mask .live-bars {
+  height: 18px;
+}
+.thumb-play-mask .live-bars i {
+  background: #fff;
+}
+.thumb-play-mask .live-bars + svg,
+.compact-row:hover .thumb-play-mask .live-bars,
+.compact-row:focus-visible .thumb-play-mask .live-bars {
+  opacity: 0;
+}
+.compact-row:hover .thumb-play-mask .live-bars + svg,
+.compact-row:focus-visible .thumb-play-mask .live-bars + svg {
+  opacity: 1;
+}
+
 .item-info {
   flex: 1;
   min-width: 0;
@@ -689,6 +873,13 @@ button {
   opacity: 1;
 }
 
+/* Touch screens have no hover: keep the like button visible */
+@media (pointer: coarse) {
+  .compact-row .row-like {
+    opacity: 1;
+  }
+}
+
 /* Editorial Square Cards */
 .square-grid {
   display: grid;
@@ -702,6 +893,14 @@ button {
   gap: 10px;
   cursor: pointer;
   min-width: 0;
+  transition: transform 0.22s cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+/* Lift on hover (was a motion.div whileHover per card); only where a real pointer hovers */
+@media (hover: hover) {
+  .square-card:hover {
+    transform: translateY(-3px);
+  }
 }
 
 .square-art-wrap {
@@ -951,13 +1150,43 @@ button {
   position: relative;
   z-index: 30;
   display: grid;
-  grid-template-columns: 276px 1fr 340px;
+  /* The right side keeps the room its buttons and the volume need; a long song name gives way. */
+  grid-template-columns: minmax(0, 1fr) auto minmax(max-content, 1fr);
   align-items: center;
-  padding: 0 20px;
-  gap: 18px;
+  padding: 6px 20px 0;
+  gap: 24px;
   background: var(--bg-chrome);
-  border-top: 1px solid var(--hairline);
   contain: layout style;
+}
+
+/* The one line on the screen: the bar's upper edge is the song itself. */
+.player-bar .scrub-wrap.live {
+  position: absolute;
+  z-index: 1;
+  left: var(--line-inset, 0px);
+  right: var(--line-inset, 0px);
+  top: -10px;
+  height: 20px;
+}
+
+.player-bar .scrub-wrap.live .scrub-rail {
+  height: 0;
+  background: none;
+}
+
+.player-bar .scrub-wrap.live .scrub-preview {
+  top: -1.5px;
+  height: 3px;
+}
+
+.player-bar .scrub-wrap.live .scrub-fill {
+  background: none;
+}
+
+.player-bar .scrub-wrap.live .scrub-thumb {
+  width: 14px;
+  height: 14px;
+  right: -7px;
 }
 
 .player-left {
@@ -967,15 +1196,18 @@ button {
   min-width: 0;
 }
 
+.player-left .item-info {
+  flex: 0 1 auto;
+}
+
 .player-cover {
-  width: 48px;
-  height: 48px;
-  border-radius: 9px;
+  width: 54px;
+  height: 54px;
+  border-radius: 12px;
   overflow: hidden;
   flex-shrink: 0;
   cursor: pointer;
-  box-shadow: 0 6px 18px rgba(0, 0, 0, 0.4);
-  transition: transform 0.2s cubic-bezier(0.22, 1, 0.36, 1);
+  transition: transform 0.2s var(--ease-out);
 }
 
 .player-cover:hover {
@@ -983,30 +1215,28 @@ button {
 }
 
 .player-center {
-  display: flex;
-  flex-direction: column;
+  display: grid;
+  grid-template-columns: 46px auto 46px;
   align-items: center;
-  gap: 4px;
-  width: 100%;
-  max-width: 560px;
-  margin: 0 auto;
+  gap: 14px;
 }
 
 .transport {
   display: flex;
   align-items: center;
-  gap: 10px;
+  gap: 8px;
+  grid-area: 1 / 2;
 }
 
 .play-btn {
-  width: 36px;
-  height: 36px;
+  width: 46px;
+  height: 46px;
   border-radius: 50%;
   background: var(--play-bg);
   color: var(--play-fg);
   display: grid;
   place-items: center;
-  transition: transform 0.16s cubic-bezier(0.22, 1, 0.36, 1);
+  transition: transform 0.16s var(--ease-out);
 }
 
 .play-btn:hover {
@@ -1018,21 +1248,22 @@ button {
 }
 
 .seek-line {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  width: 100%;
+  display: contents;
 }
 
 .time-txt {
-  font-size: 11px;
+  grid-area: 1 / 1;
+  font-size: 12px;
+  font-weight: 600;
   font-variant-numeric: tabular-nums;
-  color: var(--text-muted);
-  min-width: 34px;
+  color: var(--text-secondary);
+  text-align: right;
 }
 
 .time-txt.right {
-  text-align: right;
+  grid-area: 1 / 3;
+  text-align: left;
+  color: var(--text-muted);
 }
 
 .player-right {
@@ -1047,34 +1278,68 @@ button {
   align-items: center;
   gap: 6px;
   width: 112px;
+  flex-shrink: 0;
 }
 
 /* ---------------- Immersive Now Playing & Apple-Music-Style Lyrics ---------------- */
 
 .np-layout {
   display: grid;
-  grid-template-columns: minmax(300px, 390px) 1fr;
-  gap: 40px;
+  grid-template-columns: minmax(240px, min(390px, 40%)) minmax(0, 1fr);
+  gap: clamp(20px, 3vw, 40px);
   height: 100%;
-  padding: 28px 36px;
+  padding: clamp(16px, 3vh, 28px) clamp(18px, 3vw, 36px);
   overflow: hidden;
 }
 
 .np-left {
   display: flex;
   flex-direction: column;
-  justify-content: center;
-  gap: 20px;
+  justify-content: safe center;
+  gap: clamp(12px, 2.4vh, 20px);
   min-width: 0;
+  min-height: 0;
+  overflow: hidden auto;
+  scrollbar-width: none;
 }
 
 .np-art-stage {
   width: 100%;
-  max-width: 360px;
+  /* Low windows: the cover shrinks so the title and buttons under it stay on screen. */
+  max-width: min(380px, max(140px, calc(100vh - var(--player-h) - 350px)));
+  flex: none;
   aspect-ratio: 1;
   border-radius: 18px;
   overflow: hidden;
   box-shadow: 0 28px 64px -16px rgba(0, 0, 0, 0.68);
+}
+
+/* The cover sounds: bars hang from its lower edge, like a reflection. */
+.np-meter {
+  height: 46px;
+  margin-top: calc(-1 * clamp(12px, 2.4vh, 20px) + 6px);
+  max-width: min(380px, max(140px, calc(100vh - var(--player-h) - 350px)));
+  opacity: 0.8;
+  flex: none;
+}
+
+.np-title {
+  font-family: var(--font-display);
+  font-size: 24px;
+  font-weight: 600;
+  letter-spacing: -0.035em;
+  line-height: 1.18;
+  text-wrap: balance;
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  overflow: hidden;
+}
+
+.np-artist {
+  margin-top: 6px;
+  font-size: 14px;
+  color: var(--text-secondary);
 }
 
 .np-right {
@@ -1088,9 +1353,8 @@ button {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  padding-bottom: 14px;
-  border-bottom: 1px solid var(--hairline);
-  margin-bottom: 12px;
+  gap: 8px;
+  margin-bottom: 8px;
   flex-shrink: 0;
 }
 
@@ -1114,10 +1378,10 @@ button {
   text-align: left;
   padding: 10px 14px;
   border-radius: 12px;
-  font-size: 22px;
+  font-size: 24px;
   font-weight: 700;
   letter-spacing: -0.02em;
-  line-height: 1.38;
+  line-height: 1.34;
   color: var(--text-primary);
   opacity: 0.34;
   transition:
@@ -1125,7 +1389,6 @@ button {
     transform 0.26s cubic-bezier(0.22, 1, 0.36, 1),
     background 0.18s ease;
   transform-origin: left center;
-  will-change: transform, opacity;
 }
 
 .lyric-row:hover {
@@ -1134,6 +1397,8 @@ button {
 }
 
 .lyric-row.active {
+  /* Only the active line gets its own layer (dozens of always-promoted rows cost GPU memory) */
+  will-change: transform, opacity;
   opacity: 1;
   transform: scale(1.02) translateZ(0);
   color: var(--text-primary);
@@ -1200,6 +1465,15 @@ button {
   color: var(--accent);
 }
 
+/* Its own class: the player's .time-txt is pinned to a column of the player bar. */
+.row-time {
+  font-size: 12px;
+  font-weight: 600;
+  font-variant-numeric: tabular-nums;
+  color: var(--text-muted);
+  text-align: right;
+}
+
 /* ---------------- Queue Drawer & Context Menu ---------------- */
 
 .queue-drawer {
@@ -1263,6 +1537,10 @@ button {
   position: fixed;
   z-index: 95;
   min-width: 218px;
+  max-width: min(320px, calc(100vw - 16px));
+  max-height: calc(100vh - 16px);
+  overflow-y: auto;
+  scrollbar-width: none;
   padding: 5px;
   border-radius: 12px;
   background: var(--bg-popover);
@@ -1375,7 +1653,7 @@ button {
 .theme-swatch-bar {
   height: 34px;
   border-radius: 8px;
-  border: 1px solid rgba(255, 255, 255, 0.1);
+  box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.1);
 }
 
 .switch {
@@ -1424,6 +1702,28 @@ button {
   outline: none;
 }
 
+.setting-row > div {
+  min-width: 0;
+  max-width: 100%;
+}
+/* The text gives way, the buttons keep their size; when even that is too tight they go under it. */
+.setting-row {
+  flex-wrap: wrap;
+  row-gap: 10px;
+}
+.setting-row > :first-child:not(:only-child) {
+  flex: 1 1 150px;
+}
+.setting-row > div:not(.setting-text, :first-child) {
+  flex-wrap: wrap;
+}
+
+.field-select {
+  min-width: 0;
+  max-width: 100%;
+  text-overflow: ellipsis;
+}
+
 .field-select option {
   background: #141418;
   color: #f5f5f7;
@@ -1439,6 +1739,7 @@ button {
 .seg-tabs {
   display: inline-flex;
   align-items: center;
+  min-width: 0;
   gap: 4px;
   padding: 3px;
   border-radius: 10px;
@@ -1447,6 +1748,10 @@ button {
 
 .seg-tab {
   position: relative;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  min-width: 0;
   height: 28px;
   padding: 0 13px;
   border-radius: 7px;
@@ -1454,6 +1759,11 @@ button {
   font-weight: 600;
   color: var(--text-secondary);
   transition: color 0.15s;
+}
+
+/* The short "Lyrics" tab keeps its width; the long queue label is the one that ellipsizes. */
+.np-tabs-bar .seg-tab:first-child {
+  flex: none;
 }
 
 .seg-tab.active {
@@ -1493,37 +1803,6 @@ button {
   color: #fda4af;
 }
 
-/* Animated Equalizer */
-.mini-eq {
-  display: inline-flex;
-  align-items: flex-end;
-  gap: 2px;
-  height: 13px;
-}
-
-.mini-eq span {
-  width: 2.5px;
-  border-radius: 999px;
-  background: var(--accent);
-  animation: eqBounce 0.85s ease-in-out infinite alternate;
-}
-
-.mini-eq span:nth-child(2) {
-  animation-delay: 0.22s;
-}
-.mini-eq span:nth-child(3) {
-  animation-delay: 0.45s;
-}
-
-@keyframes eqBounce {
-  from {
-    height: 3px;
-  }
-  to {
-    height: 13px;
-  }
-}
-
 @keyframes spin {
   to {
     transform: rotate(360deg);
@@ -1536,12 +1815,23 @@ button {
 
 /* ---------------- Studio 10-Band Equalizer Panel ---------------- */
 
+/* In a low window the panel scrolls: its parts keep their height. */
+.eq-panel > * {
+  flex-shrink: 0;
+}
+.context-item {
+  overflow-wrap: anywhere;
+}
+
 .eq-panel {
   position: fixed;
   right: 16px;
   bottom: 90px;
   width: 556px;
   max-width: calc(100vw - 32px);
+  max-height: calc(100vh - 118px);
+  overflow-y: auto;
+  scrollbar-width: none;
   z-index: 48;
   border-radius: 18px;
   background: var(--bg-popover);
@@ -1941,13 +2231,761 @@ button {
 }
 
 /* Respect the OS "reduce motion" setting */
-@media (prefers-reduced-motion: reduce) {
-  *,
-  *::before,
-  *::after {
-    animation-duration: 0.001ms !important;
-    animation-iteration-count: 1 !important;
-    transition-duration: 0.001ms !important;
-    scroll-behavior: auto !important;
+html[data-still] *,
+html[data-still] *::before,
+html[data-still] *::after {
+  animation-duration: 0.001ms !important;
+  animation-iteration-count: 1 !important;
+  transition-duration: 0.001ms !important;
+  scroll-behavior: auto !important;
+}
+
+/* ───────────── Import view ───────────── */
+.import-wrap {
+  max-width: 860px;
+  display: flex;
+  flex-direction: column;
+  gap: 18px;
+}
+.import-lead {
+  margin-top: 6px;
+  color: var(--text-secondary);
+  font-size: 13.5px;
+  line-height: 1.5;
+  max-width: 62ch;
+}
+.import-steps {
+  list-style: none;
+  display: flex;
+  gap: 18px;
+  flex-wrap: wrap;
+  font-size: 12.5px;
+  color: var(--text-muted);
+}
+.import-steps li {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+}
+.import-steps li.active {
+  color: var(--text-primary);
+  font-weight: 700;
+}
+.import-steps li.done {
+  color: var(--text-secondary);
+}
+.import-step-num {
+  display: inline-grid;
+  place-items: center;
+  width: 20px;
+  height: 20px;
+  border-radius: 50%;
+  font-size: 11px;
+  font-weight: 800;
+  background: var(--bg-elevated);
+  border: 1px solid var(--hairline-strong);
+}
+.import-steps li.active .import-step-num {
+  background: var(--accent);
+  border-color: transparent;
+  color: var(--play-fg);
+}
+.import-steps li.done .import-step-num {
+  background: var(--accent-18);
+  border-color: transparent;
+  color: var(--accent);
+}
+.import-tab-icon {
+  display: inline-flex;
+  margin-right: 6px;
+  vertical-align: -2px;
+}
+.import-card {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  padding: 18px;
+  border-radius: 14px;
+  background: var(--bg-elevated);
+  border: 1px solid var(--hairline);
+}
+.import-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+.import-between {
+  justify-content: space-between;
+}
+.import-grow {
+  flex: 1 1 320px;
+  min-width: 0;
+}
+.import-textarea {
+  width: 100%;
+  resize: vertical;
+  min-height: 110px;
+  font-family: inherit;
+  line-height: 1.5;
+}
+.import-hints {
+  margin: 0;
+  padding-left: 18px;
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  font-size: 12.5px;
+  color: var(--text-secondary);
+  line-height: 1.45;
+}
+.import-hints b {
+  color: var(--text-primary);
+  font-weight: 650;
+}
+.import-wrap code {
+  font-family: var(--font-mono);
+  font-size: 0.92em;
+  padding: 1px 5px;
+  border-radius: 5px;
+  background: var(--bg-hover);
+  color: var(--text-primary);
+  user-select: all;
+}
+.import-alert {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 10px 12px;
+  border-radius: 10px;
+  font-size: 13px;
+  color: #fecaca;
+  background: rgba(239, 68, 68, 0.12);
+  border: 1px solid rgba(239, 68, 68, 0.28);
+}
+.import-alert span {
+  flex: 1;
+}
+.import-services {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+.import-service {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 12px 14px;
+  border-radius: 11px;
+  border: 1px solid var(--hairline);
+  background: rgba(0, 0, 0, 0.12);
+}
+.import-service-name {
+  display: inline-flex;
+  align-items: center;
+  gap: 9px;
+  font-weight: 700;
+  font-size: 14px;
+}
+.import-spotify-setup {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.import-spotify-setup .field-input {
+  max-width: 360px;
+  font-family: var(--font-mono);
+}
+.import-stage {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 12.5px;
+  color: var(--text-secondary);
+}
+.import-cols,
+.import-results {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+.import-cols > li {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 8px;
+  border-radius: 9px;
+}
+.import-cols > li:hover {
+  background: var(--bg-hover);
+}
+.import-col {
+  flex: 1;
+  display: flex;
+  align-items: flex-start;
+  gap: 11px;
+  cursor: pointer;
+  min-width: 0;
+}
+.import-col input,
+.import-tr input {
+  margin-top: 3px;
+  accent-color: var(--accent);
+  width: 15px;
+  height: 15px;
+  flex: none;
+}
+.import-col-main {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+.import-note {
+  font-size: 12px;
+  color: #fcd34d;
+  line-height: 1.4;
+}
+.import-bar {
+  height: 8px;
+  border-radius: 99px;
+  background: var(--bg-hover);
+  overflow: hidden;
+}
+.import-bar span {
+  display: block;
+  height: 100%;
+  border-radius: inherit;
+  background: var(--accent);
+  transition: width 0.25s ease;
+}
+.import-counts {
+  display: inline-flex;
+  gap: 14px;
+  font-size: 12.5px;
+  font-variant-numeric: tabular-nums;
+}
+.import-counts span {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+}
+.import-counts .ok {
+  color: #4ade80;
+}
+.import-counts .weak {
+  color: #fbbf24;
+}
+.import-counts .miss {
+  color: #f87171;
+}
+.import-result-head .import-counts span::before {
+  content: "";
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: currentColor;
+}
+.import-result-head {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 9px 8px;
+  border-radius: 9px;
+  text-align: left;
+  color: inherit;
+}
+.import-result-head:hover {
+  background: var(--bg-hover);
+}
+.import-result-head .item-title {
+  flex: 1;
+  min-width: 0;
+}
+.import-table {
+  display: flex;
+  flex-direction: column;
+  max-height: 420px;
+  overflow-y: auto;
+  margin: 2px 0 8px 24px;
+  border-left: 1px solid var(--hairline);
+}
+.import-tr {
+  display: grid;
+  grid-template-columns: 20px 1fr 1fr 28px;
+  align-items: center;
+  gap: 10px;
+  padding: 6px 10px;
+  border-radius: 8px;
+}
+.import-tr:hover {
+  background: var(--bg-hover);
+}
+.import-tr.weak {
+  box-shadow: inset 2px 0 0 #fbbf24;
+}
+.import-tr.missing {
+  opacity: 0.6;
+  box-shadow: inset 2px 0 0 #f87171;
+}
+.import-td {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+.import-td .item-title,
+.import-td .item-sub {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.import-done {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  flex-wrap: wrap;
+}
+.import-done > svg {
+  color: var(--accent);
+  flex: none;
+}
+.import-done > div {
+  flex: 1 1 260px;
+}
+
+.import-advanced {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  font-size: 12.5px;
+  color: var(--text-secondary);
+}
+.import-advanced summary {
+  cursor: pointer;
+  width: fit-content;
+  color: var(--text-secondary);
+}
+.import-advanced summary:hover {
+  color: var(--text-primary);
+}
+.import-advanced[open] summary {
+  margin-bottom: 8px;
+}
+
+/* ---------------- Phones (Android): one column, bottom tab bar ---------------- */
+
+.mobile-nav {
+  display: none;
+}
+
+/* Small desktop windows (and laptops with 125-150 % scaling): narrower chrome so nothing
+   is pushed off the right or bottom edge. */
+@media (max-width: 1100px) {
+  .app-shell {
+    grid-template-columns: 196px minmax(0, 1fr);
   }
+  .player-bar {
+    grid-template-columns: minmax(0, 1fr) auto auto;
+    gap: 12px;
+    padding: 6px 14px 0;
+  }
+  .vol-wrap {
+    width: 84px;
+  }
+  .kbd-hint {
+    display: none;
+  }
+  .titlebar {
+    gap: 8px;
+    padding-left: 14px;
+  }
+  .search-box {
+    min-width: 110px;
+  }
+}
+
+/* Small windows: the song's name matters more than the clock (the line still shows it). */
+@media (max-width: 940px) {
+  .player-bar .time-txt {
+    display: none;
+  }
+  .np-tabs-bar .seg-tab {
+    padding: 0 8px;
+    font-size: 12px;
+  }
+  .np-tabs-bar .seg-tab svg {
+    display: none;
+  }
+  .player-center {
+    display: flex;
+  }
+  .player-right .vol-wrap {
+    width: 64px;
+  }
+}
+
+@media (max-height: 600px) {
+  .app-shell {
+    --player-h: 72px;
+    grid-template-rows: 48px minmax(0, 1fr) var(--player-h);
+  }
+  .np-left .btn-ghost {
+    height: 30px;
+    padding: 0 10px;
+    font-size: 11.5px;
+  }
+  .np-left .np-meter {
+    display: none;
+  }
+  .np-left .np-art-stage {
+    max-width: max(104px, calc(100vh - var(--player-h) - 350px));
+  }
+  .np-left .np-title {
+    font-size: 19px;
+  }
+  .eq-panel.eq-panel.eq-panel {
+    gap: 9px;
+    padding-block: 12px;
+  }
+}
+
+/* Low windows: a tighter rail, so the playlists and the footer still fit under the menu. */
+@media (min-width: 761px) and (max-height: 640px) {
+  .sidebar .nav-section {
+    gap: 0;
+  }
+  .sidebar .nav-item.nav-item.nav-item {
+    height: 31px;
+  }
+  .sidebar .sidebar-sep {
+    margin: 4px 0;
+  }
+  .sidebar .sidebar-footnote {
+    padding-block: 4px;
+  }
+}
+
+@media (max-width: 760px) {
+  .app-shell {
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-rows: auto minmax(0, 1fr) auto auto;
+    grid-template-areas:
+      "titlebar"
+      "content"
+      "player"
+      "nav";
+    padding-top: env(safe-area-inset-top, 0px);
+    padding-bottom: env(safe-area-inset-bottom, 0px);
+  }
+
+  .sidebar,
+  .win-controls,
+  .kbd-hint,
+  .titlebar-right .chrome-pill:not(:last-child),
+  .player-right,
+  .player-center .transport > .icon-btn:first-child,
+  .player-center .transport > .icon-btn:last-child,
+  .seek-line .time-txt {
+    display: none !important;
+  }
+
+  .titlebar {
+    height: 56px;
+    padding: 0 10px;
+    gap: 8px;
+    -webkit-app-region: no-drag;
+  }
+  .titlebar-left {
+    flex: 1;
+    min-width: 0;
+  }
+  .search-box {
+    max-width: none;
+    height: 40px;
+  }
+  .titlebar-right .chrome-pill span:not(.status-dot) {
+    display: none;
+  }
+
+  .content-stage {
+    padding: 16px 14px 24px;
+  }
+  .home-stage {
+    height: 156px;
+    gap: 16px;
+  }
+  .home-stage-actions .btn-ghost {
+    display: none;
+  }
+
+  /* Mini player: cover + title, transport on the right, thin seek line underneath. */
+  .player-bar {
+    grid-template-columns: minmax(0, 1fr) auto;
+    grid-template-areas:
+      "left transport"
+      "seek seek";
+    row-gap: 2px;
+    padding: 8px 12px 4px;
+    height: auto;
+  }
+  .player-left {
+    grid-area: left;
+  }
+  .player-left > .icon-btn {
+    display: none;
+  }
+  .player-left > div,
+  .player-left .item-info {
+    min-width: 0;
+  }
+  .player-left .item-title,
+  .player-left .item-sub {
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  .content-stage button {
+    max-width: 100%;
+  }
+  .content-stage button > span {
+    white-space: normal;
+    text-align: left;
+  }
+  .player-cover {
+    width: 42px;
+    height: 42px;
+  }
+  .player-center {
+    display: contents;
+  }
+  .player-center .transport {
+    grid-area: transport;
+    gap: 4px;
+  }
+  .player-center .seek-line {
+    grid-area: seek;
+  }
+  .play-btn {
+    width: 42px;
+    height: 42px;
+  }
+
+  .mobile-nav {
+    grid-area: nav;
+    position: relative;
+    z-index: 30;
+    display: grid;
+    grid-template-columns: repeat(5, 1fr);
+    background: var(--bg-chrome);
+    border-top: 1px solid var(--hairline);
+  }
+  .mobile-nav-item {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: 3px;
+    min-height: 58px;
+    padding: 6px 2px;
+    font-size: 10.5px;
+    color: var(--text-muted);
+    overflow: hidden;
+  }
+  .mobile-nav-item span {
+    max-width: 100%;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  .mobile-nav-item.active {
+    color: var(--accent);
+  }
+
+  .compact-grid {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .square-grid:not(.shelf-carousel) {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+  .track-row {
+    grid-template-columns: 22px 42px minmax(0, 1fr) 40px 36px;
+  }
+  .track-row > :nth-child(4) {
+    display: none;
+  }
+  .theme-grid {
+    grid-template-columns: repeat(2, 1fr);
+  }
+  .setting-row {
+    flex-wrap: wrap;
+  }
+
+  .np-layout {
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-rows: auto minmax(0, 1fr);
+    gap: 16px;
+    padding: 16px 16px 8px;
+    overflow-y: auto;
+  }
+  .np-art-stage {
+    max-width: min(320px, 78vw);
+    margin: 0 auto;
+  }
+
+  /* Phones, Now Playing / Lyrics: full controls (shuffle, repeat, lyrics, EQ, queue, speed,
+     sleep) under the seek line. Volume stays on the phone's buttons. */
+  .player-bar.expanded {
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-areas:
+      "left"
+      "seek"
+      "transport"
+      "tools";
+    row-gap: 8px;
+    padding: 10px 14px 8px;
+  }
+  .player-bar.expanded .player-center .transport {
+    justify-content: space-between;
+    gap: 0;
+    padding: 0 6px;
+  }
+  .player-bar.expanded .player-center .transport > .icon-btn:first-child,
+  .player-bar.expanded .player-center .transport > .icon-btn:last-child {
+    display: inline-flex !important;
+  }
+  .player-bar.expanded .play-btn {
+    width: 54px;
+    height: 54px;
+  }
+  .player-bar.expanded .seek-line .time-txt {
+    display: inline !important;
+  }
+  .player-bar.expanded .player-right {
+    grid-area: tools;
+    display: flex !important;
+    justify-content: space-between;
+    padding: 0 6px;
+  }
+  .player-bar.expanded .player-right .vol-wrap {
+    display: none;
+  }
+  .player-bar.expanded .player-left > .icon-btn {
+    display: inline-flex;
+  }
+
+  /* Fold / unfold handle above the player on Now Playing and Lyrics. */
+  .player-bar.has-handle {
+    position: relative;
+    padding-top: 20px;
+  }
+  .player-handle {
+    position: absolute;
+    top: 0;
+    left: 50%;
+    transform: translateX(-50%);
+    width: 64px;
+    height: 20px;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    color: var(--text-muted);
+    border-radius: 0 0 10px 10px;
+  }
+  .player-handle:active {
+    background: var(--bg-hover);
+  }
+
+  /* Segmented tabs (Library, Settings…): one line, scroll sideways instead of wrapping. */
+  .seg-tabs {
+    display: flex;
+    max-width: 100%;
+    overflow-x: auto;
+    scrollbar-width: none;
+  }
+  .seg-tab {
+    flex: 0 0 auto;
+    white-space: nowrap;
+    padding: 0 11px;
+  }
+
+  /* Queue and equalizer: bottom sheets across the screen. */
+  .queue-drawer,
+  .eq-panel {
+    left: 8px;
+    right: 8px;
+    width: auto;
+    max-width: none;
+    bottom: calc(150px + env(safe-area-inset-bottom, 0px));
+    max-height: 62vh;
+    overflow-y: auto;
+  }
+  .eq-panel {
+    overflow-x: auto;
+  }
+}
+
+/* ---------------- Phones / touch: cheaper compositing ----------------
+   Blurring what is behind a layer and masking scroll containers are re-done on every frame
+   of a scroll or animation; phone GPUs drop frames on them. Popovers are already ~95% opaque,
+   so a solid background looks the same. */
+@media (max-width: 760px), (pointer: coarse) {
+  .queue-drawer,
+  .context-menu,
+  .toast-pill,
+  .eq-panel,
+  .modal-backdrop {
+    -webkit-backdrop-filter: none;
+    backdrop-filter: none;
+  }
+
+  .modal-backdrop {
+    background: rgba(0, 0, 0, 0.72);
+  }
+
+  .queue-drawer,
+  .context-menu,
+  .eq-panel {
+    box-shadow: 0 8px 24px rgba(0, 0, 0, 0.5);
+  }
+
+  .toast-pill {
+    box-shadow: 0 6px 16px rgba(0, 0, 0, 0.4);
+  }
+
+  .np-scroll,
+  .square-grid.shelf-carousel,
+  .square-grid.shelf-carousel.fade-end,
+  .square-grid.shelf-carousel.fade-start.fade-end,
+  .square-grid.shelf-carousel.fade-start:not(.fade-end) {
+    -webkit-mask-image: none;
+    mask-image: none;
+  }
+}
+
+/* Touch: a static tint instead of an endlessly animated shimmer per loading cover */
+@media (pointer: coarse) {
+  .artwork-shimmer {
+    animation: none;
+    background: rgba(255, 255, 255, 0.05);
+  }
+}
+
+/* ---------------- Focus mode: only the song ---------------- */
+/* Narrower windows have a single column already. */
+@media (min-width: 761px) {
+  .app-shell.focus {
+    grid-template-columns: 0 minmax(0, 1fr);
+  }
+}
+.app-shell.focus .sidebar,
+.app-shell.focus .titlebar-left,
+.app-shell.focus .titlebar .chrome-pill {
+  display: none;
+}
+.app-shell.focus .titlebar {
+  justify-content: flex-end;
 }

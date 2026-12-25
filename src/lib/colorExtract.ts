@@ -1,12 +1,10 @@
 const PALETTE_FALLBACKS: [number, number, number][] = [
-  [139, 92, 246],  // Obsidian Violet
+  [255, 138, 76],  // Ember
   [56, 189, 248],  // Cryo Cyan
   [244, 63, 94],   // Crimson Rose
   [52, 211, 153],  // Emerald Pulse
-  [251, 146, 60],  // Amber Ember
-  [192, 132, 252], // Lilac Aura
-  [99, 102, 241],  // Indigo Glow
-  [45, 212, 191],  // Teal Mist
+  [251, 191, 36],  // Amber
+  [94, 234, 212],  // Teal Mist
 ];
 
 function hashSeed(input: string): number {

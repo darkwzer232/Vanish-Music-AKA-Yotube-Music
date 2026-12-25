@@ -1,0 +1,311 @@
+/* Karaoke mode: full-window overlay, one big line that fills with colour as it is sung. */
+
+.karaoke {
+  position: fixed;
+  inset: 0;
+  z-index: 9000;
+  display: grid;
+  grid-template-rows: auto minmax(0, 1fr) auto;
+  height: 100vh;
+  height: 100dvh;
+  overflow: hidden;
+  color: #fff;
+  background: #07070b;
+  padding: max(14px, env(safe-area-inset-top)) max(18px, env(safe-area-inset-right))
+    max(14px, env(safe-area-inset-bottom)) max(18px, env(safe-area-inset-left));
+  animation: kIn 180ms ease-out;
+  --k-sung: color-mix(in srgb, var(--k-accent) 35%, #fff);
+}
+
+@keyframes kIn {
+  from {
+    opacity: 0;
+  }
+}
+
+.k-bg {
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  background:
+    radial-gradient(120% 80% at 50% 0%, rgb(var(--k-accent-rgb) / 0.45), transparent 70%),
+    radial-gradient(90% 70% at 50% 110%, rgb(var(--k-accent-rgb) / 0.3), transparent 70%), #07070b;
+}
+
+/* Blurred cover: painted once (static), desktop only. */
+.k-bg img {
+  position: absolute;
+  inset: -10%;
+  width: 120%;
+  height: 120%;
+  object-fit: cover;
+  filter: blur(70px) saturate(1.3);
+  opacity: 0.35;
+}
+
+.k-bg::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(180deg, rgb(0 0 0 / 0.25), rgb(0 0 0 / 0.55));
+}
+
+/* ---- top bar ---- */
+
+.k-top {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  min-width: 0;
+  -webkit-app-region: drag;
+}
+
+.k-track {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  min-width: 0;
+  flex: 1;
+}
+
+.k-thumb {
+  width: 46px;
+  height: 46px;
+  border-radius: 8px;
+  object-fit: cover;
+  flex: none;
+}
+
+.k-track-text {
+  min-width: 0;
+}
+
+.k-title,
+.k-artist {
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.k-title {
+  font-size: 15px;
+  font-weight: 700;
+}
+
+.k-artist {
+  font-size: 13px;
+  color: rgb(255 255 255 / 0.62);
+  margin-top: 2px;
+}
+
+.k-badge {
+  flex: none;
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  padding: 5px 10px;
+  border-radius: 999px;
+  background: rgb(var(--k-accent-rgb) / 0.35);
+  border: 1px solid rgb(255 255 255 / 0.14);
+}
+
+.k-btn {
+  flex: none;
+  display: grid;
+  place-items: center;
+  width: 44px;
+  height: 44px;
+  border: 0;
+  border-radius: 50%;
+  color: #fff;
+  background: rgb(255 255 255 / 0.08);
+  cursor: pointer;
+  -webkit-app-region: no-drag;
+  transition: background 0.15s;
+}
+
+.k-btn:hover {
+  background: rgb(255 255 255 / 0.16);
+}
+
+/* ---- lines ---- */
+
+.k-stage {
+  min-height: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  overflow: hidden;
+}
+
+.k-lines {
+  width: min(1100px, 100%);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: clamp(10px, 2.4vh, 26px);
+  text-align: center;
+}
+
+.k-line {
+  max-width: 100%;
+  border: 0;
+  background: none;
+  font: inherit;
+  font-weight: 700;
+  line-height: 1.25;
+  color: rgb(255 255 255 / 0.42);
+  cursor: pointer;
+  text-wrap: balance;
+  overflow-wrap: anywhere;
+  font-size: clamp(16px, min(2.8vw, 3.6vh), 32px);
+  padding: 2px 8px;
+  border-radius: 8px;
+}
+
+.k-line:disabled {
+  cursor: default;
+}
+
+.k-line:not(:disabled):hover {
+  color: rgb(255 255 255 / 0.7);
+}
+
+.k-prev {
+  color: rgb(255 255 255 / 0.3);
+  font-size: clamp(14px, min(2.3vw, 3vh), 26px);
+}
+
+.k-next-2 {
+  color: rgb(255 255 255 / 0.24);
+}
+
+.k-current {
+  max-width: 100%;
+  font-weight: 800;
+  letter-spacing: -0.02em;
+  line-height: 1.18;
+  font-size: clamp(26px, min(6vw, 8.5vh), 76px);
+  text-wrap: balance;
+  overflow-wrap: anywhere;
+  padding: 0.12em 0;
+  animation: kLine 260ms cubic-bezier(0.2, 0.8, 0.2, 1);
+}
+
+@keyframes kLine {
+  from {
+    opacity: 0;
+    transform: translateY(18px) scale(0.98);
+  }
+}
+
+/* The sweep: a two-colour gradient twice as wide as the text, slid from right to left.
+   Inline + the default box-decoration-break: slice, so a wrapped line fills row by row. */
+.k-fill {
+  background-image: linear-gradient(
+    90deg,
+    var(--k-sung) 0 50%,
+    rgb(255 255 255 / 0.36) 50% 100%
+  );
+  background-size: 200% 100%;
+  background-position: 100% 0;
+  background-repeat: no-repeat;
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent;
+  -webkit-text-fill-color: transparent;
+}
+
+.k-ready {
+  display: inline-block;
+}
+
+.k-dots {
+  letter-spacing: 0.3em;
+  font-size: 0.6em;
+}
+
+.k-note {
+  text-align: center;
+  font-size: clamp(16px, 2.2vw, 22px);
+  color: rgb(255 255 255 / 0.7);
+  padding: 0 12px;
+}
+
+.k-note-title {
+  font-size: clamp(20px, 3vw, 30px);
+  font-weight: 800;
+  color: #fff;
+  margin-bottom: 8px;
+}
+
+.k-note-sub {
+  font-size: clamp(14px, 1.8vw, 17px);
+}
+
+/* ---- bottom ---- */
+
+.k-bottom {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: clamp(8px, 1.8vh, 16px);
+}
+
+.k-progress {
+  width: min(720px, 100%);
+  height: 4px;
+  border-radius: 2px;
+  background: rgb(255 255 255 / 0.15);
+  overflow: hidden;
+}
+
+.k-progress-fill {
+  height: 100%;
+  background: var(--k-sung);
+  transform-origin: left;
+  transform: scaleX(0);
+  transition: transform 250ms linear;
+}
+
+.k-controls {
+  display: flex;
+  align-items: center;
+  gap: 22px;
+}
+
+.k-play {
+  display: grid;
+  place-items: center;
+  width: 62px;
+  height: 62px;
+  border: 0;
+  border-radius: 50%;
+  background: #fff;
+  color: #000;
+  cursor: pointer;
+}
+
+/* Phones and low windows: smaller chrome, more room for the words. */
+.k-mobile .k-badge {
+  display: none;
+}
+
+@media (max-height: 520px) {
+  .k-thumb {
+    display: none;
+  }
+  .k-play {
+    width: 50px;
+    height: 50px;
+  }
+  .k-next-2 {
+    display: none;
+  }
+}
+
+html[data-still] .karaoke,
+html[data-still] .k-current {
+  animation: none;
+}

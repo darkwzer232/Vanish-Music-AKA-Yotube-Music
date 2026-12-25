@@ -1,4 +1,6 @@
-import React, { useRef, useState } from "react";
+import React, { useEffect, useRef, useState } from "react";
+import { pokePulse } from "../lib/pulse";
+import { LiveLine } from "./Live";
 import { formatTime } from "../lib/format";
 
 interface ScrubBarProps {
@@ -14,6 +16,10 @@ interface ScrubBarProps {
   step?: number;
   ariaLabel?: string;
   formatValue?: (value: number) => string;
+  /** The fill element, for callers that animate it directly (the seek line's clock). */
+  fillRef?: React.RefObject<HTMLDivElement | null>;
+  /** Draw the rail as the living line that moves with the music. */
+  live?: boolean;
 }
 
 export const ScrubBar: React.FC<ScrubBarProps> = ({
@@ -27,7 +33,17 @@ export const ScrubBar: React.FC<ScrubBarProps> = ({
   step,
   ariaLabel,
   formatValue,
+  fillRef,
+  live = false,
 }) => {
+  const ownFill = useRef<HTMLDivElement | null>(null);
+  const fill = fillRef ?? ownFill;
+  // The fill width is the one position both React and the seek clock write.
+  const fraction = () => parseFloat(fill.current?.style.width || "0") / 100;
+  // A drag or a seek while paused: no clock runs, so ask for one drawing.
+  useEffect(() => {
+    if (live) pokePulse();
+  }, [live, value, max]);
   const trackRef = useRef<HTMLDivElement | null>(null);
   const draggingRef = useRef(false);
   const latestValRef = useRef(value);
@@ -117,7 +133,7 @@ export const ScrubBar: React.FC<ScrubBarProps> = ({
   return (
     <div
       ref={trackRef}
-      className={`scrub-wrap ${active ? "active" : ""} ${dragging ? "dragging" : ""} ${className}`}
+      className={`scrub-wrap ${live ? "live" : ""} ${active ? "active" : ""} ${dragging ? "dragging" : ""} ${className}`}
       onPointerDown={handlePointerDown}
       onPointerMove={handlePointerMove}
       onPointerUp={handlePointerUp}
@@ -143,11 +159,12 @@ export const ScrubBar: React.FC<ScrubBarProps> = ({
           {formatTime((hoverPct / 100) * safeMax)}
         </div>
       )}
+      {live && <LiveLine fraction={fraction} />}
       <div className="scrub-rail">
         {hoverPct !== null && (
           <div className="scrub-preview" style={{ width: `${hoverPct}%` }} />
         )}
-        <div className="scrub-fill" style={{ width: `${clampedPct}%` }}>
+        <div className="scrub-fill" ref={fill} style={{ width: `${clampedPct}%` }}>
           <div className="scrub-thumb" />
         </div>
       </div>

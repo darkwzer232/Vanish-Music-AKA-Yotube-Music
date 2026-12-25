@@ -16,6 +16,11 @@ import {
 import { useAppStore } from "../store/useAppStore";
 import { useShallow } from "zustand/react/shallow";
 import { api } from "../lib/bridge";
+import { isTauri } from "../lib/tauriVanish";
+
+// The Tauri app signs in through its own player window only: the system-browser handoff and the
+// cookie import are not ported there (their API answers "nothing found" / false), so hide them.
+const ONLY_EMBEDDED = isTauri();
 
 interface DetectedBrowser {
   id: string;
@@ -41,7 +46,9 @@ export const GoogleAuthModal: React.FC = () => {
     }))
   );
   const isEn = settings.language === "en";
-  const [tab, setTab] = useState<"auto" | "embedded" | "import">("auto");
+  const [tab, setTab] = useState<"auto" | "embedded" | "import">(
+    ONLY_EMBEDDED ? "embedded" : "auto"
+  );
   const [browsers, setBrowsers] = useState<DetectedBrowser[]>([]);
   const [progress, setProgress] = useState<ExternalAuthProgress>({
     active: false,
@@ -64,13 +71,19 @@ export const GoogleAuthModal: React.FC = () => {
       }
     });
 
+    if (ONLY_EMBEDDED) {
+      return () => {
+        active = false;
+        off();
+      };
+    }
     void Promise.all([api.getDetectedBrowsers(), api.getExternalAuthProgress()]).then(
       ([list, cur]) => {
         if (!active) return;
         setBrowsers(list);
         setProgress(cur);
-        if (list.length === 0 && tab === "auto") {
-          setTab("import");
+        if (list.length === 0) {
+          setTab((cur) => (cur === "auto" ? "import" : cur));
         }
       }
     );
@@ -160,7 +173,8 @@ export const GoogleAuthModal: React.FC = () => {
               </button>
             </div>
 
-            <div className="seg-tabs" style={{ alignSelf: "flex-start" }}>
+            {!ONLY_EMBEDDED && (
+            <div className="seg-tabs" style={{ alignSelf: "flex-start", maxWidth: "100%" }}>
               <button
                 className={`seg-tab ${tab === "auto" ? "active" : ""}`}
                 onClick={() => setTab("auto")}
@@ -180,6 +194,7 @@ export const GoogleAuthModal: React.FC = () => {
                 {isEn ? "Import Session / File" : "Импорт сессии / файла"}
               </button>
             </div>
+            )}
 
             {tab === "auto" && (
               <div style={{ display: "flex", flexDirection: "column", gap: 13 }}>
@@ -390,7 +405,7 @@ export const GoogleAuthModal: React.FC = () => {
                     height: 90,
                     padding: 10,
                     resize: "none",
-                    fontFamily: "JetBrains Mono, monospace",
+                    fontFamily: "var(--font-mono)",
                     fontSize: 11.5,
                   }}
                   placeholder="curl / Copy as PowerShell / Copy as fetch / Cookie-Editor JSON / cookies.txt / Cookie:"

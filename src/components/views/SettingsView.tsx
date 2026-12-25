@@ -5,7 +5,7 @@ import {
   Gamepad2,
   Keyboard,
   Cpu,
-  Check,
+  Download,
   RefreshCw,
   UserCheck,
   LogIn,
@@ -15,40 +15,43 @@ import {
 import { useAppStore } from "../../store/useAppStore";
 import { useShallow } from "zustand/react/shallow";
 import { useT } from "../../i18n/translations";
+import { systemReducesMotion } from "../../lib/motion";
 import { api } from "../../lib/bridge";
-import type { AppSettings, ThemeId } from "../../types/music";
+import { SyncSettings } from "./SyncSettings";
+import { isMobile } from "../../lib/platform";
+import { isTauri } from "../../lib/tauriVanish";
+import { LoginHandoff } from "./LoginHandoff";
+import type { AppSettings } from "../../types/music";
+import { THEMES, withThemeReveal, fontFace } from "../../lib/themes";
+import { CustomStyleEditor } from "./CustomStyleEditor";
+import { TextField } from "../TextField";
 
-const THEMES: { id: ThemeId; name: string; preview: string }[] = [
-  {
-    id: "obsidian-glass",
-    name: "Obsidian",
-    preview: "linear-gradient(135deg, #09090d, #1c1830, #111827)",
-  },
-  {
-    id: "midnight-black",
-    name: "OLED Black",
-    preview: "linear-gradient(135deg, #000000, #121216, #000000)",
-  },
-  {
-    id: "emerald-classic",
-    name: "Emerald",
-    preview: "linear-gradient(135deg, #070f0b, #122a1f, #34d399)",
-  },
-  {
-    id: "alabaster-light",
-    name: "Alabaster",
-    preview: "linear-gradient(135deg, #f3f4f8, #ffffff, #e2e8f0)",
-  },
-];
 
-const ACCENTS = ["#a78bfa", "#38bdf8", "#4ade94", "#fb7185", "#fbbf24", "#f472b6"];
+const ACCENTS = ["#ff8a4c", "#38bdf8", "#4ade94", "#fb7185", "#fbbf24", "#e8e2d9"];
+
+// Module scope: declared inside render it was a new component type on every render, so React
+// remounted every switch (lost focus, restarted the CSS transition).
+const Switch = ({ label, value, onChange }: { label: string; value: boolean; onChange: (v: boolean) => void }) => (
+  <button
+    type="button"
+    role="switch"
+    aria-checked={value}
+    aria-label={label}
+    className={`switch ${value ? "on" : ""}`}
+    onClick={() => onChange(!value)}
+  >
+    <span className="switch-knob" />
+  </button>
+);
 
 export const SettingsView: React.FC = () => {
+  const updateProgress = useAppStore((s) => s.updateProgress);
   const {
     settings,
     playback,
     updateInfo,
-    saveSettings,
+    changeSettings,
+    settingsSaved,
     checkUpdates,
     setAuthModalOpen,
     logoutGoogle,
@@ -58,7 +61,8 @@ export const SettingsView: React.FC = () => {
       settings: s.settings,
       playback: s.playback,
       updateInfo: s.updateInfo,
-      saveSettings: s.saveSettings,
+      changeSettings: s.changeSettings,
+      settingsSaved: s.settingsSaved,
       checkUpdates: s.checkUpdates,
       setAuthModalOpen: s.setAuthModalOpen,
       logoutGoogle: s.logoutGoogle,
@@ -67,7 +71,6 @@ export const SettingsView: React.FC = () => {
   );
   const t = useT(settings.language);
   const isEn = settings.language === "en";
-  const [draft, setDraft] = useState<AppSettings>(settings);
   const [showCookieBox, setShowCookieBox] = useState(false);
   const [cookieText, setCookieText] = useState("");
   const [discordStatus, setDiscordStatus] = useState<{
@@ -77,10 +80,7 @@ export const SettingsView: React.FC = () => {
   }>({ connected: false, username: null, error: null });
 
   useEffect(() => {
-    setDraft(settings);
-  }, [settings]);
-
-  useEffect(() => {
+    if (isMobile) return;
     void api.getDiscordStatus().then(setDiscordStatus);
     return api.listenEvent<{ connected: boolean; username: string | null; error: string | null }>(
       "discord-status",
@@ -88,17 +88,14 @@ export const SettingsView: React.FC = () => {
     );
   }, []);
 
-  const apply = () => void saveSettings(draft);
-
-  const Switch = ({ value, onChange }: { value: boolean; onChange: (v: boolean) => void }) => (
-    <button
-      type="button"
-      className={`switch ${value ? "on" : ""}`}
-      onClick={() => onChange(!value)}
-    >
-      <span className="switch-knob" />
-    </button>
-  );
+  // Every choice applies at once. A theme opens as a circle from the click.
+  const change = (patch: Partial<AppSettings>, e?: React.MouseEvent) => {
+    const save = () => void changeSettings((s) => ({ ...s, ...patch }));
+    if (e && patch.theme !== settings.theme) withThemeReveal(e.clientX, e.clientY, save);
+    else save();
+  };
+  const changeIsland = (patch: Partial<AppSettings["island"]>) =>
+    void changeSettings((s) => ({ ...s, island: { ...s.island, ...patch } }));
 
   return (
     <div className="settings-wrap">
@@ -111,12 +108,23 @@ export const SettingsView: React.FC = () => {
             {t.settingsSubtitle}
           </div>
         </div>
-        <button className="btn-primary" onClick={apply}>
-          <Check size={14} /> {t.applyBtn}
-        </button>
       </div>
 
-      {/* Google Account Section */}
+      {/* Google Account Section: Google blocks sign-in inside apps on phones. */}
+      {isMobile ? (
+      <section className="settings-group">
+        <div className="settings-group-title">
+          <UserCheck size={16} style={{ color: "var(--accent)" }} />
+          {isEn ? "Google Account" : "Аккаунт Google"}
+        </div>
+        {playback.loggedIn && (
+          <div className="setting-label" style={{ marginBottom: 6 }}>
+            {playback.accountName || t.connectedGoogle}
+          </div>
+        )}
+        <LoginHandoff isEn={isEn} loggedIn={playback.loggedIn} />
+      </section>
+      ) : (
       <section className="settings-group">
         <div className="settings-group-title">
           <UserCheck size={16} style={{ color: "var(--accent)" }} />
@@ -165,6 +173,8 @@ export const SettingsView: React.FC = () => {
           </div>
         </div>
 
+        {/* Not ported to the Tauri app (importGoogleCookies there always fails). */}
+        {!isTauri() && (
         <div>
           <button
             className="chrome-pill"
@@ -214,7 +224,10 @@ export const SettingsView: React.FC = () => {
             </div>
           )}
         </div>
+        )}
+        <LoginHandoff isEn={isEn} loggedIn={playback.loggedIn} />
       </section>
+      )}
 
       {/* Appearance */}
       <section className="settings-group">
@@ -227,26 +240,58 @@ export const SettingsView: React.FC = () => {
           {THEMES.map((th) => (
             <button
               key={th.id}
-              className={`theme-card ${draft.theme === th.id ? "active" : ""}`}
-              onClick={() => setDraft({ ...draft, theme: th.id })}
+              className={`theme-card ${settings.theme === th.id ? "active" : ""}`}
+              onClick={(e) => change({ theme: th.id }, e)}
             >
               <div className="theme-swatch-bar" style={{ background: th.preview }} />
               <span style={{ fontSize: 12.5, fontWeight: 700 }}>{th.name}</span>
             </button>
           ))}
+          <button
+            className={`theme-card ${settings.theme === "custom" ? "active" : ""}`}
+            onClick={(e) => change({ theme: "custom" }, e)}
+          >
+            <div className="theme-swatch-bar theme-swatch-custom" />
+            <span style={{ fontSize: 12.5, fontWeight: 700 }}>{isEn ? "My style" : "Свой стиль"}</span>
+          </button>
         </div>
+        {settings.theme === "custom" && (
+          <CustomStyleEditor value={settings.customTheme} isEn={isEn} onChange={(customTheme) => change({ customTheme })} />
+        )}
 
         <div className="setting-row">
           <span className="setting-label">{t.fontLabel}</span>
           <select
             className="field-select"
-            value={draft.fontFamily}
-            onChange={(e) => setDraft({ ...draft, fontFamily: e.target.value })}
+            aria-label={t.fontLabel}
+            value={fontFace(settings.fontFamily) ? settings.fontFamily : "theme"}
+            onChange={(e) => change({ fontFamily: e.target.value })}
           >
-            <option value="Manrope">Manrope</option>
-            <option value="Inter">Inter</option>
-            <option value="Space Grotesk">Space Grotesk</option>
+            <option value="theme">{isEn ? "As in the theme" : "Как в теме"}</option>
+            <option value="Golos">Golos Text</option>
             <option value="JetBrains Mono">JetBrains Mono</option>
+            <option value="Roboto Flex">Roboto Flex</option>
+            <option value="system">{isEn ? "System" : "Системный"}</option>
+          </select>
+        </div>
+
+        <div className="setting-row">
+          <div className="setting-text">
+            <span className="setting-label">{t.motionLabel}</span>
+            <span className="setting-desc">
+              {settings.motion === "system" && systemReducesMotion() ? t.motionAutoOff : t.motionDesc}
+            </span>
+          </div>
+          <select
+            className="field-select"
+            aria-label={t.motionLabel}
+            value={["calm", "off", "system"].includes(settings.motion ?? "") ? settings.motion : "full"}
+            onChange={(e) => change({ motion: e.target.value })}
+          >
+            <option value="full">{t.motionFull}</option>
+            <option value="calm">{t.motionCalm}</option>
+            <option value="off">{t.motionOff}</option>
+            <option value="system">{t.motionAuto}</option>
           </select>
         </div>
 
@@ -255,32 +300,34 @@ export const SettingsView: React.FC = () => {
           <div style={{ display: "flex", alignItems: "center", gap: 8 }}>
             <select
               className="field-select"
-              value={draft.accentMode}
-              onChange={(e) => setDraft({ ...draft, accentMode: e.target.value })}
+              value={settings.accentMode}
+              onChange={(e) => change({ accentMode: e.target.value })}
             >
               <option value="dynamic">{t.accentDynamic}</option>
               <option value="custom">{t.accentCustom}</option>
             </select>
-            {draft.accentMode === "custom" && (
+            {settings.accentMode === "custom" && (
               <div style={{ display: "flex", alignItems: "center", gap: 5 }}>
                 {ACCENTS.map((c) => (
                   <button
                     key={c}
-                    onClick={() => setDraft({ ...draft, accentColor: c })}
+                    aria-label={c}
+                    aria-pressed={settings.accentColor === c}
+                    onClick={() => change({ accentColor: c })}
                     style={{
                       width: 20,
                       height: 20,
                       borderRadius: "50%",
                       background: c,
                       border:
-                        draft.accentColor === c ? "2px solid #fff" : "1px solid transparent",
+                        settings.accentColor === c ? "2px solid #fff" : "1px solid transparent",
                     }}
                   />
                 ))}
                 <input
                   type="color"
-                  value={draft.accentColor}
-                  onChange={(e) => setDraft({ ...draft, accentColor: e.target.value })}
+                  value={settings.accentColor}
+                  onChange={(e) => change({ accentColor: e.target.value })}
                   style={{ width: 26, height: 26, border: "none", background: "none" }}
                 />
               </div>
@@ -292,8 +339,8 @@ export const SettingsView: React.FC = () => {
           <span className="setting-label">{t.languageLabel}</span>
           <select
             className="field-select"
-            value={draft.language}
-            onChange={(e) => setDraft({ ...draft, language: e.target.value })}
+            value={settings.language}
+            onChange={(e) => change({ language: e.target.value })}
           >
             <option value="ru">Русский</option>
             <option value="en">English</option>
@@ -301,7 +348,8 @@ export const SettingsView: React.FC = () => {
         </div>
       </section>
 
-      {/* Dynamic Island */}
+      {/* Dynamic Island, Discord: Windows only */}
+      {!isMobile && (<>
       <section className="settings-group">
         <div className="settings-group-title">
           <Sparkles size={16} style={{ color: "var(--accent)" }} />
@@ -314,8 +362,9 @@ export const SettingsView: React.FC = () => {
             <span className="setting-desc">{t.islandEnableDesc}</span>
           </div>
           <Switch
-            value={draft.island.enabled}
-            onChange={(enabled) => setDraft({ ...draft, island: { ...draft.island, enabled } })}
+            label={t.islandEnableLabel}
+            value={settings.island.enabled}
+            onChange={(enabled) => changeIsland({ enabled })}
           />
         </div>
 
@@ -323,9 +372,9 @@ export const SettingsView: React.FC = () => {
           <span className="setting-label">{t.islandPosLabel}</span>
           <select
             className="field-select"
-            value={draft.island.position}
+            value={settings.island.position}
             onChange={(e) =>
-              setDraft({ ...draft, island: { ...draft.island, position: e.target.value } })
+              changeIsland({ position: e.target.value })
             }
           >
             <option value="top-center">Top Center</option>
@@ -338,9 +387,10 @@ export const SettingsView: React.FC = () => {
         <div className="setting-row">
           <span className="setting-label">{t.islandLyricsLabel}</span>
           <Switch
-            value={draft.island.showLyrics}
+            label={t.islandLyricsLabel}
+            value={settings.island.showLyrics}
             onChange={(showLyrics) =>
-              setDraft({ ...draft, island: { ...draft.island, showLyrics } })
+              changeIsland({ showLyrics })
             }
           />
         </div>
@@ -348,9 +398,10 @@ export const SettingsView: React.FC = () => {
         <div className="setting-row">
           <span className="setting-label">{t.islandVizLabel}</span>
           <Switch
-            value={draft.island.showVisualizer}
+            label={t.islandVizLabel}
+            value={settings.island.showVisualizer}
             onChange={(showVisualizer) =>
-              setDraft({ ...draft, island: { ...draft.island, showVisualizer } })
+              changeIsland({ showVisualizer })
             }
           />
         </div>
@@ -358,9 +409,10 @@ export const SettingsView: React.FC = () => {
         <div className="setting-row">
           <span className="setting-label">{t.islandAutoExpandLabel}</span>
           <Switch
-            value={draft.island.autoExpandOnTrackChange}
+            label={t.islandAutoExpandLabel}
+            value={settings.island.autoExpandOnTrackChange}
             onChange={(autoExpandOnTrackChange) =>
-              setDraft({ ...draft, island: { ...draft.island, autoExpandOnTrackChange } })
+              changeIsland({ autoExpandOnTrackChange })
             }
           />
         </div>
@@ -368,8 +420,9 @@ export const SettingsView: React.FC = () => {
         <div className="setting-row">
           <span className="setting-label">{t.islandPinLabel}</span>
           <Switch
-            value={draft.island.pinned}
-            onChange={(pinned) => setDraft({ ...draft, island: { ...draft.island, pinned } })}
+            label={t.islandPinLabel}
+            value={settings.island.pinned}
+            onChange={(pinned) => changeIsland({ pinned })}
           />
         </div>
       </section>
@@ -406,24 +459,25 @@ export const SettingsView: React.FC = () => {
             <span className="setting-desc">{t.discordEnableDesc}</span>
           </div>
           <Switch
-            value={draft.discordRpc}
-            onChange={(discordRpc) => setDraft({ ...draft, discordRpc })}
+            label={t.discordEnableLabel}
+            value={settings.discordRpc}
+            onChange={(discordRpc) => change({ discordRpc })}
           />
         </div>
         <div className="setting-row">
           <span className="setting-label">{t.discordIdLabel}</span>
           <div style={{ display: "flex", gap: 8 }}>
-            <input
-              className="field-input"
-              style={{ width: 210, fontFamily: "JetBrains Mono, monospace", fontSize: 12 }}
-              value={draft.discordClientId}
-              onChange={(e) => setDraft({ ...draft, discordClientId: e.target.value })}
+            <TextField
+              aria-label={t.discordIdLabel}
+              style={{ width: 210, fontFamily: "var(--font-mono)", fontSize: 12 }}
+              value={settings.discordClientId}
+              onCommit={(discordClientId) => change({ discordClientId })}
             />
             <button
               className="btn-ghost"
               style={{ height: 34, fontSize: 12 }}
               onClick={async () => {
-                await saveSettings(draft);
+                if (!(await settingsSaved())) return;
                 const st = await api.reconnectDiscord();
                 setDiscordStatus(st);
               }}
@@ -433,8 +487,12 @@ export const SettingsView: React.FC = () => {
           </div>
         </div>
       </section>
+      </>)}
 
-      {/* Global Hotkeys */}
+      <SyncSettings settings={settings} change={change} settingsSaved={settingsSaved} isEn={isEn} />
+
+      {/* Global Hotkeys: Windows only */}
+      {!isMobile && (
       <section className="settings-group">
         <div className="settings-group-title">
           <Keyboard size={16} style={{ color: "var(--accent)" }} />
@@ -452,20 +510,16 @@ export const SettingsView: React.FC = () => {
         ).map(([key, label]) => (
           <div key={key} className="setting-row">
             <span className="setting-label">{label}</span>
-            <input
-              className="field-input"
-              style={{ width: 210, fontFamily: "JetBrains Mono, monospace", fontSize: 12 }}
-              value={draft.hotkeys[key]}
-              onChange={(e) =>
-                setDraft({
-                  ...draft,
-                  hotkeys: { ...draft.hotkeys, [key]: e.target.value },
-                })
-              }
+            <TextField
+              aria-label={label}
+              style={{ width: 210, fontFamily: "var(--font-mono)", fontSize: 12 }}
+              value={settings.hotkeys[key]}
+              onCommit={(keys) => void changeSettings((s) => ({ ...s, hotkeys: { ...s.hotkeys, [key]: keys } }))}
             />
           </div>
         ))}
       </section>
+      )}
 
       {/* System */}
       <section className="settings-group" style={{ borderBottom: "none" }}>
@@ -474,16 +528,19 @@ export const SettingsView: React.FC = () => {
           {t.secSystem}
         </div>
 
+        {!isMobile && (
         <div className="setting-row">
           <div className="setting-text">
             <span className="setting-label">{t.trayLabel}</span>
             <span className="setting-desc">{t.trayDesc}</span>
           </div>
           <Switch
-            value={draft.minimizeToTray}
-            onChange={(minimizeToTray) => setDraft({ ...draft, minimizeToTray })}
+            label={t.trayLabel}
+            value={settings.minimizeToTray}
+            onChange={(minimizeToTray) => change({ minimizeToTray })}
           />
         </div>
+        )}
 
         <div className="setting-row">
           <div className="setting-text">
@@ -491,27 +548,56 @@ export const SettingsView: React.FC = () => {
             <span className="setting-desc">{t.memSaverDesc}</span>
           </div>
           <Switch
-            value={draft.memorySaver}
-            onChange={(memorySaver) => setDraft({ ...draft, memorySaver })}
+            label={t.memSaverLabel}
+            value={settings.memorySaver}
+            onChange={(memorySaver) => change({ memorySaver })}
+          />
+        </div>
+
+        {!isMobile && (
+          <div className="setting-row">
+            <div className="setting-text">
+              <span className="setting-label">{t.gameLabel}</span>
+              <span className="setting-desc">{t.gameDesc}</span>
+            </div>
+            <Switch
+              label={t.gameLabel}
+              value={settings.gameMode !== false}
+              onChange={(gameMode) => change({ gameMode })}
+            />
+          </div>
+        )}
+
+        <div className="setting-row">
+          <div className="setting-text">
+            <span className="setting-label">{t.normalizeLabel}</span>
+            <span className="setting-desc">{t.normalizeDesc}</span>
+          </div>
+          <Switch
+            label={t.normalizeLabel}
+            value={settings.normalizeVolume}
+            onChange={(normalizeVolume) => change({ normalizeVolume })}
+          />
+        </div>
+
+        <div className="setting-row">
+          <div className="setting-text">
+            <span className="setting-label">{t.uncensoredLabel}</span>
+            <span className="setting-desc">{t.uncensoredDesc}</span>
+          </div>
+          <Switch
+            label={t.uncensoredLabel}
+            value={settings.uncensored !== false}
+            onChange={(uncensored) => change({ uncensored })}
           />
         </div>
 
         <div className="setting-row">
           <span className="setting-label">{t.autoplayLabel}</span>
           <Switch
-            value={draft.autoplayRadio}
-            onChange={(autoplayRadio) => setDraft({ ...draft, autoplayRadio })}
-          />
-        </div>
-
-        <div className="setting-row">
-          <span className="setting-label">{t.updatesRepoLabel}</span>
-          <input
-            className="field-input"
-            style={{ width: 240 }}
-            placeholder="username/vanish-sound"
-            value={draft.githubRepo}
-            onChange={(e) => setDraft({ ...draft, githubRepo: e.target.value })}
+            label={t.autoplayLabel}
+            value={settings.autoplayRadio}
+            onChange={(autoplayRadio) => change({ autoplayRadio })}
           />
         </div>
 
@@ -519,11 +605,16 @@ export const SettingsView: React.FC = () => {
           <span className="setting-label">
             {updateInfo?.hasUpdate
               ? `${t.updateAvailable}: v${updateInfo.latestVersion}`
-              : `${t.upToDate} (v1.1.0)`}
+              : updateInfo ? `${t.upToDate} (v${updateInfo.currentVersion})` : t.updateUnknown}
           </span>
           <button className="btn-ghost" onClick={() => void checkUpdates()}>
             <RefreshCw size={14} /> {t.checkUpdatesBtn}
           </button>
+          {updateInfo?.hasUpdate && (
+            <button className="btn-ghost" disabled={updateProgress !== null} onClick={() => void useAppStore.getState().installUpdate()}>
+              <Download size={14} /> {updateProgress === null ? "Обновить" : `${Math.round(updateProgress * 100)}%`}
+            </button>
+          )}
         </div>
       </section>
     </div>

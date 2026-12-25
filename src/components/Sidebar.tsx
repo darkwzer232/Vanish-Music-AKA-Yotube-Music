@@ -9,7 +9,10 @@ import {
   Plus,
   RefreshCw,
   ShieldCheck,
+  ArrowDownToLine,
+  Users,
 } from "lucide-react";
+import { useSocial } from "../social/social";
 import { useAppStore } from "../store/useAppStore";
 import { useShallow } from "zustand/react/shallow";
 import { useT } from "../i18n/translations";
@@ -37,12 +40,15 @@ export const Sidebar: React.FC = () => {
     }))
   );
   const t = useT(settings.language);
+  const unreadTotal = useSocial((s) => Object.values(s.unread).reduce((a, b) => a + b, 0));
 
   const navItems: { id: NavTab; label: string; icon: React.ReactNode }[] = [
     { id: "home", label: t.navHome, icon: <Home size={17} strokeWidth={1.9} /> },
     { id: "now-playing", label: t.navNowPlaying, icon: <Disc3 size={17} strokeWidth={1.9} /> },
     { id: "lyrics", label: t.navLyrics, icon: <AlignLeft size={17} strokeWidth={1.9} /> },
     { id: "library", label: t.navLibrary, icon: <Heart size={17} strokeWidth={1.9} /> },
+    { id: "friends", label: t.navFriends, icon: <Users size={17} strokeWidth={1.9} /> },
+    { id: "import", label: t.navImport, icon: <ArrowDownToLine size={17} strokeWidth={1.9} /> },
     { id: "settings", label: t.navSettings, icon: <Settings size={17} strokeWidth={1.9} /> },
   ];
 
@@ -68,13 +74,13 @@ export const Sidebar: React.FC = () => {
                   className="nav-active-pill"
                   transition={{ type: "spring", stiffness: 460, damping: 36 }}
                 >
-                  <span className="nav-active-bar" />
                 </motion.div>
               )}
               <span style={{ color: isActive ? "var(--accent)" : "inherit", display: "flex" }}>
                 {item.icon}
               </span>
               <span>{item.label}</span>
+              {item.id === "friends" && unreadTotal > 0 && <span className="nav-badge">{unreadTotal}</span>}
             </button>
           );
         })}

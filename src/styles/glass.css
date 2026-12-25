@@ -1,0 +1,876 @@
+/* Liquid Glass, after the glass of iOS 26. Two layers and never a third: the content lies on the
+   light of the cover, and the controls float over it as clear glass. Rows and cards are content,
+   so they stay plain. A pane bends what passes under its rim (--lens, set by useLens). */
+
+@property --glow {
+  syntax: "<number>";
+  inherits: false;
+  initial-value: 0;
+}
+
+html[data-theme="liquid-glass"] {
+  --font-main: "Inter Variable", "Golos Text Variable", system-ui, sans-serif;
+  --font-display: var(--font-main);
+  /* Marks and names in the cover's colour, light enough to read on that same colour. */
+  --accent: color-mix(in oklab, rgb(var(--accent-r), var(--accent-g), var(--accent-b)) 48%, #fff);
+  --tint: rgb(var(--accent-r), var(--accent-g), var(--accent-b));
+  --bg-base: #08090d;
+  --bg-rail: transparent;
+  --bg-chrome: transparent;
+  --bg-elevated: rgba(255, 255, 255, 0.09);
+  --bg-hover: rgba(255, 255, 255, 0.16);
+  --bg-popover: rgba(38, 38, 46, 0.72);
+  --hairline: rgba(255, 255, 255, 0.1);
+  --hairline-strong: rgba(255, 255, 255, 0.2);
+  --text-primary: #ffffff;
+  --text-secondary: rgba(255, 255, 255, 0.74);
+  --text-muted: rgba(255, 255, 255, 0.6);
+  --play-bg: #ffffff;
+  --play-fg: #0b0c10;
+  --glass-blur: 3px;
+
+  /* The rim: light falls from the upper left and leaves at the lower right. */
+  --g-rim:
+    inset 1.5px 1.5px 1px -1px rgba(255, 255, 255, 0.85),
+    inset -1.5px -1.5px 1px -1px rgba(255, 255, 255, 0.5),
+    inset 0 0 0 0.5px rgba(255, 255, 255, 0.2),
+    inset 0 0 16px rgba(255, 255, 255, 0.07);
+  --g-drop: 0 14px 40px rgba(0, 0, 0, 0.3), 0 2px 8px rgba(0, 0, 0, 0.16);
+  --g-pane: linear-gradient(180deg, rgba(255, 255, 255, 0.12), rgba(255, 255, 255, 0.04)), rgba(16, 16, 22, 0.36);
+  --g-key: rgba(255, 255, 255, 0.13);
+  /* fills on content: white over a dark page, grey over a light one */
+  --g-ink: 255, 255, 255;
+  --g-spring: linear(
+    0, 0.009, 0.035 2.1%, 0.141, 0.281 6.7%, 0.723 12.9%, 0.938 16.7%, 1.017, 1.077, 1.121, 1.149 24.3%, 1.159, 1.163,
+    1.161, 1.154 29.9%, 1.129 32.8%, 1.051 39.6%, 1.017 43.1%, 0.991, 0.977 51%, 0.974 53.8%, 0.975 57.1%, 0.997 69.8%,
+    1.003 76.9%, 1
+  );
+}
+
+/* An own style with a light background: clear white glass, grey fills, deeper marks. */
+html[data-theme="liquid-glass"][data-light] {
+  --accent: color-mix(in oklab, rgb(var(--accent-r), var(--accent-g), var(--accent-b)) 68%, #000);
+  --g-ink: 70, 70, 78;
+  --g-rim:
+    inset 1.5px 1.5px 1px -1px #fff,
+    inset -1.5px -1.5px 1px -1px rgba(255, 255, 255, 0.9),
+    inset 0 0 0 0.5px rgba(0, 0, 0, 0.1),
+    0 0 0 0.5px rgba(0, 0, 0, 0.06);
+  --g-drop: 0 14px 40px rgba(0, 0, 0, 0.12), 0 2px 8px rgba(0, 0, 0, 0.08);
+  --g-pane: linear-gradient(180deg, rgba(255, 255, 255, 0.5), rgba(255, 255, 255, 0.26)), rgba(255, 255, 255, 0.56);
+  --g-key: rgba(255, 255, 255, 0.55);
+}
+
+/* ---------- The light under everything ---------- */
+
+.fx-cover {
+  position: absolute;
+  inset: 0;
+  background-size: 100% 100%;
+  animation: fx-cover-in 1.1s ease-out both;
+}
+
+@keyframes fx-cover-in {
+  from {
+    opacity: 0;
+  }
+}
+
+html[data-theme="liquid-glass"] .fx-light {
+  display: block;
+  background: linear-gradient(160deg, #1d3a5c, #14203a 45%, #0a0d16);
+}
+
+/* An own style is lit by its own colours. */
+html[data-theme="liquid-glass"][data-custom] .fx-light {
+  background:
+    radial-gradient(90% 80% at 8% 0%, color-mix(in oklab, var(--bg-base) 82%, var(--text-primary)), transparent 72%),
+    radial-gradient(90% 80% at 100% 100%, color-mix(in oklab, var(--bg-base) 72%, var(--tint)), transparent 72%),
+    var(--bg-base);
+}
+
+html[data-theme="liquid-glass"]:not([data-custom]) .fx-wallpaper {
+  display: none;
+}
+
+/* ---------- Panes ---------- */
+
+html[data-theme="liquid-glass"] :is(.player-bar, .search-box, .m-mini, .m-nav)::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  border-radius: inherit;
+  background: var(--g-pane);
+  box-shadow: var(--g-rim), var(--g-drop);
+  -webkit-backdrop-filter: var(--lens,) blur(var(--glass-blur)) saturate(160%) brightness(1.08);
+  backdrop-filter: var(--lens,) blur(var(--glass-blur)) saturate(160%) brightness(1.08);
+}
+
+/* Nothing but the still light passes under the rail: no need to blur it. */
+html[data-theme="liquid-glass"] :is(.sidebar, .win-controls) {
+  background: var(--g-pane);
+  box-shadow: var(--g-rim), var(--g-drop);
+}
+
+html[data-theme="liquid-glass"]:not([data-plain]) :is(.chrome-pill, .win-controls) {
+  -webkit-backdrop-filter: blur(6px) saturate(160%);
+  backdrop-filter: blur(6px) saturate(160%);
+}
+
+/* These open over text: more frost, so that they can be read. */
+html[data-theme="liquid-glass"] :is(.queue-drawer, .context-menu, .eq-panel, .toast-pill, .auth-modal, .m-sheet) {
+  background: linear-gradient(180deg, rgba(255, 255, 255, 0.12), rgba(255, 255, 255, 0.05)), rgba(26, 26, 33, 0.6);
+  border: 0;
+  box-shadow: var(--g-rim), 0 24px 70px rgba(0, 0, 0, 0.45);
+  -webkit-backdrop-filter: blur(26px) saturate(180%);
+  backdrop-filter: blur(26px) saturate(180%);
+}
+
+html[data-plain][data-theme="liquid-glass"] {
+  --g-pane: rgba(40, 41, 50, 0.96);
+}
+
+html[data-plain][data-theme="liquid-glass"] :is(.player-bar, .search-box, .m-mini, .m-nav)::before,
+html[data-plain][data-theme="liquid-glass"]
+  :is(.queue-drawer, .context-menu, .eq-panel, .toast-pill, .auth-modal, .m-sheet) {
+  -webkit-backdrop-filter: none;
+  backdrop-filter: none;
+}
+
+html[data-plain][data-theme="liquid-glass"]
+  :is(.queue-drawer, .context-menu, .eq-panel, .toast-pill, .auth-modal, .m-sheet) {
+  background: #2a2b34;
+}
+
+/* ---------- Glass keys: every button of the theme ---------- */
+
+html[data-theme="liquid-glass"]
+  :is(
+    .btn-ghost,
+    .btn-primary,
+    .soc-btn,
+    .chrome-pill,
+    .play-btn,
+    .square-fab,
+    .eq-preset-chip,
+    .m-btn,
+    .m-pill,
+    .m-chip,
+    .m-play-btn,
+    .m-page-actions .m-icon-btn,
+    .m-subbar .m-icon-btn,
+    .m-player-top .m-icon-btn
+  ) {
+  --g-fill: linear-gradient(var(--g-key), var(--g-key));
+  border: 0;
+  border-radius: 999px;
+  color: var(--text-primary);
+  background:
+    radial-gradient(circle at var(--px, 50%) var(--py, 50%), rgb(255 255 255 / var(--glow)), transparent 78%), var(--g-fill);
+  box-shadow: var(--g-rim), 0 4px 14px rgba(0, 0, 0, 0.14);
+  transition:
+    --glow 0.7s ease-out,
+    scale 0.55s var(--g-spring),
+    opacity 0.2s;
+}
+
+/* Under the finger the glass swells and fills with light. */
+html[data-theme="liquid-glass"]
+  :is(
+    .btn-ghost,
+    .btn-primary,
+    .soc-btn,
+    .chrome-pill,
+    .play-btn,
+    .square-fab,
+    .eq-preset-chip,
+    .m-btn,
+    .m-pill,
+    .m-chip,
+    .m-play-btn,
+    .m-page-actions .m-icon-btn,
+    .m-subbar .m-icon-btn,
+    .m-player-top .m-icon-btn
+  ):active:not(:disabled) {
+  --glow: 0.55;
+  scale: 1.07;
+  transform: none !important;
+  transition:
+    --glow 0.06s,
+    scale 0.16s ease-out;
+}
+
+@media (hover: hover) {
+  html[data-theme="liquid-glass"] :is(.btn-ghost, .soc-btn, .chrome-pill, .play-btn, .eq-preset-chip):hover {
+    --glow: 0.12;
+  }
+}
+
+/* The main action is tinted glass; its label is black or white, whichever reads on the tint. */
+html[data-theme="liquid-glass"] :is(.btn-primary, .soc-btn.primary, .m-btn.primary, .m-pill.on, .m-chip.active, .eq-preset-chip.active) {
+  --g-fill: linear-gradient(
+    180deg,
+    color-mix(in oklab, var(--tint) 86%, #fff),
+    color-mix(in oklab, var(--tint) 90%, transparent)
+  );
+  color: oklch(from var(--tint) clamp(0, (0.58 - l) * 1000000, 1) 0 0);
+}
+
+/* On a pane already: no second pane, only the mark under the pointer. */
+html[data-theme="liquid-glass"] .icon-btn {
+  border-radius: 50%;
+  transition:
+    background 0.18s,
+    color 0.18s,
+    scale 0.5s var(--g-spring);
+}
+
+html[data-theme="liquid-glass"] .icon-btn:active {
+  transform: none;
+  scale: 1.16;
+  background: rgba(var(--g-ink), 0.26);
+  transition-duration: 0.05s, 0.05s, 0.14s;
+}
+
+html[data-theme="liquid-glass"] .play-btn {
+  --g-key: rgba(255, 255, 255, 0.2);
+  width: 48px;
+  height: 48px;
+}
+
+html[data-theme="liquid-glass"] .square-fab {
+  --g-key: rgba(30, 30, 38, 0.3);
+  width: 44px;
+  height: 44px;
+  -webkit-backdrop-filter: blur(6px) saturate(170%);
+  backdrop-filter: blur(6px) saturate(170%);
+}
+
+/* ---------- Switches: a wide drop of glass that wakes under the finger ---------- */
+
+html[data-theme="liquid-glass"] .switch {
+  width: 54px;
+  height: 26px;
+  background: rgba(var(--g-ink), 0.2);
+  transition: background 0.3s;
+}
+
+html[data-theme="liquid-glass"] .switch.on {
+  background: var(--tint);
+}
+
+html[data-theme="liquid-glass"] .switch-knob {
+  width: 32px;
+  height: 22px;
+  border-radius: 999px;
+  box-shadow: 0 2px 6px rgba(0, 0, 0, 0.22);
+  transition:
+    transform 0.45s var(--g-spring),
+    scale 0.4s var(--g-spring),
+    background 0.25s,
+    box-shadow 0.25s;
+}
+
+html[data-theme="liquid-glass"] .switch:active .switch-knob {
+  scale: 1.22 1.4;
+  background: rgba(var(--g-ink), 0.32);
+  box-shadow: var(--g-rim), 0 6px 18px rgba(0, 0, 0, 0.25);
+  transition-duration: 0.45s, 0.14s, 0.08s, 0.08s;
+}
+
+html[data-theme="liquid-glass"] .m-switch {
+  width: 64px;
+  height: 30px;
+}
+
+html[data-theme="liquid-glass"] .m-switch span {
+  border: 0;
+  background: rgba(var(--g-ink), 0.2);
+  transition: background 0.3s;
+}
+
+html[data-theme="liquid-glass"] .m-switch input:checked + span {
+  background: var(--tint);
+}
+
+html[data-theme="liquid-glass"] .m-switch span::after {
+  top: 2px;
+  left: 2px;
+  width: 39px;
+  height: 26px;
+  border-radius: 999px;
+  background: #fff;
+  box-shadow: 0 2px 6px rgba(0, 0, 0, 0.22);
+  transition:
+    transform 0.45s var(--g-spring),
+    scale 0.4s var(--g-spring),
+    background 0.25s;
+}
+
+html[data-theme="liquid-glass"] .m-switch input:checked + span::after {
+  background: #fff;
+  transform: translateX(21px);
+}
+
+html[data-theme="liquid-glass"] .m-switch input:active + span::after {
+  scale: 1.2 1.38;
+  background: rgba(var(--g-ink), 0.36);
+  box-shadow: var(--g-rim), 0 6px 18px rgba(0, 0, 0, 0.25);
+}
+
+/* ---------- Sliders ---------- */
+
+html[data-theme="liquid-glass"] .scrub-wrap:not(.live) .scrub-rail {
+  height: 5px;
+}
+
+html[data-theme="liquid-glass"] .scrub-wrap:not(.live) .scrub-thumb {
+  right: -11px;
+  width: 22px;
+  height: 14px;
+  border-radius: 999px;
+  transform: translateY(-50%);
+  box-shadow: 0 2px 7px rgba(0, 0, 0, 0.3);
+  transition:
+    scale 0.4s var(--g-spring),
+    background 0.2s;
+}
+
+html[data-theme="liquid-glass"] .scrub-wrap:not(.live):active .scrub-thumb {
+  scale: 1.45 1.6;
+  background: rgba(var(--g-ink), 0.34);
+  box-shadow: var(--g-rim), 0 4px 14px rgba(0, 0, 0, 0.3);
+}
+
+html[data-theme="liquid-glass"] .eq-fader-thumb {
+  width: 24px;
+  height: 15px;
+  border: 0;
+  border-radius: 999px;
+}
+
+html[data-theme="liquid-glass"] input[type="range"] {
+  -webkit-appearance: none;
+  appearance: none;
+  height: 28px;
+  background: linear-gradient(rgba(var(--g-ink), 0.22), rgba(var(--g-ink), 0.22)) center / 100% 5px no-repeat;
+  border-radius: 999px;
+}
+
+html[data-theme="liquid-glass"] input[type="range"]::-webkit-slider-thumb {
+  -webkit-appearance: none;
+  width: 34px;
+  height: 22px;
+  border-radius: 999px;
+  background: #fff;
+  box-shadow: 0 2px 7px rgba(0, 0, 0, 0.3);
+}
+
+/* The wide knobs stay inside the ends of their line and off the words above it. */
+:is(html[data-theme="liquid-glass"], html[data-theme="hi-fi"]) .eq-macro-ctrl {
+  gap: 9px;
+}
+:is(html[data-theme="liquid-glass"], html[data-theme="hi-fi"]) .eq-macro-ctrl .scrub-wrap,
+html[data-theme="liquid-glass"] .vol-wrap .scrub-wrap {
+  width: auto;
+  margin-inline: 11px;
+}
+html[data-theme="liquid-glass"] .player-right .vol-wrap {
+  width: clamp(84px, 9.6vw, 126px);
+}
+
+/* ---------- Segments and chosen items: a lens that slides ---------- */
+
+html[data-theme="liquid-glass"] .seg-tabs {
+  gap: 0;
+  padding: 3px;
+  border-radius: 999px;
+  background: rgba(0, 0, 0, 0.22);
+  box-shadow: inset 0 0 0 0.5px rgba(var(--g-ink), 0.12);
+}
+
+html[data-theme="liquid-glass"] .seg-tab {
+  height: 30px;
+  padding: 0 16px;
+  border-radius: 999px;
+}
+
+@media (max-width: 940px) {
+  html[data-theme="liquid-glass"] .np-tabs-bar .seg-tab {
+    padding: 0 9px;
+  }
+}
+
+html[data-theme="liquid-glass"] .seg-tab.active {
+  background: rgba(var(--g-ink), 0.2);
+  box-shadow: var(--g-rim);
+}
+
+html[data-theme="liquid-glass"] .nav-active-pill {
+  inset: 0;
+  width: auto;
+  border-radius: 999px;
+  background: rgba(var(--g-ink), 0.16);
+  box-shadow: var(--g-rim);
+}
+
+html[data-theme="liquid-glass"] .mood-chip-bg {
+  inset: 0;
+  height: auto;
+  border-radius: 999px;
+  background: rgba(var(--g-ink), 0.16);
+  box-shadow: var(--g-rim);
+}
+
+/* ---------- Desktop ---------- */
+
+html[data-theme="liquid-glass"] .app-shell {
+  --player-h: 100px;
+}
+
+html[data-theme="liquid-glass"] .sidebar {
+  margin: 10px 0 10px 10px;
+  border-radius: 26px;
+}
+
+html[data-theme="liquid-glass"] .sidebar-footnote {
+  padding: 10px 18px 14px;
+}
+
+html[data-theme="liquid-glass"] .nav-section {
+  padding: 8px 10px 6px;
+}
+
+html[data-theme="liquid-glass"] .nav-item {
+  padding: 0 14px;
+}
+
+html[data-theme="liquid-glass"] :is(.sidebar-pl-btn, .compact-row, .track-row, .queue-row) {
+  border-radius: 14px;
+}
+
+html[data-theme="liquid-glass"] .player-bar {
+  --line-inset: 40px;
+  isolation: isolate;
+  height: 72px;
+  margin: 14px 14px 14px;
+  padding: 0 18px 0 12px;
+  border-radius: 36px;
+  background: none;
+}
+
+html[data-theme="liquid-glass"] .player-bar .player-cover {
+  width: 48px;
+  height: 48px;
+  border-radius: 24px;
+}
+
+html[data-theme="liquid-glass"] .search-box {
+  isolation: isolate;
+  height: 36px;
+  border: 0;
+  border-radius: 999px;
+  background: none;
+}
+
+html[data-theme="liquid-glass"] .kbd-hint {
+  border: 0;
+  border-radius: 999px;
+  background: rgba(var(--g-ink), 0.12);
+}
+
+html[data-theme="liquid-glass"] .chrome-pill {
+  --g-fill: var(--g-pane);
+  height: 36px;
+  padding: 0 14px;
+}
+
+html[data-theme="liquid-glass"] .win-controls {
+  height: 36px;
+  margin-left: 4px;
+  padding: 0 4px;
+  border: 0;
+  border-radius: 999px;
+}
+
+html[data-theme="liquid-glass"] .win-btn {
+  height: 28px;
+  border-radius: 999px;
+}
+
+/* The page runs under the panes from edge to edge. */
+@media (min-width: 761px) {
+  html[data-theme="liquid-glass"] .content-stage {
+    /* No mask: glass inside the page would stop seeing the light behind it. */
+    -webkit-mask-image: none;
+    mask-image: none;
+    grid-row: 1 / -1;
+    padding-top: 78px;
+    padding-bottom: calc(var(--player-h) + 28px);
+  }
+
+  html[data-theme="liquid-glass"] .content-stage.no-pad {
+    padding: 56px 0 calc(var(--player-h) - 6px);
+  }
+
+  html[data-theme="liquid-glass"] .content-stage::-webkit-scrollbar-track {
+    margin-block: 60px var(--player-h);
+  }
+
+  html[data-theme="liquid-glass"] .titlebar {
+    height: 56px;
+    padding-top: 4px;
+  }
+
+  /* The page sinks below the player, so no half lines of text stick out under it. */
+  html[data-theme="liquid-glass"] .app-shell::after {
+    content: "";
+    position: fixed;
+    inset: auto 0 0;
+    z-index: 11;
+    height: 146px;
+    pointer-events: none;
+    background: linear-gradient(
+      transparent,
+      color-mix(in srgb, var(--bg-base) 66%, transparent) 34%,
+      color-mix(in srgb, var(--bg-base) 60%, transparent) 62%,
+      color-mix(in srgb, var(--bg-base) 92%, transparent) 90%
+    );
+  }
+
+  /* What scrolls under the search field goes dark before it gets there. */
+  html[data-theme="liquid-glass"] .titlebar::before {
+    content: "";
+    position: absolute;
+    inset: 0 0 -28px;
+    z-index: -1;
+    pointer-events: none;
+    background: linear-gradient(
+      color-mix(in srgb, var(--bg-base) 90%, transparent),
+      color-mix(in srgb, var(--bg-base) 64%, transparent) 58%,
+      transparent
+    );
+    /* It begins beside the rail: a hard start there was a seam in the light. */
+    -webkit-mask-image: linear-gradient(to right, transparent, #000 34px);
+    mask-image: linear-gradient(to right, transparent, #000 34px);
+  }
+  html[data-theme="liquid-glass"] .app-shell.focus .titlebar::before {
+    -webkit-mask-image: none;
+    mask-image: none;
+  }
+}
+
+/* Room enough: the rail stands full height and the player floats over the page alone. */
+@media (min-width: 1240px) {
+  html[data-theme="liquid-glass"] .app-shell:not(.focus) {
+    grid-template-columns: 244px minmax(0, 1fr);
+    grid-template-areas:
+      "sidebar titlebar"
+      "sidebar content"
+      "sidebar player";
+  }
+}
+
+html[data-theme="liquid-glass"] .greeting-title {
+  font-size: 32px;
+  font-weight: 700;
+  letter-spacing: -0.026em;
+}
+
+html[data-theme="liquid-glass"] .home-stage-title {
+  font-weight: 750;
+  letter-spacing: -0.03em;
+}
+
+html[data-theme="liquid-glass"] :is(.shelf-title, .settings-group-title) {
+  font-size: 19px;
+  font-weight: 700;
+  letter-spacing: -0.02em;
+}
+
+html[data-theme="liquid-glass"] .np-title {
+  font-weight: 700;
+  letter-spacing: -0.025em;
+}
+
+html[data-theme="liquid-glass"] :is(.home-stage-cover, .np-art-stage, .collection-art:not(.artist)) {
+  border-radius: 22px;
+}
+
+html[data-theme="liquid-glass"] .square-art-wrap:not(.artist) {
+  border-radius: 16px;
+}
+
+html[data-theme="liquid-glass"] .lyric-row.active {
+  background: none;
+}
+
+/* Grouped lists, as in the system settings: plain frosted cards, no rim. */
+html[data-theme="liquid-glass"] :is(.settings-group, .import-card, .soc-room, .soc-main, .custom-style) {
+  padding: 18px 22px 22px;
+  border: 0;
+  border-radius: 26px;
+  background: rgba(var(--g-ink), 0.075);
+}
+
+html[data-theme="liquid-glass"] .soc-main {
+  padding: 0;
+}
+
+html[data-theme="liquid-glass"] .theme-card {
+  border-radius: 20px;
+  background: rgba(var(--g-ink), 0.075);
+}
+
+html[data-theme="liquid-glass"] .theme-swatch-bar {
+  height: 44px;
+  border: 0;
+  border-radius: 12px;
+}
+
+html[data-theme="liquid-glass"] :is(.field-input, .field-select, .soc-input, .m-input) {
+  border: 0;
+  border-radius: 999px;
+  padding-inline: 16px;
+  background: rgba(var(--g-ink), 0.12);
+}
+
+html[data-theme="liquid-glass"] textarea.field-input {
+  padding-block: 12px;
+  border-radius: 20px;
+}
+
+html[data-theme="liquid-glass"] .queue-drawer {
+  top: 66px;
+  right: 14px;
+  bottom: 106px;
+  border-radius: 28px;
+}
+
+html[data-theme="liquid-glass"] .eq-panel {
+  bottom: 106px;
+  border-radius: 30px;
+  padding: 20px 22px;
+}
+
+html[data-theme="liquid-glass"] .context-menu {
+  padding: 8px;
+  border-radius: 22px;
+}
+
+/* The player's own menu lies on the player's glass and needs a ground of its own. */
+html[data-theme="liquid-glass"] .context-item {
+  padding: 9px 12px;
+  border-radius: 14px;
+  font-size: 13px;
+}
+
+html[data-theme="liquid-glass"] .toast-stack {
+  bottom: 112px;
+}
+
+html[data-theme="liquid-glass"] .auth-modal {
+  border-radius: 32px;
+}
+
+/* ---------- Phone ---------- */
+
+html[data-theme="liquid-glass"] .m-app > .music-field,
+html[data-custom] .m-app > .music-field {
+  display: none;
+}
+
+html[data-theme="liquid-glass"] .m-app {
+  --m-nav-h: 62px;
+  --m-mini-h: 56px;
+  font-size: 16px;
+}
+
+html[data-theme="liquid-glass"] .m-dock {
+  gap: 8px;
+  padding: 0 14px calc(10px + var(--m-safe-bottom));
+}
+
+/* What scrolls down behind the dock goes dark first. */
+html[data-theme="liquid-glass"] .m-dock::before {
+  content: "";
+  position: absolute;
+  inset: -46px 0 0;
+  z-index: -1;
+  pointer-events: none;
+  background: linear-gradient(
+    transparent,
+    color-mix(in srgb, var(--bg-base) 76%, transparent) 38px,
+    color-mix(in srgb, var(--bg-base) 58%, transparent) 70px,
+    color-mix(in srgb, var(--bg-base) 82%, transparent)
+  );
+}
+
+html[data-theme="liquid-glass"] .m-scroll {
+  padding-bottom: calc(var(--m-nav-h) + var(--m-safe-bottom) + 36px);
+}
+
+html[data-theme="liquid-glass"] .m-app.has-mini .m-scroll {
+  padding-bottom: calc(var(--m-nav-h) + var(--m-mini-h) + var(--m-safe-bottom) + 48px);
+}
+
+html[data-theme="liquid-glass"] .m-toasts {
+  bottom: calc(var(--m-nav-h) + var(--m-safe-bottom) + 28px);
+}
+
+html[data-theme="liquid-glass"] .m-app.has-mini .m-toasts {
+  bottom: calc(var(--m-nav-h) + var(--m-mini-h) + var(--m-safe-bottom) + 40px);
+}
+
+html[data-theme="liquid-glass"] .m-toast {
+  border-radius: 22px;
+}
+
+html[data-theme="liquid-glass"] .m-mini {
+  isolation: isolate;
+  padding: 0 4px 0 8px;
+  border-radius: 28px;
+  background: none;
+}
+
+html[data-theme="liquid-glass"] .m-mini > .live-line {
+  left: 28px;
+  width: calc(100% - 56px);
+}
+
+html[data-theme="liquid-glass"] .m-mini-art {
+  width: 40px;
+  height: 40px;
+  border-radius: 20px;
+}
+
+html[data-theme="liquid-glass"] .m-nav {
+  isolation: isolate;
+  position: relative;
+  height: var(--m-nav-h);
+  padding: 4px;
+  border-radius: 31px;
+  background: none;
+}
+
+html[data-theme="liquid-glass"] .m-nav-bubble {
+  display: block;
+  position: absolute;
+  z-index: -1;
+  top: 4px;
+  bottom: 4px;
+  left: 4px;
+  width: calc((100% - 8px) / var(--of));
+  transform: translateX(calc(var(--at) * 100%));
+  border-radius: 27px;
+  background: rgba(var(--g-ink), 0.17);
+  box-shadow: var(--g-rim);
+  transition: transform 0.6s var(--g-spring);
+}
+
+html[data-theme="liquid-glass"] .m-nav:active .m-nav-bubble {
+  background: rgba(var(--g-ink), 0.28);
+}
+
+html[data-theme="liquid-glass"] .m-nav-item {
+  gap: 1px;
+  font-size: 10.5px;
+  color: rgba(var(--g-ink), 0.86);
+}
+
+html[data-theme="liquid-glass"] .m-nav-icon {
+  height: 28px;
+}
+
+html[data-theme="liquid-glass"] .m-nav-item.active .m-nav-icon,
+html[data-theme="liquid-glass"] .m-nav-item:active .m-nav-icon {
+  background: none;
+}
+
+html[data-theme="liquid-glass"] .m-nav-item.active {
+  color: var(--accent);
+}
+
+html[data-theme="liquid-glass"] .m-page-header {
+  padding: 22px 16px 10px 20px;
+}
+
+html[data-theme="liquid-glass"] .m-page-header h1 {
+  font-size: 34px;
+  font-weight: 750;
+  letter-spacing: -0.026em;
+}
+
+html[data-theme="liquid-glass"] .m-page-actions {
+  gap: 10px;
+}
+
+html[data-theme="liquid-glass"] :is(.m-page-actions, .m-subbar, .m-player-top) .m-icon-btn {
+  width: 44px;
+  height: 44px;
+}
+
+html[data-theme="liquid-glass"] :is(.m-subbar, .m-searchbar) {
+  background: linear-gradient(
+    color-mix(in srgb, var(--bg-base) 60%, transparent),
+    color-mix(in srgb, var(--bg-base) 35%, transparent) 65%,
+    transparent
+  );
+}
+
+html[data-theme="liquid-glass"] .m-subbar {
+  gap: 12px;
+  padding-inline: 16px;
+}
+
+html[data-theme="liquid-glass"] .m-search-field {
+  background: rgba(var(--g-ink), 0.14);
+  box-shadow: var(--g-rim);
+}
+
+html[data-theme="liquid-glass"] .m-row-art,
+html[data-theme="liquid-glass"] .m-card-art {
+  border-radius: 12px;
+}
+
+html[data-theme="liquid-glass"] .m-card.round .m-card-art {
+  border-radius: 50%;
+}
+
+html[data-theme="liquid-glass"] .m-sheet {
+  border-radius: 34px 34px 0 0;
+}
+
+/* The full player lies in the cover's own light. */
+html[data-theme="liquid-glass"] .m-player {
+  background: var(--cover-light, linear-gradient(160deg, #1d3a5c, #14203a 45%, #0a0d16)) 0 0 / 100% 100% !important;
+}
+
+html[data-theme="liquid-glass"][data-custom] .m-player {
+  background: var(--bg-base) !important;
+}
+
+html[data-theme="liquid-glass"] .m-player-top {
+  padding: 0 16px;
+}
+
+html[data-theme="liquid-glass"] .m-player-art {
+  border-radius: 24px;
+}
+
+html[data-theme="liquid-glass"] .m-player-title {
+  font-size: 22px;
+  font-weight: 700;
+  letter-spacing: -0.02em;
+}
+
+html[data-theme="liquid-glass"] .m-play-btn {
+  --g-key: rgba(255, 255, 255, 0.2);
+  width: 80px;
+  height: 80px;
+}
+
+html[data-theme="liquid-glass"] .soc-btn.danger {
+  color: #ffaaa5;
+}

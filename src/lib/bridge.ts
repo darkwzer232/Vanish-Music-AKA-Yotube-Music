@@ -7,9 +7,17 @@ import type {
   LyricsResponse,
   PlaybackState,
   SearchResponse,
+  SyncStatus,
   Track,
   UpdateInfo,
 } from "../types/music";
+import type {
+  ImportAccountStatus,
+  ImportedCollection,
+  ImportJobResult,
+  ImportResult,
+  ImportSaveRequest,
+} from "../types/import";
 
 declare global {
   interface Window {
@@ -22,10 +30,16 @@ declare global {
       searchMusic: (query: string) => Promise<SearchResponse>;
       fetchCollection: (browseId: string, kind: string) => Promise<CollectionDetail>;
       fetchRadioMix: (videoId: string) => Promise<Track[]>;
+      /** The uncensored version of a song (explicit release or an old upload). */
+      findOriginal?: (track: Track) => Promise<Track | null>;
       syncYtmPlaylists: () => Promise<CustomPlaylist[]>;
       playTrack: (track: Track, startSec?: number, autoplay?: boolean) => Promise<void>;
       togglePlay: (wantPlaying?: boolean) => Promise<void>;
       seekTo: (seconds: number) => Promise<void>;
+      getLevels?: () => Promise<number[] | null>;
+      savePosition?: (trackId: string, sec: number, atOnce: boolean) => Promise<void>;
+      gameRunning?: () => Promise<boolean>;
+      systemBars?: (light: boolean) => Promise<void>;
       setVolume: (volume: number) => Promise<void>;
       setMuted: (muted: boolean) => Promise<void>;
       setPlaybackRate: (rate: number) => Promise<void>;
@@ -47,6 +61,11 @@ declare global {
       }) => Promise<LyricsResponse>;
       getDiscordStatus: () => Promise<{ connected: boolean; username: string | null; error: string | null }>;
       reconnectDiscord: () => Promise<{ connected: boolean; username: string | null; error: string | null }>;
+      /** Device sync; only the Tauri app has it. */
+      getSyncStatus?: () => Promise<SyncStatus>;
+      syncSignIn?: () => Promise<SyncStatus>;
+      syncSignOut?: () => Promise<SyncStatus>;
+      syncNow?: () => Promise<SyncStatus>;
       openGoogleLogin: (route?: "ytm-first" | "direct") => Promise<void>;
       getDetectedBrowsers: () => Promise<Array<{ id: string; name: string; exePath: string }>>;
       getExternalAuthProgress: () => Promise<{
@@ -70,9 +89,23 @@ declare global {
       logoutGoogle: () => Promise<PlaybackState>;
       importGoogleCookies: (raw: string) => Promise<boolean>;
       checkUpdates: () => Promise<UpdateInfo>;
+      installUpdate?: () => Promise<void>;
       openExternal: (url: string) => Promise<void>;
+      importAccountStatus: () => Promise<ImportResult<ImportAccountStatus>>;
+      importSpotifyRedirectUri: () => Promise<string>;
+      importConnect: (service: string, clientId?: string) => Promise<ImportResult<ImportAccountStatus>>;
+      importDisconnect: (service: string) => Promise<ImportResult<ImportAccountStatus>>;
+      importLoadLink: (url: string) => Promise<ImportResult<ImportedCollection[]>>;
+      importLoadAccount: (service: string) => Promise<ImportResult<ImportedCollection[]>>;
+      importLoadText: (text: string, name?: string) => Promise<ImportResult<ImportedCollection[]>>;
+      importPickFiles: () => Promise<ImportResult<ImportedCollection[]>>;
+      importMatch: (jobId: string, collections: ImportedCollection[]) => Promise<ImportResult<ImportJobResult>>;
+      importCancel: (jobId: string) => Promise<boolean>;
+      importSave: (req: ImportSaveRequest) => Promise<ImportResult<{ added: number; createdPlaylists: string[]; library: LibraryData }>>;
       toggleIsland: () => Promise<boolean>;
       setIslandIgnoreMouse: (ignore: boolean) => void;
+      setIslandRect: (rect: { x: number; y: number; width: number; height: number }) => void;
+      setIslandHold: (hold: boolean) => void;
       islandAction: (action: string) => Promise<void>;
       minimizeWindow: () => void;
       toggleMaximizeWindow: () => void;
@@ -244,17 +277,21 @@ const PREVIEW_SHELVES: HomeShelf[] = [
 
 export const DEFAULT_SETTINGS: AppSettings = {
   theme: "obsidian-glass",
-  fontFamily: "Manrope",
+  fontFamily: "theme",
   accentMode: "dynamic",
-  accentColor: "#a78bfa",
+  accentColor: "#ff8a4c",
   language: "ru",
   discordRpc: true,
   discordClientId: "1177081335727267940",
   minimizeToTray: true,
   memorySaver: true,
+  motion: "full",
+  gameMode: true,
   autoCheckUpdates: true,
-  githubRepo: "darkwzer232/Vanish-Music-AKA-Yotube-Music",
+  githubRepo: "darkwzer232/Vanish-Music-AKA-Youtube-Music",
   autoplayRadio: true,
+  normalizeVolume: true,
+  uncensored: true,
   playbackRate: 1.0,
   island: {
     enabled: true,
@@ -295,7 +332,7 @@ export const DEFAULT_PLAYBACK: PlaybackState = {
   shuffle: false,
   repeatMode: "off",
   playbackRate: 1.0,
-  accentRgb: [167, 139, 250],
+  accentRgb: [255, 138, 76],
   currentLyric: isElectronEnv() ? null : "Сквозь ночное стекло сияет ритм города...",
   loggedIn: false,
   accountName: null,
@@ -436,6 +473,10 @@ export const api = {
     return window.vanish.fetchRadioMix(videoId);
   },
 
+  async findOriginal(track: Track): Promise<Track | null> {
+    return (await window.vanish?.findOriginal?.(track)) ?? null;
+  },
+
   async syncYtmPlaylists(): Promise<CustomPlaylist[]> {
     if (!window.vanish) return previewLib.playlists;
     return window.vanish.syncYtmPlaylists();
@@ -454,6 +495,31 @@ export const api = {
   async seekTo(seconds: number): Promise<void> {
     if (!window.vanish) return;
     return window.vanish.seekTo(seconds);
+  },
+
+  /** Keeps the place in the song across a restart, also without an account. */
+  savePosition(trackId: string, sec: number, atOnce = false): void {
+    void window.vanish?.savePosition?.(trackId, sec, atOnce);
+  },
+  /** A full-screen game or film is in front (Windows). */
+  async gameRunning(): Promise<boolean> {
+    return (await window.vanish?.gameRunning?.()) ?? false;
+  },
+  /** Android: dark icons in the system bars over a light theme, white ones over a dark one. */
+  systemBars(light: boolean) {
+    void window.vanish?.systemBars?.(light).catch(() => {});
+  },
+  /** Twelve live frequency levels (0-255), or null when nothing can be measured. */
+  async getLevels(): Promise<number[] | null> {
+    if (window.vanish) return (await window.vanish.getLevels?.()) ?? null;
+    // Browser preview: a made-up beat at 118 bpm.
+    const t = performance.now() / 1000;
+    const beat = Math.exp(-((t * 118) / 60 % 1) * 4);
+    const off = Math.exp(-(((t * 118) / 60 + 0.5) % 1) * 6);
+    return Array.from({ length: 12 }, (_, i) => {
+      const drum = i < 4 ? beat : i > 8 ? off : 0;
+      return 70 + 105 * drum + 60 * Math.abs(Math.sin(t * (1.3 + i * 0.37) + i));
+    });
   },
 
   async setVolume(volume: number): Promise<void> {
@@ -633,6 +699,14 @@ export const api = {
     return window.vanish.reconnectDiscord();
   },
 
+  /** null: this build has no device sync (Electron, browser preview). */
+  async getSyncStatus(): Promise<SyncStatus | null> {
+    return window.vanish?.getSyncStatus ? window.vanish.getSyncStatus() : null;
+  },
+  syncSignIn: () => window.vanish!.syncSignIn!(),
+  syncSignOut: () => window.vanish!.syncSignOut!(),
+  syncNow: () => window.vanish!.syncNow!(),
+
   async logoutGoogle(): Promise<PlaybackState> {
     if (!window.vanish) return structuredClone(DEFAULT_PLAYBACK);
     return window.vanish.logoutGoogle();
@@ -641,6 +715,11 @@ export const api = {
   async importGoogleCookies(raw: string): Promise<boolean> {
     if (!window.vanish) return false;
     return window.vanish.importGoogleCookies(raw);
+  },
+
+  async installUpdate(): Promise<void> {
+    if (!window.vanish?.installUpdate) throw new Error("Обновление работает только в приложении");
+    return window.vanish.installUpdate();
   },
 
   async checkUpdates(): Promise<UpdateInfo> {
@@ -671,6 +750,14 @@ export const api = {
 
   setIslandIgnoreMouse(ignore: boolean): void {
     window.vanish?.setIslandIgnoreMouse(ignore);
+  },
+
+  setIslandRect(rect: { x: number; y: number; width: number; height: number }): void {
+    window.vanish?.setIslandRect(rect);
+  },
+
+  setIslandHold(hold: boolean): void {
+    window.vanish?.setIslandHold(hold);
   },
 
   async islandAction(action: string): Promise<void> {

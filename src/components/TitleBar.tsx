@@ -1,4 +1,4 @@
-import React, { useEffect, useRef, useState } from "react";
+import React, { useCallback, useEffect, useRef, useState } from "react";
 import { AnimatePresence, motion } from "motion/react";
 import {
   Search,
@@ -16,6 +16,9 @@ import { useAppStore } from "../store/useAppStore";
 import { useShallow } from "zustand/react/shallow";
 import { useT } from "../i18n/translations";
 import { api } from "../lib/bridge";
+import { isMobile } from "../lib/platform";
+import { useDismiss } from "../lib/useDismiss";
+import { useLens } from "./Glass";
 
 export const TitleBar: React.FC = () => {
   const {
@@ -53,6 +56,21 @@ export const TitleBar: React.FC = () => {
   const [input, setInput] = useState(searchQuery);
   const [accountMenu, setAccountMenu] = useState(false);
   const inputRef = useRef<HTMLInputElement | null>(null);
+  const lens = useLens<HTMLFormElement>(15, 26);
+  const accountRef = useRef<HTMLDivElement | null>(null);
+  const closeAccountMenu = useCallback(() => setAccountMenu(false), []);
+  useDismiss(accountRef, accountMenu, closeAccountMenu);
+
+  // Searches started elsewhere (history chips, mood links) must show up in the box too.
+  useEffect(() => {
+    setInput(searchQuery);
+  }, [searchQuery]);
+
+  // Phones have no sign-in window (Google blocks it in apps): Settings explains the options.
+  const openSignIn = () => {
+    if (isMobile) setTab("settings");
+    else setAuthModalOpen(true);
+  };
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
@@ -70,6 +88,8 @@ export const TitleBar: React.FC = () => {
     e.preventDefault();
     if (input.trim()) {
       void runSearch(input);
+      // Hides the on-screen keyboard after submitting.
+      inputRef.current?.blur();
     }
   };
 
@@ -81,16 +101,18 @@ export const TitleBar: React.FC = () => {
           onClick={goBack}
           disabled={tabHistory.length === 0}
           style={{ opacity: tabHistory.length ? 1 : 0.3 }}
-          title="Back"
+          title={t.tipBack}
+          aria-label={t.tipBack}
         >
           <ChevronLeft size={17} />
         </button>
 
-        <form className="search-box" onSubmit={handleSubmit}>
+        <form ref={lens} className="search-box" onSubmit={handleSubmit}>
           <Search size={14} style={{ color: "var(--text-muted)", flexShrink: 0 }} />
           <input
             ref={inputRef}
             type="text"
+            enterKeyHint="search"
             value={input}
             onChange={(e) => setInput(e.target.value)}
             placeholder={t.searchPlaceholder}
@@ -114,7 +136,7 @@ export const TitleBar: React.FC = () => {
         {updateInfo?.hasUpdate && (
           <button
             className="chrome-pill on"
-            onClick={() => setTab("settings")}
+            onClick={() => void useAppStore.getState().installUpdate()}
             title={`${t.updateAvailable}: v${updateInfo.latestVersion}`}
           >
             <Download size={13} />
@@ -131,12 +153,12 @@ export const TitleBar: React.FC = () => {
           <span>Dynamic Island</span>
         </button>
 
-        <div style={{ position: "relative" }}>
+        <div style={{ position: "relative" }} ref={accountRef}>
           <button
             className={`chrome-pill ${playback.loggedIn ? "on" : ""}`}
             onClick={() => {
               if (playback.loggedIn) setAccountMenu((v) => !v);
-              else setAuthModalOpen(true);
+              else openSignIn();
             }}
           >
             {playback.accountAvatar ? (
@@ -182,7 +204,7 @@ export const TitleBar: React.FC = () => {
                   className="context-item"
                   onClick={() => {
                     setAccountMenu(false);
-                    setAuthModalOpen(true);
+                    openSignIn();
                   }}
                 >
                   <LogIn size={14} />{" "}
@@ -208,21 +230,24 @@ export const TitleBar: React.FC = () => {
           <button
             className="win-btn"
             onClick={() => api.windowControls.minimize()}
-            title="Minimize"
+            title={t.tipMinimize}
+            aria-label={t.tipMinimize}
           >
             <Minus size={14} />
           </button>
           <button
             className="win-btn"
             onClick={() => api.windowControls.toggleMaximize()}
-            title="Maximize"
+            title={t.tipMaximize}
+            aria-label={t.tipMaximize}
           >
             <Square size={11} />
           </button>
           <button
             className="win-btn close"
             onClick={() => api.windowControls.close()}
-            title="Close"
+            title={t.tipClose}
+            aria-label={t.tipClose}
           >
             <X size={14} />
           </button>

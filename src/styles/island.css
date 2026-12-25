@@ -15,7 +15,7 @@ body.island-body,
   overflow: hidden;
   user-select: none;
   -webkit-user-select: none;
-  font-family: "Manrope", "Inter", -apple-system, BlinkMacSystemFont, sans-serif;
+  font-family: "Golos Text Variable", "Segoe UI", system-ui, sans-serif;
   -webkit-font-smoothing: antialiased;
 }
 
@@ -96,7 +96,8 @@ body.island-body,
 }
 
 .island-mini-art.spinning img {
-  animation: islandSpin 16s linear infinite;
+  /* Stepped: ~4 frames/s instead of 60 keeps the always-on-top window from repainting constantly. */
+  animation: islandSpin 16s steps(64) infinite;
 }
 
 @keyframes islandSpin {
@@ -131,9 +132,11 @@ body.island-body,
 
 .island-viz-bar {
   width: 2.5px;
+  height: 100%;
   border-radius: 999px;
   background: var(--accent);
-  transition: height 0.2s ease;
+  /* As long as the pause between two measurements, so the bars never stop halfway. */
+  transition: transform 0.45s ease-out;
 }
 
 /* ---------------- Expanded Interactive Card ---------------- */

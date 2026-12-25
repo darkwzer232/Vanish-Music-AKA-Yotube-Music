@@ -1,25 +1,37 @@
 {
   "name": "vanish-sound",
   "private": true,
-  "version": "1.1.0",
+  "version": "2.0.19",
   "description": "Vanish Sound — Ad-free YouTube Music desktop client built on Electron (Chromium) with Obsidian Glass UI, Motion spring physics, working Google Sign-In, and floating Desktop Dynamic Island",
   "main": "dist-electron/main.cjs",
   "author": "darkwzer232",
   "repository": {
     "type": "git",
-    "url": "https://github.com/darkwzer232/Vanish-Music-AKA-Yotube-Music.git"
+    "url": "https://github.com/darkwzer232/Vanish-Music-AKA-Youtube-Music.git"
   },
   "scripts": {
     "dev:vite": "vite",
+    "tauri": "tauri",
+    "dev:tauri": "tauri dev",
+    "dist:tauri": "tauri build",
     "build:web": "tsc -p tsconfig.json && vite build",
     "build:electron": "tsc -p tsconfig.electron.json && node scripts/rename-cjs.mjs",
     "build": "pnpm build:web && pnpm build:electron",
     "dev": "concurrently -k \"pnpm dev:vite\" \"wait-on http://127.0.0.1:1420 && pnpm build:electron && electron . --dev\"",
     "start": "pnpm build && electron .",
-    "dist:win": "pnpm build && electron-builder --win --x64",
-    "dist:dir": "pnpm build && electron-builder --win --x64 --dir"
+    "dist:win": "pnpm build && electron-builder --win --x64 --publish never",
+    "dist:dir": "pnpm build && electron-builder --win --x64 --dir --publish never",
+    "test": "vitest run"
   },
   "dependencies": {
+    "@fontsource-variable/golos-text": "^5.3.1",
+    "@fontsource-variable/inter": "^5.3.2",
+    "@fontsource-variable/jetbrains-mono": "^5.3.1",
+    "@fontsource-variable/roboto-flex": "^5.3.2",
+    "@fontsource-variable/unbounded": "^5.3.1",
+    "@supabase/supabase-js": "^2.120.1",
+    "@tauri-apps/api": "^2.13.0",
+    "@tauri-apps/plugin-opener": "^2.7.3",
     "lucide-react": "^0.511.0",
     "motion": "^12.12.1",
     "react": "^19.1.0",
@@ -27,15 +39,17 @@
     "zustand": "^5.0.5"
   },
   "devDependencies": {
+    "@tauri-apps/cli": "2.13.0",
     "@types/node": "^22.15.0",
     "@types/react": "^19.1.2",
     "@types/react-dom": "^19.1.2",
     "@vitejs/plugin-react": "^4.4.1",
     "concurrently": "^9.1.2",
-    "electron": "35.2.1",
+    "electron": "45.7.0",
     "electron-builder": "^26.0.12",
     "typescript": "^5.8.3",
     "vite": "^6.3.5",
+    "vitest": "^4.1.12",
     "wait-on": "^8.0.3"
   },
   "build": {
@@ -51,6 +65,7 @@
       "build/icon.ico",
       "build/icon.png",
       "build/icon-32.png",
+      "build/thumb-*.png",
       "package.json"
     ],
     "win": {
@@ -58,11 +73,15 @@
       "target": [
         {
           "target": "nsis",
-          "arch": ["x64"]
+          "arch": [
+            "x64"
+          ]
         },
         {
           "target": "portable",
-          "arch": ["x64"]
+          "arch": [
+            "x64"
+          ]
         }
       ]
     },

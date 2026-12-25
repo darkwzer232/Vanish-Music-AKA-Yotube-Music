@@ -105,7 +105,11 @@ export type ThemeId =
   | "obsidian-glass"
   | "midnight-black"
   | "emerald-classic"
-  | "alabaster-light";
+  | "alabaster-light"
+  | "liquid-glass"
+  | "hi-fi"
+  | "material"
+  | "custom";
 
 export interface EqualizerConfig {
   enabled: boolean;
@@ -118,6 +122,8 @@ export interface EqualizerConfig {
 
 export interface AppSettings {
   theme: ThemeId | string;
+  /** The user's own style, used when theme is "custom" (lib/themes.ts). */
+  customTheme?: import("../lib/themes").CustomTheme;
   fontFamily: string;
   accentMode: "dynamic" | "custom" | string;
   accentColor: string;
@@ -126,13 +132,41 @@ export interface AppSettings {
   discordClientId: string;
   minimizeToTray: boolean;
   memorySaver: boolean;
+  /** Motion that follows the music: "auto" (as the system asks), "full",
+   *  "calm" (no moving background) or "off". */
+  motion?: string;
+  /** Rest while a full-screen game is in front (Windows). On unless switched off. */
+  gameMode?: boolean;
   autoCheckUpdates: boolean;
   githubRepo: string;
+  /** Device sync (Tauri): the user's Supabase project URL and publishable key. */
+  syncUrl?: string;
+  syncKey?: string;
   autoplayRadio: boolean;
+  normalizeVolume: boolean;
+  /** Play the explicit version of a song that has a clean one. On unless false. */
+  uncensored?: boolean;
   playbackRate: number;
   island: DynamicIslandConfig;
   hotkeys: HotkeysConfig;
   equalizer: EqualizerConfig;
+}
+
+export interface SyncStatus {
+  configured: boolean;
+  signedIn: boolean;
+  email: string | null;
+  busy: boolean;
+  lastSync: number | null;
+  error: string | null;
+  /** Something playing on another device, to continue here. */
+  remoteSession: {
+    device: string;
+    track: Track | null;
+    positionSec: number;
+    queue: Track[];
+    queueIndex: number;
+  } | null;
 }
 
 export interface PlaybackState {
@@ -197,7 +231,9 @@ export type NavTab =
   | "lyrics"
   | "library"
   | "collection"
-  | "settings";
+  | "settings"
+  | "import"
+  | "friends";
 
 export interface ContextMenuState {
   x: number;

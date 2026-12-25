@@ -1,0 +1,497 @@
+/* Material You, the user's own style (data-custom), corners, and the
+   backdrop layer they draw on. Loaded after globals.css; phone rules (.m-*) are covered by
+   the higher specificity of [data-theme] selectors. */
+
+/* ---------- Backdrop: shared by both trees (components/FxBackdrop.tsx) ---------- */
+
+.fx-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: -1;
+  pointer-events: none;
+  overflow: hidden;
+  display: none;
+  background: var(--bg-base);
+}
+
+.fx-wallpaper {
+  position: absolute;
+  inset: 0;
+  background-image: var(--wallpaper, none);
+  background-size: cover;
+  background-position: center;
+}
+
+.fx-wallpaper::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  background: var(--bg-base);
+  opacity: var(--wallpaper-dim, 0.35);
+}
+
+/* The light under the glass (glass.css): never animated. A drifting light under blurred glass
+   made the GPU re-blur every pane on every frame (hundreds of MB, constant work). */
+.fx-light {
+  position: absolute;
+  inset: 0;
+  display: none;
+}
+
+/* Wallpaper or glass: the backdrop shows and the shells let it through. */
+html[data-theme="liquid-glass"] .fx-backdrop,
+html[data-custom] .fx-backdrop {
+  display: block;
+}
+
+html[data-theme="liquid-glass"] body,
+html[data-theme="liquid-glass"] #root,
+html[data-custom] body,
+html[data-custom] #root,
+html[data-theme="liquid-glass"] .app-shell,
+html[data-theme="liquid-glass"] .m-app,
+html[data-custom] .app-shell,
+html[data-custom] .m-app {
+  background: transparent;
+}
+
+html[data-theme="liquid-glass"] .ambient-canvas,
+html[data-custom] .ambient-canvas {
+  display: none;
+}
+
+html[data-theme="material"] .sidebar-footnote {
+  margin-bottom: 0;
+}
+
+/* Floating bars need room for their margins. */
+html[data-theme="material"] .app-shell {
+  --player-h: 108px;
+}
+
+/* ---------- Material You ---------- */
+/* Dynamic colour as on Pixel phones: every surface is a tone of the accent (taken from the
+   cover in "dynamic" mode), mixed in oklab. Solid tonal surfaces, no blur, big shapes, pills. */
+
+html[data-theme="material"] {
+  --md-seed: rgb(var(--accent-r), var(--accent-g), var(--accent-b));
+  --md-primary: color-mix(in oklab, var(--md-seed) 62%, #fff);
+  --md-on-primary: color-mix(in oklab, var(--md-seed) 30%, #000);
+  --md-primary-container: color-mix(in oklab, var(--md-seed) 42%, #101114);
+  --md-on-primary-container: color-mix(in oklab, var(--md-seed) 22%, #fff);
+  --md-secondary-container: color-mix(in oklab, var(--md-seed) 22%, #2a2c31);
+  --md-surface: color-mix(in oklab, var(--md-seed) 5%, #111317);
+  --md-surface-container-low: color-mix(in oklab, var(--md-seed) 7%, #17191d);
+  --md-surface-container: color-mix(in oklab, var(--md-seed) 9%, #1c1e23);
+  --md-surface-container-high: color-mix(in oklab, var(--md-seed) 11%, #26282d);
+  --md-surface-container-highest: color-mix(in oklab, var(--md-seed) 13%, #313338);
+  --md-on-surface: color-mix(in oklab, var(--md-seed) 6%, #e4e2e6);
+  --md-on-surface-variant: color-mix(in oklab, var(--md-seed) 12%, #c4c6cf);
+  --md-outline-variant: color-mix(in oklab, var(--md-seed) 14%, #43464e);
+  --md-ease: cubic-bezier(0.2, 0, 0, 1);
+
+  --bg-base: var(--md-surface);
+  --bg-rail: var(--md-surface-container-low);
+  --bg-chrome: var(--md-surface-container);
+  --bg-elevated: var(--md-surface-container);
+  --bg-hover: var(--md-surface-container-highest);
+  --bg-popover: var(--md-surface-container-high);
+  --hairline: transparent;
+  --hairline-strong: var(--md-outline-variant);
+  --text-primary: var(--md-on-surface);
+  --text-secondary: var(--md-on-surface-variant);
+  --text-muted: color-mix(in oklab, var(--md-on-surface-variant) 78%, var(--md-surface));
+  --play-bg: var(--md-primary-container);
+  --play-fg: var(--md-on-primary-container);
+  --accent: var(--md-primary);
+  --cover-ambient-opacity: 0.1;
+  --font-main: "Roboto Flex Variable", "Golos Text Variable", system-ui, sans-serif;
+}
+
+html[data-theme="material"] {
+  --field-strength: 0.4;
+  --font-display: var(--font-main);
+}
+
+/* Rail and bars: flat tonal surfaces, no dividers. */
+html[data-theme="material"] .sidebar,
+html[data-theme="material"] .titlebar,
+html[data-theme="material"] .player-bar,
+html[data-theme="material"] .m-nav {
+  border: 0;
+}
+
+html[data-theme="material"] .player-bar {
+  --line-inset: 28px;
+  margin: 14px 12px 12px;
+  border-radius: 28px;
+}
+
+html[data-theme="material"] .sidebar {
+  margin: 0 0 12px 12px;
+  border-radius: 28px;
+}
+
+html[data-theme="material"] .m-mini > .live-line {
+  left: 20px;
+  width: calc(100% - 40px);
+}
+
+html[data-theme="material"] .m-mini {
+  margin: 0 8px 6px;
+}
+
+/* Active nav item: the secondary-container pill. */
+html[data-theme="material"] .nav-item {
+  border-radius: 999px;
+  height: 48px;
+  padding: 0 16px;
+}
+@media (max-width: 1100px) {
+  html[data-theme="material"] .nav-item {
+    padding: 0 12px;
+  }
+}
+
+html[data-theme="material"] .nav-active-pill {
+  inset: 0;
+  width: auto;
+  border-radius: 999px;
+  background: var(--md-secondary-container);
+}
+
+html[data-theme="material"] .nav-item.active span {
+  color: var(--md-on-surface) !important;
+}
+
+html[data-theme="material"] .m-nav-item.active .m-nav-icon {
+  background: var(--md-secondary-container);
+}
+
+html[data-theme="material"] .m-nav {
+  background: var(--md-surface-container);
+}
+
+/* Cards and panels: large shape, tonal fill. */
+html[data-theme="material"] .settings-group,
+html[data-theme="material"] .import-card,
+html[data-theme="material"] .soc-room,
+html[data-theme="material"] .soc-main,
+html[data-theme="material"] .theme-card,
+html[data-theme="material"] .m-mini,
+html[data-theme="material"] .custom-style {
+  background: var(--md-surface-container);
+  border-color: transparent;
+  border-radius: 24px;
+}
+
+html[data-theme="material"] .settings-group {
+  padding: 16px 24px 24px;
+}
+
+/* One tone up from the panel they lie on, or they would melt into it. */
+html[data-theme="material"] .settings-group :is(.theme-card, .custom-style, .chrome-pill) {
+  background: var(--md-surface-container-highest);
+}
+
+html[data-theme="material"] .square-art-wrap {
+  border-radius: 20px;
+}
+
+html[data-theme="material"] .compact-row {
+  border-radius: 16px;
+}
+
+html[data-theme="material"] .search-box {
+  border-radius: 999px;
+  background: var(--md-surface-container-high);
+  border-color: transparent;
+}
+
+/* Buttons: filled primary pills, tonal secondary pills, a squircle play button (FAB). */
+html[data-theme="material"] .btn-primary,
+html[data-theme="material"] .soc-btn.primary {
+  background: var(--md-primary);
+  color: var(--md-on-primary);
+  border-radius: 999px;
+}
+
+html[data-theme="material"] .btn-ghost,
+html[data-theme="material"] .soc-btn {
+  background: var(--md-secondary-container);
+  color: var(--md-on-surface);
+  border-color: transparent;
+  border-radius: 999px;
+}
+
+html[data-theme="material"] .soc-input,
+html[data-theme="material"] .field-input,
+html[data-theme="material"] .field-select {
+  border-radius: 12px;
+  background: var(--md-surface-container-highest);
+  border-color: transparent;
+}
+
+html[data-theme="material"] .play-btn,
+html[data-theme="material"] .m-play-btn {
+  border-radius: 18px;
+  transition: border-radius 0.3s var(--md-ease), transform 0.2s var(--md-ease);
+}
+
+/* Paused: the shape opens up into a circle (Material's expressive shape morph). */
+html[data-theme="material"] .play-btn.paused,
+html[data-theme="material"] .m-play-btn.paused {
+  border-radius: 50%;
+}
+
+html[data-theme="material"] .seg-tab.active {
+  background: var(--md-secondary-container);
+  color: var(--md-on-surface);
+}
+
+html[data-theme="material"] .soc-bubble.mine {
+  background: var(--md-primary-container);
+  color: var(--md-on-primary-container);
+}
+
+html[data-theme="material"] .soc-badge,
+html[data-theme="material"] .nav-badge {
+  background: var(--md-primary);
+  color: var(--md-on-primary);
+}
+
+html[data-theme="material"] button,
+html[data-theme="material"] .theme-card {
+  transition-timing-function: var(--md-ease);
+}
+
+html[data-theme="material"] select,
+html[data-theme="material"] input,
+html[data-theme="material"] textarea {
+  font-family: inherit;
+}
+
+/* ---------- Corners ---------- */
+
+html[data-corners="square"] *,
+html[data-corners="square"] *::before,
+html[data-corners="square"] *::after {
+  border-radius: 0 !important;
+}
+
+/* Round avatars and the online dot stay round: they are faces, not panels. */
+html[data-corners="square"] .soc-avatar,
+html[data-corners="square"] .soc-online {
+  border-radius: 50% !important;
+}
+
+html[data-corners="soft"] .sidebar,
+html[data-corners="soft"] .player-bar,
+html[data-corners="soft"] .m-nav,
+html[data-corners="soft"] .m-mini {
+  border-radius: 10px !important;
+}
+
+/* ---------- Theme switch: the new look opens as a circle from the tap ---------- */
+
+::view-transition-old(root),
+::view-transition-new(root) {
+  animation: none;
+  mix-blend-mode: normal;
+}
+
+/* ---------- Motion: press feedback everywhere, one easing ---------- */
+
+:root {
+  --ease-out: cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+.btn-ghost,
+.theme-card,
+.seg-tab,
+.chrome-pill,
+.m-pill,
+.soc-friend-open {
+  transition: transform 0.16s var(--ease-out), background-color 0.16s, border-color 0.16s, box-shadow 0.16s;
+}
+
+.btn-ghost:active,
+.theme-card:active,
+.seg-tab:active,
+.chrome-pill:active,
+.soc-friend-open:active {
+  transform: scale(0.97);
+}
+
+.theme-card:hover {
+  transform: translateY(-2px);
+}
+
+.theme-card.active .theme-swatch-bar {
+  box-shadow: 0 0 0 2px var(--bg-base), 0 0 0 4px var(--accent);
+}
+
+html[data-still] .btn-ghost:active,
+html[data-still] .theme-card:active,
+html[data-still] .theme-card:hover,
+html[data-still] .seg-tab:active,
+html[data-still] .chrome-pill:active,
+html[data-still] .soc-friend-open:active {
+  transform: none;
+}
+
+/* ---------- Own style editor ---------- */
+
+.theme-grid {
+  grid-template-columns: repeat(auto-fill, minmax(132px, 1fr));
+}
+
+.theme-swatch-custom {
+  background:
+    conic-gradient(from 90deg at 50% 50%, #ff8a4c, #ffd23f, #3be37a, #4cc9f0, #7aa7ff, #ff7ab6, #ff8a4c);
+}
+
+.custom-style {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin-top: 16px;
+  padding: 16px;
+  border-radius: 16px;
+  border: 1px solid var(--hairline);
+}
+
+.custom-colors {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 8px;
+}
+
+.custom-color {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  height: 48px;
+  padding: 0 10px;
+  overflow: hidden;
+  border-radius: 12px;
+  background: var(--bg-elevated);
+  font-size: 13px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.custom-color input[type="color"] {
+  width: 24px;
+  height: 24px;
+  flex: none;
+  border: 1px solid var(--hairline-strong);
+  border-radius: 8px;
+  padding: 0;
+  background: none;
+  cursor: pointer;
+}
+
+.custom-color input[type="color"]::-webkit-color-swatch-wrapper {
+  padding: 0;
+}
+
+.custom-color input[type="color"]::-webkit-color-swatch {
+  border: 0;
+  border-radius: 7px;
+}
+
+.custom-hex,
+.custom-num {
+  margin-left: auto;
+  font-family: var(--font-mono);
+  font-size: 12px;
+  color: var(--text-muted);
+  font-variant-numeric: tabular-nums;
+}
+
+.custom-range {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  width: 260px;
+  max-width: 60%;
+}
+
+.custom-range input {
+  flex: 1;
+  accent-color: var(--accent);
+}
+
+.custom-wall {
+  width: 260px;
+  max-width: 60%;
+}
+
+.custom-seg .seg-tab {
+  flex: none;
+}
+
+.custom-share {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  margin-top: 8px;
+}
+
+.custom-code {
+  flex: 1;
+  min-width: 140px;
+  font-family: var(--font-mono);
+  font-size: 12px;
+}
+
+.custom-note {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-size: 13px;
+  color: var(--accent);
+  max-width: 100%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+@media (max-width: 600px) {
+  .custom-colors {
+    grid-template-columns: 1fr;
+  }
+
+  .custom-range,
+  .custom-wall {
+    width: 100%;
+    max-width: none;
+  }
+}
+
+/* ---------- Sync: own server, folded away ---------- */
+
+.sync-advanced {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.sync-advanced > summary {
+  cursor: pointer;
+  font-size: 13px;
+  color: var(--text-secondary);
+  list-style: revert;
+  padding: 4px 0;
+}
+
+.sync-advanced > summary:hover {
+  color: var(--text-primary);
+}
+
+.sync-advanced[open] > summary {
+  margin-bottom: 8px;
+}

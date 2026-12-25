@@ -5,12 +5,14 @@ import {
   ListEnd,
   ListPlus,
   Radio,
+  Mic,
   Heart,
   Link2,
   User,
   FolderPlus,
 } from "lucide-react";
 import { useAppStore } from "../store/useAppStore";
+import { knownOriginal } from "../lib/originals";
 import { useShallow } from "zustand/react/shallow";
 import { useT } from "../i18n/translations";
 
@@ -23,6 +25,7 @@ export const ContextMenu: React.FC = () => {
     playTrack,
     addToQueue,
     startRadioFromTrack,
+    toggleOriginal,
     toggleFavorite,
     addToPlaylist,
     openCollection,
@@ -36,6 +39,7 @@ export const ContextMenu: React.FC = () => {
       playTrack: s.playTrack,
       addToQueue: s.addToQueue,
       startRadioFromTrack: s.startRadioFromTrack,
+      toggleOriginal: s.toggleOriginal,
       toggleFavorite: s.toggleFavorite,
       addToPlaylist: s.addToPlaylist,
       openCollection: s.openCollection,
@@ -48,9 +52,11 @@ export const ContextMenu: React.FC = () => {
     const close = () => closeContextMenu();
     window.addEventListener("click", close);
     window.addEventListener("keydown", close);
+    window.addEventListener("resize", close);
     return () => {
       window.removeEventListener("click", close);
       window.removeEventListener("keydown", close);
+      window.removeEventListener("resize", close);
     };
   }, [closeContextMenu]);
 
@@ -63,9 +69,12 @@ export const ContextMenu: React.FC = () => {
       {contextMenu && track && (
         <motion.div
           className="context-menu"
-          style={{
-            left: Math.min(contextMenu.x, window.innerWidth - 236),
-            top: Math.min(contextMenu.y, window.innerHeight - 300),
+          // How tall and wide it is depends on the font, the theme and the playlists in it.
+          ref={(el) => {
+            if (!el) return;
+            const at = (from: number, size: number, room: number) => `${Math.max(8, Math.min(from, room - size - 8))}px`;
+            el.style.left = at(contextMenu.x, el.offsetWidth, window.innerWidth);
+            el.style.top = at(contextMenu.y, el.offsetHeight, window.innerHeight);
           }}
           initial={{ opacity: 0, scale: 0.95, y: -4 }}
           animate={{ opacity: 1, scale: 1, y: 0 }}
@@ -108,6 +117,16 @@ export const ContextMenu: React.FC = () => {
             }}
           >
             <Radio size={14} /> {t.startRadio}
+          </button>
+          <button
+            className="context-item"
+            onClick={() => {
+              void toggleOriginal(track);
+              closeContextMenu();
+            }}
+          >
+            <Mic size={14} />
+            {knownOriginal(track.id, settings.uncensored !== false) ? t.regularVersion : t.findUncensored}
           </button>
 
           <div className="context-sep" />
@@ -161,8 +180,14 @@ export const ContextMenu: React.FC = () => {
           <button
             className="context-item"
             onClick={() => {
-              void navigator.clipboard?.writeText(`https://music.youtube.com/watch?v=${track.id}`);
-              pushToast(settings.language === "en" ? "Link copied" : "Ссылка скопирована");
+              const isEn = settings.language === "en";
+              const url = `https://music.youtube.com/watch?v=${track.id}`;
+              // Toast only after the copy really happened (clipboard can be missing or denied).
+              const copy = navigator.clipboard?.writeText(url) ?? Promise.reject(new Error("no clipboard"));
+              copy.then(
+                () => pushToast(isEn ? "Link copied" : "Ссылка скопирована"),
+                () => pushToast(isEn ? "Could not copy the link" : "Не удалось скопировать ссылку", "error")
+              );
               closeContextMenu();
             }}
           >

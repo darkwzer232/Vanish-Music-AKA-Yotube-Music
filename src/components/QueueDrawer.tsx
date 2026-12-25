@@ -5,6 +5,7 @@ import { useAppStore } from "../store/useAppStore";
 import { useShallow } from "zustand/react/shallow";
 import { useT } from "../i18n/translations";
 import { Artwork } from "./Artwork";
+import { LiveBars } from "./Live";
 
 export const QueueDrawer: React.FC = () => {
   const {
@@ -128,11 +129,7 @@ export const QueueDrawer: React.FC = () => {
                       </div>
                     </div>
                     {isCurrent ? (
-                      <div className="mini-eq" style={{ marginRight: 6 }}>
-                        <span />
-                        <span />
-                        <span />
-                      </div>
+                      <LiveBars />
                     ) : (
                       <button
                         className="icon-btn"
