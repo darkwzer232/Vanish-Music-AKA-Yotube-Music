@@ -6,6 +6,7 @@ import { useShallow } from "zustand/react/shallow";
 import { useProgressStore } from "../store/useProgressStore";
 import { ScrubBar } from "./ScrubBar";
 import type { EqualizerConfig } from "../types/music";
+import { useT } from "../i18n/translations";
 
 const FREQ_LABELS = ["32", "64", "125", "250", "500", "1K", "2K", "4K", "8K", "16K"];
 
@@ -74,6 +75,7 @@ interface VerticalFaderProps {
 }
 
 const VerticalFader: React.FC<VerticalFaderProps> = ({ label, value, disabled, onChange }) => {
+  const t = useT(useAppStore((s) => s.settings.language));
   const railRef = useRef<HTMLDivElement | null>(null);
 
   const updateFromClientY = (clientY: number) => {
@@ -135,7 +137,7 @@ const VerticalFader: React.FC<VerticalFaderProps> = ({ label, value, disabled, o
         aria-valuenow={value}
         aria-valuetext={`${value > 0 ? "+" : ""}${value} dB`}
         aria-disabled={disabled}
-        title="Double-click to reset to 0 dB"
+        title={t.tipEqResetBand}
       >
         <div className="eq-fader-rail">
           <div className="eq-zero-tick" />
@@ -163,6 +165,7 @@ export const EqualizerPanel: React.FC = () => {
   const spectrum = useProgressStore((s) => s.spectrum);
   const isPlaying = useProgressStore((s) => s.isPlaying);
   const isEn = settings.language === "en";
+  const t = useT(settings.language);
   const eq: EqualizerConfig = settings.equalizer || {
     enabled: false,
     preset: "flat",
@@ -240,7 +243,7 @@ export const EqualizerPanel: React.FC = () => {
                 className="icon-btn"
                 style={{ width: 28, height: 28 }}
                 onClick={resetFlat}
-                title={isEn ? "Reset to 0 dB" : "Сбросить в 0 dB"}
+                title={t.tipEqReset}
               >
                 <RotateCcw size={13} />
               </button>
@@ -248,7 +251,7 @@ export const EqualizerPanel: React.FC = () => {
                 type="button"
                 className={`switch ${eq.enabled ? "on" : ""}`}
                 onClick={() => setField({ enabled: !eq.enabled })}
-                title={eq.enabled ? "Disable EQ" : "Enable EQ"}
+                title={eq.enabled ? t.tipEqDisable : t.tipEqEnable}
               >
                 <span className="switch-knob" />
               </button>

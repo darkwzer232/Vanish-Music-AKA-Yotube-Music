@@ -128,11 +128,32 @@ export interface AppSettings {
   memorySaver: boolean;
   autoCheckUpdates: boolean;
   githubRepo: string;
+  /** Device sync (Tauri): the user's Supabase project URL and publishable key. */
+  syncUrl?: string;
+  syncKey?: string;
   autoplayRadio: boolean;
+  normalizeVolume: boolean;
   playbackRate: number;
   island: DynamicIslandConfig;
   hotkeys: HotkeysConfig;
   equalizer: EqualizerConfig;
+}
+
+export interface SyncStatus {
+  configured: boolean;
+  signedIn: boolean;
+  email: string | null;
+  busy: boolean;
+  lastSync: number | null;
+  error: string | null;
+  /** Something playing on another device, to continue here. */
+  remoteSession: {
+    device: string;
+    track: Track | null;
+    positionSec: number;
+    queue: Track[];
+    queueIndex: number;
+  } | null;
 }
 
 export interface PlaybackState {
@@ -197,7 +218,8 @@ export type NavTab =
   | "lyrics"
   | "library"
   | "collection"
-  | "settings";
+  | "settings"
+  | "import";
 
 export interface ContextMenuState {
   x: number;

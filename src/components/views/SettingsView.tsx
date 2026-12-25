@@ -16,6 +16,9 @@ import { useAppStore } from "../../store/useAppStore";
 import { useShallow } from "zustand/react/shallow";
 import { useT } from "../../i18n/translations";
 import { api } from "../../lib/bridge";
+import { SyncSettings } from "./SyncSettings";
+import { isMobile } from "../../lib/platform";
+import { LoginHandoff } from "./LoginHandoff";
 import type { AppSettings, ThemeId } from "../../types/music";
 
 const THEMES: { id: ThemeId; name: string; preview: string }[] = [
@@ -81,6 +84,7 @@ export const SettingsView: React.FC = () => {
   }, [settings]);
 
   useEffect(() => {
+    if (isMobile) return;
     void api.getDiscordStatus().then(setDiscordStatus);
     return api.listenEvent<{ connected: boolean; username: string | null; error: string | null }>(
       "discord-status",
@@ -116,7 +120,21 @@ export const SettingsView: React.FC = () => {
         </button>
       </div>
 
-      {/* Google Account Section */}
+      {/* Google Account Section: Google blocks sign-in inside apps on phones. */}
+      {isMobile ? (
+      <section className="settings-group">
+        <div className="settings-group-title">
+          <UserCheck size={16} style={{ color: "var(--accent)" }} />
+          {isEn ? "Google Account" : "Аккаунт Google"}
+        </div>
+        {playback.loggedIn && (
+          <div className="setting-label" style={{ marginBottom: 6 }}>
+            {playback.accountName || t.connectedGoogle}
+          </div>
+        )}
+        <LoginHandoff isEn={isEn} loggedIn={playback.loggedIn} />
+      </section>
+      ) : (
       <section className="settings-group">
         <div className="settings-group-title">
           <UserCheck size={16} style={{ color: "var(--accent)" }} />
@@ -214,7 +232,9 @@ export const SettingsView: React.FC = () => {
             </div>
           )}
         </div>
+        <LoginHandoff isEn={isEn} loggedIn={playback.loggedIn} />
       </section>
+      )}
 
       {/* Appearance */}
       <section className="settings-group">
@@ -301,7 +321,8 @@ export const SettingsView: React.FC = () => {
         </div>
       </section>
 
-      {/* Dynamic Island */}
+      {/* Dynamic Island, Discord: Windows only */}
+      {!isMobile && (<>
       <section className="settings-group">
         <div className="settings-group-title">
           <Sparkles size={16} style={{ color: "var(--accent)" }} />
@@ -433,8 +454,12 @@ export const SettingsView: React.FC = () => {
           </div>
         </div>
       </section>
+      </>)}
 
-      {/* Global Hotkeys */}
+      <SyncSettings draft={draft} setDraft={setDraft} saveSettings={saveSettings} isEn={isEn} />
+
+      {/* Global Hotkeys: Windows only */}
+      {!isMobile && (
       <section className="settings-group">
         <div className="settings-group-title">
           <Keyboard size={16} style={{ color: "var(--accent)" }} />
@@ -466,6 +491,7 @@ export const SettingsView: React.FC = () => {
           </div>
         ))}
       </section>
+      )}
 
       {/* System */}
       <section className="settings-group" style={{ borderBottom: "none" }}>
@@ -474,6 +500,7 @@ export const SettingsView: React.FC = () => {
           {t.secSystem}
         </div>
 
+        {!isMobile && (
         <div className="setting-row">
           <div className="setting-text">
             <span className="setting-label">{t.trayLabel}</span>
@@ -484,6 +511,7 @@ export const SettingsView: React.FC = () => {
             onChange={(minimizeToTray) => setDraft({ ...draft, minimizeToTray })}
           />
         </div>
+        )}
 
         <div className="setting-row">
           <div className="setting-text">
@@ -497,6 +525,17 @@ export const SettingsView: React.FC = () => {
         </div>
 
         <div className="setting-row">
+          <div className="setting-text">
+            <span className="setting-label">{t.normalizeLabel}</span>
+            <span className="setting-desc">{t.normalizeDesc}</span>
+          </div>
+          <Switch
+            value={draft.normalizeVolume}
+            onChange={(normalizeVolume) => setDraft({ ...draft, normalizeVolume })}
+          />
+        </div>
+
+        <div className="setting-row">
           <span className="setting-label">{t.autoplayLabel}</span>
           <Switch
             value={draft.autoplayRadio}
@@ -504,6 +543,7 @@ export const SettingsView: React.FC = () => {
           />
         </div>
 
+        {!isMobile && (<>
         <div className="setting-row">
           <span className="setting-label">{t.updatesRepoLabel}</span>
           <input
@@ -519,12 +559,13 @@ export const SettingsView: React.FC = () => {
           <span className="setting-label">
             {updateInfo?.hasUpdate
               ? `${t.updateAvailable}: v${updateInfo.latestVersion}`
-              : `${t.upToDate} (v1.1.0)`}
+              : updateInfo ? `${t.upToDate} (v${updateInfo.currentVersion})` : t.upToDate}
           </span>
           <button className="btn-ghost" onClick={() => void checkUpdates()}>
             <RefreshCw size={14} /> {t.checkUpdatesBtn}
           </button>
         </div>
+        </>)}
       </section>
     </div>
   );

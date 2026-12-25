@@ -58,7 +58,7 @@ export const LyricsView: React.FC = () => {
             </div>
           )}
         </div>
-        <button className="icon-btn" onClick={goBack} title="Close">
+        <button className="icon-btn" onClick={goBack} title={t.tipClose} aria-label={t.tipClose}>
           <X size={18} />
         </button>
       </div>

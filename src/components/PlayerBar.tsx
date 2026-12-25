@@ -18,6 +18,8 @@ import {
   Gauge,
   Loader2,
   SlidersHorizontal,
+  ChevronDown,
+  ChevronUp,
 } from "lucide-react";
 import { useAppStore } from "../store/useAppStore";
 import { useShallow } from "zustand/react/shallow";
@@ -26,6 +28,7 @@ import { useT } from "../i18n/translations";
 import { formatTime } from "../lib/format";
 import { Artwork } from "./Artwork";
 import { ScrubBar } from "./ScrubBar";
+import { isMobile } from "../lib/platform";
 
 export const PlayerBar: React.FC = () => {
   const {
@@ -107,8 +110,30 @@ export const PlayerBar: React.FC = () => {
     void setPlaybackRate(rates[(idx + 1) % rates.length]);
   };
 
+  // Phones: the mini player grows into the full controls on the Now Playing and Lyrics screens.
+  // The user can fold it back into the mini player; the choice is remembered.
+  const [collapsed, setCollapsed] = useState(() => localStorage.getItem("vanish.playerCollapsed") === "1");
+  const toggleCollapsed = () => {
+    setCollapsed((c) => {
+      localStorage.setItem("vanish.playerCollapsed", c ? "0" : "1");
+      return !c;
+    });
+  };
+  const canExpand = isMobile && (activeTab === "now-playing" || activeTab === "lyrics");
+  const expanded = canExpand && !collapsed;
+
   return (
-    <footer className="player-bar">
+    <footer className={`player-bar${expanded ? " expanded" : ""}${canExpand ? " has-handle" : ""}`}>
+      {canExpand && (
+        <button
+          className="player-handle"
+          onClick={toggleCollapsed}
+          aria-label={expanded ? "Свернуть" : "Развернуть"}
+          aria-expanded={expanded}
+        >
+          {expanded ? <ChevronDown size={16} /> : <ChevronUp size={16} />}
+        </button>
+      )}
       {/* Left: Track Info */}
       <div className="player-left">
         {track ? (
@@ -163,18 +188,21 @@ export const PlayerBar: React.FC = () => {
           <button
             className={`icon-btn ${playback.shuffle ? "liked" : ""}`}
             onClick={toggleShuffle}
-            title="Shuffle"
+            title={t.tipShuffle}
+            aria-label={t.tipShuffle}
+            aria-pressed={playback.shuffle}
           >
             <Shuffle size={15} />
           </button>
-          <button className="icon-btn" onClick={() => void prevTrack()} title="Previous">
+          <button className="icon-btn" onClick={() => void prevTrack()} title={t.tipPrev} aria-label={t.tipPrev}>
             <SkipBack size={17} />
           </button>
           <motion.button
             whileTap={{ scale: 0.9 }}
             className="play-btn"
             onClick={() => void togglePlay()}
-            title="Play / Pause"
+            title={isPlayingNow ? t.tipPause : t.tipPlay}
+            aria-label={isPlayingNow ? t.tipPause : t.tipPlay}
           >
             {isBufferingNow ? (
               <Loader2 size={17} className="spin" />
@@ -184,13 +212,14 @@ export const PlayerBar: React.FC = () => {
               <Play size={17} fill="currentColor" style={{ marginLeft: 2 }} />
             )}
           </motion.button>
-          <button className="icon-btn" onClick={() => void nextTrack()} title="Next">
+          <button className="icon-btn" onClick={() => void nextTrack()} title={t.tipNext} aria-label={t.tipNext}>
             <SkipForward size={17} />
           </button>
           <button
             className={`icon-btn ${playback.repeatMode !== "off" ? "liked" : ""}`}
             onClick={cycleRepeat}
-            title="Repeat"
+            title={playback.repeatMode === "one" ? t.tipRepeatOne : playback.repeatMode === "all" ? t.tipRepeatAll : t.tipRepeatOff}
+            aria-label={playback.repeatMode === "one" ? t.tipRepeatOne : playback.repeatMode === "all" ? t.tipRepeatAll : t.tipRepeatOff}
           >
             {playback.repeatMode === "one" ? <Repeat1 size={15} /> : <Repeat size={15} />}
           </button>
@@ -217,7 +246,7 @@ export const PlayerBar: React.FC = () => {
         <button
           className={`icon-btn ${eqOpen || settings.equalizer?.enabled ? "liked" : ""}`}
           onClick={() => setEqOpen(!eqOpen)}
-          title={settings.language === "en" ? "Equalizer (E)" : "Эквалайзер (E)"}
+          title={t.tipEqualizer}
         >
           <SlidersHorizontal size={15} />
         </button>
@@ -260,9 +289,9 @@ export const PlayerBar: React.FC = () => {
               >
                 {[
                   { label: t.sleepOff, val: null as number | "end" | null },
-                  { label: "15 min", val: 15 },
-                  { label: "30 min", val: 30 },
-                  { label: "60 min", val: 60 },
+                  { label: `15 ${t.minutesShort}`, val: 15 },
+                  { label: `30 ${t.minutesShort}`, val: 30 },
+                  { label: `60 ${t.minutesShort}`, val: 60 },
                   { label: t.sleepEndOfTrack, val: "end" as const },
                 ].map((opt) => (
                   <button
@@ -285,8 +314,8 @@ export const PlayerBar: React.FC = () => {
           <button
             className="icon-btn"
             onClick={() => void toggleMute()}
-            title="Mute (M)"
-            aria-label={playback.muted ? "Unmute" : "Mute"}
+            title={playback.muted ? t.tipUnmute : t.tipMute}
+            aria-label={playback.muted ? t.tipUnmute : t.tipMute}
             aria-pressed={playback.muted}
           >
             {playback.muted || playback.volume === 0 ? (
@@ -301,7 +330,7 @@ export const PlayerBar: React.FC = () => {
             value={playback.muted ? 0 : playback.volume}
             max={100}
             step={5}
-            ariaLabel="Volume"
+            ariaLabel={t.tipVolume}
             formatValue={(v) => `${Math.round(v)}%`}
             onChange={(v) => void setVolume(v)}
           />
@@ -336,6 +365,7 @@ const SeekLine: React.FC<SeekLineProps> = React.memo(
     const isScrubbingRef = useRef(false);
     const seekLockUntilRef = useRef(0);
     const duration = tickDuration || fallbackDuration || 0;
+    const seekLabel = useT(useAppStore((s) => s.settings.language)).tipSeek;
 
     // New track: drop any pending seek lock so the clock snaps to the new position immediately
     useEffect(() => {
@@ -369,7 +399,7 @@ const SeekLine: React.FC<SeekLineProps> = React.memo(
           value={Math.min(smoothTime, Math.max(1, duration))}
           max={Math.max(1, duration)}
           step={5}
-          ariaLabel="Seek"
+          ariaLabel={seekLabel}
           formatValue={formatTime}
           onDragStateChange={(d) => {
             isScrubbingRef.current = d;

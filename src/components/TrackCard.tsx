@@ -5,6 +5,7 @@ import type { ShelfItem, Track } from "../types/music";
 import { useAppStore } from "../store/useAppStore";
 import { useShallow } from "zustand/react/shallow";
 import { Artwork } from "./Artwork";
+import { useT } from "../i18n/translations";
 
 interface CompactTrackCardProps {
   track: Track;
@@ -17,18 +18,21 @@ export const CompactTrackCard: React.FC<CompactTrackCardProps> = ({
 }) => {
   // Select primitives only: a card re-renders when ITS play/like state flips,
   // not on every playback/library update (dozens of cards are mounted at once).
-  const { isCurrent, isPlayingThis, isFav, playTrack, togglePlay, toggleFavorite, openContextMenu } =
+  const { isCurrent, isPlayingThis, isFav, lang, playTrack, togglePlay, toggleFavorite, openContextMenu } =
     useAppStore(
       useShallow((s) => ({
         isCurrent: s.playback.track?.id === track.id,
         isPlayingThis: s.playback.track?.id === track.id && s.playback.isPlaying,
         isFav: s.library.favorites.some((f) => f.id === track.id),
+        lang: s.settings.language,
         playTrack: s.playTrack,
         togglePlay: s.togglePlay,
         toggleFavorite: s.toggleFavorite,
         openContextMenu: s.openContextMenu,
       }))
     );
+
+  const t = useT(lang);
 
   const activate = () => {
     if (isCurrent) void togglePlay();
@@ -76,7 +80,8 @@ export const CompactTrackCard: React.FC<CompactTrackCardProps> = ({
 
       <button
         className={`icon-btn row-like ${isFav ? "liked" : ""}`}
-        aria-label={isFav ? "Remove from favorites" : "Add to favorites"}
+        aria-label={isFav ? t.removeFavorite : t.toggleFavorite}
+        title={isFav ? t.removeFavorite : t.toggleFavorite}
         aria-pressed={isFav}
         onClick={(e) => {
           e.stopPropagation();
